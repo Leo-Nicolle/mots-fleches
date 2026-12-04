@@ -186,6 +186,7 @@ export const lang = {
         registerfailed: "Échec de l'inscription.",
         captcharequired: "Veuillez compléter le captcha.",
         serverUnreachable: "Impossible de contacter le serveur. Vérifiez votre connexion et réessayez.",
+        tooManyAttempts: "Trop de tentatives. Veuillez patienter quelques minutes puis réessayer.",
         resettokeninvalid: "Ce lien de réinitialisation est invalide ou a expiré.",
         passwordresetsuccess: "Votre mot de passe a été réinitialisé. Veuillez vous connecter.",
     },

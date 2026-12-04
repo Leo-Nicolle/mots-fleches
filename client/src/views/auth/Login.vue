@@ -42,6 +42,7 @@ import { api } from "../../api";
 import Layout from "../../layouts/NotLoggedin.vue";
 import { useRoute, useRouter } from "vue-router";
 import { useAlert } from "../../js/useAlert";
+import { authErrorId } from "../../js/authErrors";
 import { postEvent } from "../../js/telemetry";
 
 const router = useRouter();
@@ -72,8 +73,7 @@ async function emailLogin() {
     postEvent("login");
     redirect();
   } catch (e) {
-    const isNetworkError = !(e as any)?.response;
-    alert.value = { type: "error", id: isNetworkError ? "serverUnreachable" : "wrongpassword" };
+    alert.value = { type: "error", id: authErrorId(e, "wrongpassword") };
     setTimeout(() => {
       alert.value = false;
     }, 3000);
@@ -117,8 +117,7 @@ async function sendResetLink() {
     router.push(`/sentemail/${btoa(email.value)}`);
   } catch (e) {
     console.error(e);
-    const isNetworkError = !(e as any)?.response;
-    setAlert("error", isNetworkError ? "serverUnreachable" : "registerfailed");
+    setAlert("error", authErrorId(e, "registerfailed"));
     (window as any).turnstile?.reset();
     turnstileToken.value = null;
   }

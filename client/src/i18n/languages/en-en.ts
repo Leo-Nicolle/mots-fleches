@@ -185,6 +185,7 @@ export const lang = {
     registerfailed: "Registration failed.",
     captcharequired: "Please complete the captcha.",
     serverUnreachable: "Could not reach the server. Check your connection and try again.",
+    tooManyAttempts: "Too many attempts. Please wait a few minutes and try again.",
     resettokeninvalid: "This reset link is invalid or has expired.",
     passwordresetsuccess: "Your password has been reset. Please sign in.",
   },

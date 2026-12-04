@@ -184,6 +184,7 @@ export const lang = {
         registerfailed: "Error al registrarse.",
         captcharequired: "Completa el captcha.",
         serverUnreachable: "No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.",
+        tooManyAttempts: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
         resettokeninvalid: "Este enlace de restablecimiento no es válido o ha caducado.",
         passwordresetsuccess: "Tu contraseña ha sido restablecida. Por favor, inicia sesión.",
     },

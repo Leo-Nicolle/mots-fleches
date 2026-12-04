@@ -23,6 +23,7 @@
 import { ref } from "vue";
 import { api } from "../../api";
 import { useAlert } from "../../js/useAlert";
+import { authErrorId } from "../../js/authErrors";
 import Layout from "../../layouts/NotLoggedin.vue";
 import { useRoute, useRouter } from "vue-router";
 const router = useRouter();
@@ -47,8 +48,7 @@ async function register() {
     setAlert("success", "passwordresetsuccess");
     setTimeout(() => router.push("/login"), 2000);
   } catch (e) {
-    const isNetworkError = !(e as any)?.response;
-    setAlert("error", isNetworkError ? "serverUnreachable" : "resettokeninvalid");
+    setAlert("error", authErrorId(e, "resettokeninvalid"));
   }
 }
 async function cancel() {

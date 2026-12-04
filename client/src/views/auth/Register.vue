@@ -33,6 +33,7 @@ import { api } from "../../api";
 import Layout from "../../layouts/NotLoggedin.vue";
 import { useRouter } from "vue-router";
 import { useAlert } from "../../js/useAlert";
+import { authErrorId } from "../../js/authErrors";
 import { postEvent } from "../../js/telemetry";
 const router = useRouter();
 const pseudo = ref<string>("");
@@ -84,8 +85,7 @@ async function register() {
     api.syncOnLogin().catch(() => {});
     router.push("/");
   } catch (error) {
-    const isNetworkError = !(error as any)?.response;
-    setAlert("error", isNetworkError ? "serverUnreachable" : "registerfailed");
+    setAlert("error", authErrorId(error, "registerfailed"));
     (window as any).turnstile?.reset();
     turnstileToken.value = null;
   }
