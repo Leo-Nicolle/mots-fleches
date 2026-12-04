@@ -486,6 +486,9 @@ export function getCellProbas(grid: Grid, useCache = true) {
     return { hasBailed: false, cellProbas: cachedResult.get(hash)! };
   }
   if (!trees.size) {
+    if (!dico.sorted.length) {
+      return { hasBailed: false, cellProbas: [] };
+    }
     const min = dico.words[dico.sorted[0]].length;
     const max = dico.words[dico.sorted[dico.sorted.length - 1]].length;
     for (let i = min; i <= max; i++) {
