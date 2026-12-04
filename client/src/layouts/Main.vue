@@ -1,80 +1,63 @@
 <template>
   <div class="main-layout">
-    <div class="header">
+    <header class="header">
       <span class="left">
-        <span class="menutitle" @click="router.push('/')">
-          <img class="menuicon" src="/icon.svg" alt="MotsFlex" />
-          <span v-if="screenSize !== 'phone'">Motsflex</span>
-        </span>
-        <span v-if="screenSize !== 'phone'" class="header-nav">
-          <n-button text @click="router.push('/grids')">{{ $t("nav.grids") }}</n-button>
-          <n-button text @click="router.push('/books')">{{ $t("nav.books") }}</n-button>
-          <n-button text @click="router.push('/styles')">{{ $t("nav.styles") }}</n-button>
-        </span>
-        <n-menu v-if="showLoginButton" class="burger" :accordion="true" :mode="'horizontal'" :collapsed="collapsed"
-          :collapsed-width="64" :collapsed-icon-size="22" :options="menuOptions" />
+        <router-link class="menutitle" to="/" aria-label="MotsFlex">
+          <img class="menuicon" src="/icon.svg" alt="" />
+          <span v-if="screenSize !== 'phone'">MotsFlex</span>
+        </router-link>
+        <nav v-if="screenSize !== 'phone'" class="header-nav" :aria-label="$t('nav.main')">
+          <router-link v-for="link in mainLinks" :key="link.to" :to="link.to" class="mf-hpill"
+            :aria-current="isActive(link.to) ? 'page' : undefined">{{ $t(link.label) }}</router-link>
+        </nav>
+        <n-dropdown v-if="showLoginButton" trigger="click" :options="nav" placement="bottom-start">
+          <button type="button" class="mf-hbtn mf-hbtn--icon" :aria-label="$t('nav.more')">
+            <n-icon size="18">
+              <MenuOutline />
+            </n-icon>
+          </button>
+        </n-dropdown>
         <!-- @slot Slot for element in the left of the header  -->
         <slot name="header"> </slot>
+        <n-breadcrumb v-if="breadcrumbs && breadcrumbs.length" class="header-breadcrumb">
+          <n-breadcrumb-item v-for="b in breadcrumbs" :clickable="b.to !== undefined" :key="b.text"
+            @click="b.to && router.push(b.to)">{{ b.text }}</n-breadcrumb-item>
+        </n-breadcrumb>
       </span>
-      <n-breadcrumb v-if="breadcrumbs">
-        <n-breadcrumb-item clickable key="home" @click="router.push('/')">
-          <n-icon>
-            <HomeOutline />
-          </n-icon>
-        </n-breadcrumb-item>
-        <n-breadcrumb-item v-for="b in breadcrumbs" :clickable="b.to !== undefined" :key="b.text"
-          @click="b.to && router.push(b.to)">{{ b.text }}</n-breadcrumb-item>
-      </n-breadcrumb>
       <span class="right">
         <n-tooltip v-if="showLoginButton && dbMode === 'idb'" trigger="hover">
           <template #trigger>
-            <n-button text class="sync-status" @click="router.push('/login')">
-              <template #icon>
-                <n-icon>
-                  <CloudOfflineOutline />
-                </n-icon>
-              </template>
+            <button type="button" class="mf-hstatus" @click="router.push('/login')">
+              <span class="mf-hstatus-dot mf-hstatus-dot--local" aria-hidden="true"></span>
               {{ screenSize === "phone" ? "" : $t("account.savedLocally") }}
-            </n-button>
+            </button>
           </template>
           {{ $t("account.syncCta") }}
         </n-tooltip>
-        <n-button v-else-if="showLoginButton && dbMode !== 'idb'" text class="sync-status" disabled>
-          <template #icon>
-            <n-icon>
-              <CloudDoneOutline />
-            </n-icon>
-          </template>
+        <span v-else-if="showLoginButton && dbMode !== 'idb'" class="mf-hstatus">
+          <span class="mf-hstatus-dot" aria-hidden="true"></span>
           {{ screenSize === "phone" ? "" : $t("account.synced") }}
-        </n-button>
+        </span>
         <n-popselect v-model:value="locale" :options="localeOptions">
-          <n-button :type="switchingLocale ? 'warning' : ''">
-            <template #icon>
-              <n-icon>
-                <LoaderIcon v-if="switchingLocale" />
-                <LanguageOutline v-else />
-              </n-icon>
-            </template>
-            {{ screenSize === "phone" ? "" : selected?.label }}
-          </n-button>
-        </n-popselect>
-        <n-button v-if="showLoginButton" strong secondary :type="isLoggedIn ? 'warning' : 'primary'"
-          icon-placement="right" @click="isLoggedIn ? router.push('/logout') : router.push('/login')">
-          {{ screenSize === "phone" ? '' : $t(isLoggedIn ? "buttons.exit" : "buttons.login") }}
-          <template #icon>
-            <n-icon>
-              <LogOutOutline />
+          <button type="button" class="mf-hbtn" :aria-label="selected?.label">
+            <n-icon size="16">
+              <LoaderIcon v-if="switchingLocale" />
+              <LanguageOutline v-else />
             </n-icon>
-          </template>
-        </n-button>
-        <n-button v-if="isLoggedIn" strong secondary icon-placement="right" @click="router.push('/groups')">
-          {{ $t("groups.title") }}
-        </n-button>
-        <n-button v-if="isLoggedIn" strong secondary icon-placement="right" @click="router.push('/profile')">
-          {{ $t("profile.title") }}
-        </n-button>
+            <span v-if="screenSize !== 'phone'">{{ selected?.label }}</span>
+          </button>
+        </n-popselect>
+        <router-link v-if="isLoggedIn" class="mf-hbtn" to="/groups">{{ $t("groups.title") }}</router-link>
+        <router-link v-if="isLoggedIn" class="mf-hbtn" to="/profile">{{ $t("profile.title") }}</router-link>
+        <button v-if="showLoginButton" type="button" :class="['mf-hbtn', isLoggedIn ? '' : 'mf-hbtn--accent']"
+          @click="isLoggedIn ? router.push('/logout') : router.push('/login')">
+          <span v-if="screenSize !== 'phone'">{{ $t(isLoggedIn ? "buttons.exit" : "buttons.login") }}</span>
+          <n-icon size="16">
+            <LogOutOutline />
+          </n-icon>
+        </button>
       </span>
-    </div>
+    </header>
     <div class="body">
       <div :class="`left-panel ${leftPanelScroll ? 'scroll' : 'noscroll'}`" v-if="screenSize !== 'phone'">
         <slot name="left-panel">
@@ -99,14 +82,12 @@
 </template>
 
 <script setup lang="ts">
-import { HomeOutline, MenuOutline } from "@vicons/ionicons5";
+import { MenuOutline } from "@vicons/ionicons5";
 import LoaderIcon from "../components/LoaderIcon.vue";
-import type { MenuOption } from "naive-ui";
+import type { DropdownOption } from "naive-ui";
 import { h, ref, computed, watchEffect, withDefaults, onMounted, onBeforeMount, watch, onBeforeUnmount } from "vue";
-import { RouterLink, useRouter } from "vue-router";
-import { renderIcon } from "../js/utils";
+import { RouterLink, useRoute, useRouter } from "vue-router";
 import { LogOutOutline, LanguageOutline } from "@vicons/ionicons5";
-import { CloudOfflineOutline, CloudDoneOutline } from "@vicons/ionicons5";
 import { i18n, setLanguage } from "../i18n";
 import { workerController } from "../worker";
 import { useResponsive } from "../js/useResponsive";
@@ -115,11 +96,21 @@ import { api } from "../api";
 import { Breadcrumbs } from "../types";
 window.api = api;
 const locale = ref(i18n.global.locale);
-const nav = ref<MenuOption[]>([]);
+const nav = ref<DropdownOption[]>([]);
 const router = useRouter();
+const route = useRoute();
+const mainLinks = [
+  { to: "/grids", label: "nav.grids" },
+  { to: "/books", label: "nav.books" },
+  { to: "/styles", label: "nav.styles" },
+];
+function isActive(to: string) {
+  if (to === "/grids") return route.path === "/grids" || route.path.startsWith("/grid/");
+  if (to === "/books") return route.path.startsWith("/book");
+  return route.path.startsWith(to);
+}
 const showLeftDrawer = ref(false);
 const { onResize, cleanupUseResponsive, screenSize } = useResponsive();
-const collapsed = ref(true);
 const switchingLocale = ref(false);
 const props = withDefaults(
   defineProps<{
@@ -247,15 +238,6 @@ function getNavChildren() {
   ];
 }
 
-const menuOptions = computed<MenuOption[]>(() => [
-  {
-    label: "",
-    key: "",
-    icon: renderIcon(MenuOutline),
-    children: nav.value,
-  },
-]);
-
 const localeOptions = ref([
   {
     label: "Français",
@@ -305,37 +287,39 @@ function onScroll(e: Event) {
   min-height: 100vh;
   overflow: hidden;
   display: grid;
-  grid-template-rows: 42px fit-content(calc(100vh - 42px));
+  grid-template-rows: 56px minmax(0, 1fr);
   grid-template-columns: auto;
+  background: var(--mf-paper);
 }
 
 .header {
-  grid-column-start: 1;
-  grid-column-end: 3;
+  grid-row: 1;
   display: flex;
   flex-direction: row;
   width: 100%;
-  margin-top: 2px;
-  margin-bottom: 10px;
+  box-sizing: border-box;
   overflow: hidden;
   align-items: center;
   justify-content: space-between;
-  height: 42px;
-  box-shadow: 0px 1px 3px #888;
-  position: fixed;
-  top: 0;
+  gap: 16px;
+  height: 56px;
+  padding: 0 20px;
   z-index: 1000;
-  background: white;
-  padding-top: 1px;
+  background: var(--mf-ink);
+  color: var(--mf-paper);
 }
 
-.header>.left {
+.header>.left,
+.header>.right {
   display: flex;
   flex-direction: row;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
-  justify-content: flex-start;
-  margin-left: 4px;
+  min-width: 0;
+}
+
+.header>.right {
+  justify-content: flex-end;
 }
 
 .header-nav {
@@ -343,64 +327,63 @@ function onScroll(e: Event) {
   flex-direction: row;
   gap: 4px;
   align-items: center;
-}
-
-.header>.right {
-  display: flex;
-  flex-direction: row;
-  gap: 10px;
-  align-items: center;
-  justify-content: flex-end;
-  margin-right: 4px;
+  margin-left: 8px;
 }
 
 .menutitle {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: flex-start;
-  cursor: pointer;
+  gap: 8px;
+  color: var(--mf-paper);
+  text-decoration: none;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -.01em;
   padding: 2px;
 }
 
+.menutitle:hover {
+  color: var(--mf-paper);
+}
+
 .menuicon {
-  width: 32px;
+  width: 28px;
 }
 
-nav {
-  width: 100%;
-  display: flex;
-  padding: 5px;
-  right: 10px;
-}
-
-.burger {
-  margin-left: auto;
-  margin-right: 25px;
+.header-breadcrumb {
+  margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .body {
-  /* display: flex; */
-  margin-top: 15px;
-  grid-row-start: 2;
+  grid-row: 2;
+  min-height: 0;
   display: grid;
   grid-template-columns: v-bind(leftWidth) minmax(0, 1fr);
-  grid-template-rows: calc(100vh - 42px);
-  grid-column-gap: 15px;
+  grid-template-rows: 100%;
 }
 
 .left-panel {
   grid-column: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   width: v-bind(leftWidth);
   min-width: v-bind(leftWidth);
-  overflow-y: scroll;
+  box-sizing: border-box;
+  overflow-y: auto;
   max-height: 100%;
-  align-items: center;
+  align-items: stretch;
   justify-content: flex-start;
-  margin-left: 5px;
+  padding: 20px 16px;
+  background: var(--mf-surface);
+  border-right: 1px solid var(--mf-line);
+}
+
+.left-panel:empty {
+  display: none;
 }
 
 .left-panel .n-scrollbar-content {
@@ -428,20 +411,10 @@ nav {
   padding: 1px;
 }
 
-.leftpanel>.n-scrollbar {
-  max-height: 100vh;
-}
-
-.n-menu.n-menu--horizontal .n-menu-item-content {
-  padding: 0px;
-}
-
 .maincontentscroll {
   grid-column: 2;
   min-width: 0;
-  overflow: scroll;
-  padding-bottom: 10px;
-  padding-right: 10px;
+  overflow: auto;
 }
 
 #outside {

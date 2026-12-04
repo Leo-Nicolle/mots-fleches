@@ -63,7 +63,8 @@ import {
   cellAndBorderSize,
   useTransform,
 } from "./utils";
-import chroma from "chroma-js";
+import { heatBucket, heatColors } from "../../theme/heat";
+import { overlay } from "../../theme/tokens";
 import { api } from "../../api";
 import { Mode } from "../../types";
 import { workerController } from "../../worker";
@@ -204,34 +205,15 @@ function getLetters(cell: Cell, heatmapLetters: CellProba[][]) {
     .join(", ");
 }
 
-const colorScale = chroma.scale(["red", "#22C", "#014"]).mode("lab");
 async function refreshHeatmap() {
-  const inters = props.cellProbas.map((row) =>
-    row.map(({ inter }) => Object.values(inter).reduce((acc, v) => acc + v, 0))
-  );
-  const { maxH, maxV } = inters.reduce(
-    ({ maxV, maxH }, row) => ({
-      maxH: Math.max(maxH, ...row.map((inter) => inter)),
-      maxV: Math.max(maxV, ...row.map((inter) => inter)),
-    }),
-    { maxV: 0, maxH: 0 }
-  );
-  const norm = Math.log(Math.max(maxH, maxV));
-  const colors = inters.map((row, y) =>
-    row
-      .map((inter, x) => {
-        if (!props.cellProbas[y][x].empty) return null;
-        return inter;
-      })
-      .map((v) => {
-        if (v === null) {
-          return null;
-        }
-        if (v === 0) {
-          return [0, 0, 0, 0.7];
-        }
-        return [...colorScale(Math.log(v) / norm).rgb(), 0.5];
-      })
+  // Number of words that can still go through each cell, bucketed like the
+  // legend under the grid (≥ 200 / 50–200 / < 50 / none).
+  const colors = props.cellProbas.map((row) =>
+    row.map(({ inter, empty }) => {
+      if (!empty) return null;
+      const total = Object.values(inter).reduce((acc, v) => acc + v, 0);
+      return heatColors[heatBucket(total)];
+    })
   );
   const canvas = heatmapref.value;
   const width = cellWidth.value;
@@ -247,8 +229,7 @@ async function refreshHeatmap() {
         if (!props.cellProbas[i][j].empty
           || props.grid.cells[i][j].definition
           || !color) return;
-        const [r, g, b, a] = color;
-        ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+        ctx.fillStyle = color;
 
         ctx.fillRect(j * width, i * width, width, width);
       });
@@ -267,7 +248,6 @@ watch(() => [props.mode, props.grid], () => {
 onMounted(() => {
   throttledRefresValidity();
 });
-const themeColorScale = chroma.scale(["#014", "#22C", "red"]).mode("lab");
 function refreshThemeHeat() {
   const canvas = themeHeatref.value;
   const width = cellWidth.value;
@@ -298,12 +278,11 @@ function refreshThemeHeat() {
       if (domain === undefined) continue;
 
       if (domain === 0) {
-        ctx.fillStyle = "rgba(198, 40, 40, 0.85)";
+        ctx.fillStyle = overlay.heatNone;
       } else {
-        // Small domain = most constrained = complete first → warm.
+        // Small domain = most constrained = complete first → stronger magenta.
         const urgency = 1 - Math.log(domain) / norm;
-        const [r, g, b] = themeColorScale(urgency).rgb();
-        ctx.fillStyle = `rgba(${r},${g},${b},0.5)`;
+        ctx.fillStyle = `rgba(216,71,151,${(0.1 + 0.35 * urgency).toFixed(3)})`;
       }
       ctx.fillRect(x * width, y * width, width, width);
     }
@@ -312,8 +291,8 @@ function refreshThemeHeat() {
   // Highlight the recommended next slot with a solid border.
   const slot = props.recommendedSlot || [];
   if (slot.length) {
-    ctx.strokeStyle = "#4d7cfe";
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = overlay.slotOutline;
+    ctx.lineWidth = 3;
     ctx.strokeRect(
       Math.min(...slot.map((c) => c.x)) * width,
       Math.min(...slot.map((c) => c.y)) * width,
@@ -368,15 +347,20 @@ function add() {
 .gridhighlightcontainer>.gridhighlight>.highlight {
   width: v-bind(width);
   height: v-bind(height);
-  box-shadow: 0px 5px 10px 0px rgba(0, 0, 0, 0.5);
+  outline: 3px solid var(--mf-primary);
+  outline-offset: -1px;
+  border-radius: 3px;
 }
 
 .gridhighlightcontainer>.gridhighlight>.tooltip {
   pointer-events: visible;
-  padding: 4px;
-  background-color: white;
+  padding: 6px 10px;
+  background-color: var(--mf-surface);
+  color: var(--mf-ink);
+  font-size: 13px;
+  border: 1px solid var(--mf-line);
   border-radius: 8px;
-  box-shadow: 0 0 3px 0 rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 20px -12px rgba(43, 11, 23, .45);
   margin-left: -5px;
   margin-top: 5px;
   display: flex;
@@ -421,19 +405,23 @@ function add() {
   z-index: -1;
 }
 
-.incomplete {
-  background-color: rgba(255, 107, 107, 0.8);
+.problem.incomplete {
+  background-color: rgba(255, 207, 153, .75);
 }
 
-.nodef {
-  background-color: rgba(17, 138, 178, 0.8);
+.problem.unknown {
+  background-color: rgba(130, 9, 51, .42);
 }
 
-.noarrow {
-  background-color: rgba(255, 209, 102, 0.8);
+.problem.nodef {
+  background-color: rgba(47, 156, 149, .28);
 }
 
-.too-many-arrows {
-  background-color: rgba(6, 214, 160, 0.8);
+.problem.noarrow {
+  background-color: rgba(159, 208, 240, .75);
+}
+
+.problem.too-many-arrows {
+  background-color: rgba(216, 71, 151, .30);
 }
 </style>

@@ -455,11 +455,11 @@ textarea:focus-visible {
 
 .text {
   font: v-bind(textFont);
-  background: #acf;
+  background: var(--mf-info-soft);
 }
 
 .text.suggested {
-  color: #777;
+  color: var(--mf-primary);
 }
 
 .definition {
@@ -467,7 +467,7 @@ textarea:focus-visible {
   line-height: v-bind(defSizePx);
   background-color: v-bind(defBackgroundColor);
   text-wrap: nowrap;
-  background: #aaa;
+  background: var(--mf-primary-soft);
 }
 
 .handle {
@@ -480,7 +480,7 @@ textarea:focus-visible {
   border: 0;
   border-radius: 50%;
   z-index: 100;
-  background: #333;
+  background: var(--mf-primary);
 }
 
 .split-divider {
@@ -488,7 +488,7 @@ textarea:focus-visible {
   left: 0;
   width: v-bind(cellSize);
   height: 0;
-  border-top: 2px dashed #2f6fed;
+  border-top: 2px dashed var(--mf-primary);
   z-index: 4;
 }
 

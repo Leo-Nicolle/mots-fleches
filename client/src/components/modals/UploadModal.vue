@@ -133,7 +133,7 @@ function onCancel() {
   margin: auto;
 }
 #drop_zone.dragging {
-  border-color: #18a058;
+  border-color: var(--mf-primary);
 }
 
 #upload {

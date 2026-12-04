@@ -97,10 +97,4 @@ onMounted(async () => {
   max-height: 100vh;
   overflow: hidden;
 }
-
-body {
-  width: min-content;
-  max-width: 100vw;
-  overflow: hidden;
-}
 </style>

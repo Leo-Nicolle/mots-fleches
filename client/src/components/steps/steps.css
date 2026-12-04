@@ -1,0 +1,367 @@
+/* Shared styles of the editor step panels (right aside). */
+.step-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.step-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.step-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--mf-ink-2);
+}
+
+.step-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+
+.step-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step-section h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.step-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.step-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.step-title::first-letter,
+.callout h3::first-letter,
+.issue-title::first-letter,
+.option-title::first-letter {
+  text-transform: uppercase;
+}
+
+.step-meta {
+  font-family: var(--mf-font-mono);
+  font-size: 12px;
+  color: var(--mf-ink-2);
+}
+
+.step-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+  line-height: 1.45;
+}
+
+.step-note b,
+.step-word {
+  font-family: var(--mf-font-mono);
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.step-footer {
+  margin-top: auto;
+  flex-shrink: 0;
+  border-top: 1px solid var(--mf-line);
+  padding-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.step-keys {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--mf-ink-2);
+}
+
+/* Segmented control (2–3 options) */
+.segmented {
+  display: flex;
+  padding: 3px;
+  border-radius: var(--mf-radius-lg);
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+}
+
+.segmented button {
+  font: inherit;
+  cursor: pointer;
+  flex: 1;
+  height: 34px;
+  border-radius: var(--mf-radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--mf-ink-2);
+  background: transparent;
+  border: none;
+}
+
+.segmented button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--mf-ink);
+  background: var(--mf-surface);
+  box-shadow: 0 1px 2px rgba(43, 11, 23, .18);
+}
+
+.segmented button:disabled {
+  cursor: not-allowed;
+  opacity: .45;
+}
+
+.segmented--small button {
+  height: 30px;
+  font-size: 13px;
+}
+
+.theme-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--mf-magenta);
+}
+
+/* Toggle chips */
+.toggle-chips {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toggle-chip {
+  font: inherit;
+  cursor: pointer;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line-strong);
+  color: var(--mf-ink);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toggle-chip[aria-pressed="true"] {
+  background: var(--mf-primary-soft);
+  border-color: var(--mf-primary);
+  color: var(--mf-primary);
+  font-weight: 600;
+}
+
+/* Big letter boxes of the current word */
+.letter-boxes {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.letter-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.letter-box>span:first-child {
+  width: 44px;
+  height: 44px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--mf-ink);
+  background: var(--mf-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mf-font-mono);
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.letter-box--imposed>span:first-child {
+  background: var(--mf-info-soft);
+}
+
+.letter-box--preview>span:first-child {
+  color: var(--mf-primary);
+}
+
+.letter-box--dead>span:first-child {
+  background: rgba(130, 9, 51, .18);
+  border-color: var(--mf-error);
+}
+
+.letter-box-count {
+  font-family: var(--mf-font-mono);
+  font-size: 11px;
+  color: var(--mf-ink-2);
+}
+
+.letter-box--dead .letter-box-count {
+  color: var(--mf-error);
+  font-weight: 600;
+}
+
+/* Callouts */
+.callout {
+  border-radius: var(--mf-radius-lg);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--mf-line);
+  background: var(--mf-paper);
+}
+
+.callout h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.callout--error {
+  background: var(--mf-error-soft);
+  border-color: rgba(130, 9, 51, .25);
+}
+
+.callout--error h3 {
+  color: var(--mf-error);
+}
+
+.callout--warn {
+  background: var(--mf-accent-soft);
+  border-color: rgba(126, 66, 11, .25);
+}
+
+.callout--warn h3 {
+  color: var(--mf-on-accent);
+}
+
+/* Option list (big clickable rows) */
+.option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.option {
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: var(--mf-radius-lg);
+  border: 1px solid var(--mf-line-strong);
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.option:hover {
+  border-color: var(--mf-primary);
+}
+
+.option-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.option-desc {
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+  line-height: 1.4;
+}
+
+/* Word list (candidates) */
+.word-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.word-row {
+  font: inherit;
+  cursor: pointer;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 12px;
+  min-height: 44px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  color: var(--mf-ink);
+}
+
+.word-row:hover,
+.word-row:focus-visible {
+  border-color: var(--mf-primary);
+  background: var(--mf-primary-soft);
+}
+
+.word-row-word {
+  font-family: var(--mf-font-mono);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+
+.word-row-meta {
+  flex: 1;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+  text-align: right;
+}
+
+.step-empty {
+  margin: 0;
+  padding: 24px 0;
+  text-align: center;
+  color: var(--mf-ink-2);
+  font-size: 14px;
+}
+
+.link-btn {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 8px 12px;
+  color: var(--mf-primary);
+  font-size: 13px;
+  text-align: left;
+  text-decoration: underline;
+}

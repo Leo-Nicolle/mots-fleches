@@ -1,12 +1,11 @@
 <template>
-  <Layout :breadcrumbs="[{ text: $t('nav.books') }]" :eltList="displayedBooks"
+  <Layout :title="$t('nav.books')" :subtitle="$t('list.booksSubtitle')" :create-label="$t('buttons.newBook')" :eltList="displayedBooks"
     :onCreate="activeGroupId === null ? createBook : undefined"
     :onDelete="onDelete"
     :getLink="(book) => `/book/${book.id}`" @select="(s) => (selected = s)"
     :has-create-button="activeGroupId === null"
     :has-delete-button="activeGroupId === null">
     <template v-slot:left-panel>
-      <h3>{{ $t("nav.books") }}</h3>
       <GroupFilter
         v-if="api.mode === 'remote' && myGroups.length > 0"
         v-model="activeGroupId"
@@ -16,9 +15,7 @@
     </template>
     <template #card-title="{ elt }">
       <BookModal v-model="(elt as Book)" mode="icon" />
-      <span>
-        {{ elt.title ? elt.title : $t("buttons.newBook") }}
-      </span>
+      <h2>{{ elt.title ? elt.title : $t("buttons.newBook") }}</h2>
     </template>
     <template #card-body>
       <BookOutline class="preview" />

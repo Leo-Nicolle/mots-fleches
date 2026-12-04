@@ -1,15 +1,15 @@
 <template>
   <Layout v-if="styles.length || solutions.length || activeGroupId !== null"
-    :breadcrumbs="[{ text: $t('nav.styles') }]" :eltList="elements" :onCreate="activeGroupId === null ? createStyle : undefined"
+    :title="$t('nav.styles')" :subtitle="$t('list.stylesSubtitle')" :create-label="$t('buttons.newStyle')" :eltList="elements" :onCreate="activeGroupId === null ? createStyle : undefined"
     :onDelete="onDelete" :has-create-button="activeGroupId === null" :has-delete-button="activeGroupId === null"
     :getLink="getLink" @select="(s) => (selected = s)">
+    <template #filters>
+      <div class="mf-chips" role="group">
+        <button type="button" class="mf-chip" :aria-pressed="mode === 'style'" @click="mode = 'style'">{{ $t('nav.styles') }}</button>
+        <button type="button" class="mf-chip" :aria-pressed="mode === 'solution'" @click="mode = 'solution'">{{ $t('nav.solutions') }}</button>
+      </div>
+    </template>
     <template v-slot:left-panel>
-      <n-tabs v-model:value="mode" type="card">
-        <n-tab-pane name="style" :tab="$t('nav.styles')">
-        </n-tab-pane>
-        <n-tab-pane name="solution" :tab="$t('nav.solutions')">
-        </n-tab-pane>
-      </n-tabs>
       <GroupFilter
         v-if="api.mode === 'remote' && myGroups.length > 0"
         v-model="activeGroupId"
@@ -19,9 +19,7 @@
     </template>
     <template v-slot:card-title="{ elt }">
       <StyleModal v-model="(elt as GridStyle)" />
-      <span>
-        {{ elt.name ? elt.name : $t("buttons.newStyle") }}
-      </span>
+      <h2>{{ elt.name ? elt.name : $t("buttons.newStyle") }}</h2>
     </template>
     <template #card-body="{ i }">
       <div class="preview">

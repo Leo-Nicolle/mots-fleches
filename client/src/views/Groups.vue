@@ -317,7 +317,7 @@ onMounted(async () => {
 }
 
 .empty-state {
-  color: var(--n-text-color-disabled, #999);
+  color: var(--mf-ink-3);
 }
 
 .groups-list {
@@ -327,7 +327,7 @@ onMounted(async () => {
 }
 
 .group-card {
-  border: 1px solid var(--n-border-color, #e0e0e0);
+  border: 1px solid var(--mf-line);
   border-radius: 8px;
   padding: 14px 16px;
   cursor: pointer;
@@ -336,7 +336,7 @@ onMounted(async () => {
 
 .group-card:hover,
 .group-card.active {
-  border-color: var(--n-primary-color, #18a058);
+  border-color: var(--mf-primary);
 }
 
 .group-card-header {
@@ -348,17 +348,17 @@ onMounted(async () => {
 
 .group-description {
   font-size: 13px;
-  color: var(--n-text-color-3, #666);
+  color: var(--mf-ink-2);
   margin: 4px 0;
 }
 
 .group-meta {
   font-size: 12px;
-  color: var(--n-text-color-3, #999);
+  color: var(--mf-ink-3);
 }
 
 .group-detail {
-  border: 1px solid var(--n-border-color, #e0e0e0);
+  border: 1px solid var(--mf-line);
   border-radius: 8px;
   padding: 20px;
 }
@@ -397,7 +397,7 @@ onMounted(async () => {
 }
 
 .add-member-form {
-  border-top: 1px solid var(--n-border-color, #e0e0e0);
+  border-top: 1px solid var(--mf-line);
   padding-top: 16px;
 }
 

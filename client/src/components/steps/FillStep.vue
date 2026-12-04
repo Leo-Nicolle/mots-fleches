@@ -1,0 +1,260 @@
+<template>
+  <div class="step-head">
+    <div class="step-head-text">
+      <span class="step-eyebrow">{{ $t("fill.eyebrow", { done: progress.letters, total: progress.totalLetters }) }}</span>
+      <h2>{{ $t("steps.fill") }}</h2>
+    </div>
+  </div>
+
+  <div class="segmented" role="group" :aria-label="$t('fill.modeLabel')">
+    <button type="button" :aria-pressed="fillMode === 'heatmap'" @click="emit('update:fillMode', 'heatmap')">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
+        <path d="M2 12l1-3.5L9.5 2a1.4 1.4 0 0 1 2 2L5 10.5 2 12z" stroke="currentColor" stroke-width="1.4" fill="none"
+          stroke-linejoin="round" />
+      </svg>{{ $t("fill.byHand") }}
+    </button>
+    <button type="button" :aria-pressed="fillMode === 'theme'" @click="emit('update:fillMode', 'theme')">
+      <span aria-hidden="true" class="theme-dot"></span>{{ $t("fill.byTheme") }}
+    </button>
+  </div>
+
+  <!-- Par thème -->
+  <Theme v-if="fillMode === 'theme'" ref="themeRef" :grid="grid" :focus="focus" :dir="dir"
+    @place="emit('update')" @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)" />
+
+  <!-- Grille vide -->
+  <template v-else-if="progress.letters === 0 && !hasFocus">
+    <section class="step-section">
+      <h3>{{ $t("fill.emptyTitle") }}</h3>
+      <p class="step-note">{{ $t("fill.emptyText", { n: progress.totalLetters }) }}</p>
+    </section>
+    <div class="option-list">
+      <button type="button" class="option" @click="emit('update:fillMode', 'theme')">
+        <span class="option-title">{{ $t("fill.startTheme") }}</span>
+        <span class="option-desc">{{ $t("fill.startThemeDesc") }}</span>
+      </button>
+      <button v-if="longest" type="button" class="option" @click="emit('focus', longest.bounds.cells[0], longest.dir)">
+        <span class="option-title">{{ $t("fill.startLongest", { slot: slotLabel(longest.bounds, longest.dir) }) }}</span>
+        <span class="option-desc">{{ $t("fill.startLongestDesc", { n: longest.bounds.length }) }}</span>
+      </button>
+      <button type="button" class="option" @click="completeAll">
+        <span class="option-title">{{ $t("fill.fillAll") }}</span>
+        <span class="option-desc">{{ $t("fill.fillAllDesc") }}</span>
+      </button>
+    </div>
+  </template>
+
+  <!-- Case définition sélectionnée -->
+  <div v-else-if="focus.definition" class="callout">
+    <h3>{{ $t("fill.definitionCell", { cell: cellName(focus) }) }}</h3>
+    <p class="step-note">{{ $t("fill.definitionCellHint") }}</p>
+    <div class="toggle-chips">
+      <button type="button" class="toggle-chip" @click="emit('go', 'arrows')">{{ $t("steps.arrows") }}</button>
+      <button type="button" class="toggle-chip" @click="emit('go', 'definitions')">{{ $t("steps.definitions") }}</button>
+    </div>
+  </div>
+
+  <p v-else-if="!bounds" class="step-empty">{{ $t("fill.pickCell") }}</p>
+
+  <!-- Colonne bloquée -->
+  <BlockedSlot v-else-if="blocked" :grid="grid" :bounds="bounds" :dir="dir" :cell-probas="cellProbas"
+    @solve="completeAll" @focus="(c, d) => emit('focus', c, d)" @definition="(c) => emit('definition', c)" />
+
+  <!-- À la main -->
+  <template v-else>
+    <section class="step-section" :aria-label="$t('fill.currentWord')">
+      <div class="step-row">
+        <span class="step-title">{{ slotLabel(bounds, dir) }}</span>
+        <span class="step-meta">{{ $t(`fill.${dir}`) }} · {{ $t("fill.letters", { n: bounds.length }) }}</span>
+      </div>
+      <div class="letter-boxes">
+        <div v-for="c in bounds.cells" :key="`${c.x}-${c.y}`"
+          :class="['letter-box', imposed(c) && 'letter-box--imposed', !c.text && c.suggestion && 'letter-box--preview']">
+          <span>{{ c.text || c.suggestion }}</span>
+        </div>
+      </div>
+      <p v-if="imposers.length" class="step-note imposed-line">
+        <span aria-hidden="true" class="imposed-swatch"></span>
+        <span>
+          <template v-for="(w, i) in imposers" :key="i">
+            {{ $t("fill.imposedBy", { letter: w.letter }) }} <b>{{ w.word }}</b>{{ i < imposers.length - 1 ? ", " : "" }}
+          </template>
+        </span>
+      </p>
+    </section>
+
+    <div class="toggle-chips" role="group" :aria-label="$t('fill.options')">
+      <button type="button" class="toggle-chip" :aria-pressed="method === 'accurate'"
+        @click="emit('update:method', method === 'accurate' ? 'simple' : 'accurate')">
+        <svg v-if="method === 'accurate'" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+          <path d="M2 6.5l2.5 2.5L10 3.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
+        </svg>
+        {{ $t("fill.crossings") }}
+      </button>
+      <button type="button" class="toggle-chip" @click="emit('update:ordering', nextOrdering)">
+        {{ $t("fill.order") }} · {{ $t(`fill.orderings.${ordering}`) }}
+      </button>
+      <button type="button" class="toggle-chip" @click="emit('update:dir', dir === 'horizontal' ? 'vertical' : 'horizontal')">
+        {{ dir === "horizontal" ? "→" : "↓" }} {{ $t(`fill.${dir}`) }}
+      </button>
+    </div>
+
+    <section class="step-section candidates" :aria-label="$t('fill.candidates')">
+      <div class="step-row">
+        <span class="step-title">{{ $t("fill.possibleWords", { n: candidates.length }, candidates.length) }}</span>
+        <span class="step-note">{{ $t("fill.hoverPreview") }}</span>
+      </div>
+      <p v-if="loading" class="step-empty">{{ $t("fill.searching") }}</p>
+      <p v-else-if="!candidates.length" class="step-empty">{{ $t("fill.noCandidates") }}</p>
+      <div v-else class="word-list" @mouseleave="emit('hover', '')">
+        <button v-for="w in shown" :key="w" type="button" class="word-row" @mouseenter="emit('hover', w)"
+          @focus="emit('hover', w)" @blur="emit('hover', '')" @click="emit('place', w)">
+          <span class="word-row-word">{{ w }}</span>
+        </button>
+      </div>
+      <button v-if="candidates.length > shown.length" type="button" class="link-btn" @click="limit += PAGE">
+        {{ $t("fill.seeMore", { n: candidates.length - shown.length }) }}
+      </button>
+    </section>
+  </template>
+
+  <div v-if="fillMode === 'heatmap'" class="step-footer">
+    <button type="button" class="mf-btn" @click="completeAll">{{ $t("fill.completeRest") }}</button>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { Grid, nullCell } from "grid";
+import type { Bounds, Cell, CellProba, Direction } from "grid";
+import Theme from "../sidebars/Theme.vue";
+import BlockedSlot from "./BlockedSlot.vue";
+import type { Method, Ordering, Step } from "../../types";
+import type { GridProgress } from "../../js/gridProgress";
+import { gridSlots } from "../../js/gridProgress";
+import { cellName, crossingBounds, deadCells, slotIndex } from "../../js/slots";
+import "./steps.css";
+
+const PAGE = 8;
+const props = defineProps<{
+  grid: Grid;
+  focus: Cell;
+  dir: Direction;
+  fillMode: "heatmap" | "theme";
+  method: Method;
+  ordering: Ordering;
+  cellProbas: CellProba[][];
+  searchResult: string[];
+  loading: boolean;
+  progress: GridProgress;
+}>();
+const emit = defineEmits<{
+  (event: "update:fillMode", value: "heatmap" | "theme"): void;
+  (event: "update:method", value: Method): void;
+  (event: "update:ordering", value: Ordering): void;
+  (event: "update:dir", value: Direction): void;
+  (event: "hover", word: string): void;
+  (event: "place", word: string): void;
+  (event: "focus", cell: Cell, dir: Direction): void;
+  (event: "definition", cell: Cell): void;
+  (event: "go", step: Step): void;
+  (event: "update"): void;
+  (event: "analysis", value: any): void;
+  (event: "recommend", value: { x: number; y: number }[]): void;
+}>();
+const { t } = useI18n();
+const themeRef = ref<InstanceType<typeof Theme> | null>(null);
+const limit = ref(PAGE);
+
+const hasFocus = computed(() => !Grid.equal(props.focus, nullCell));
+const bounds = computed<Bounds | null>(() => {
+  if (!hasFocus.value || props.focus.definition) return null;
+  const b = props.grid.getBounds(props.focus, props.dir);
+  return b && b.length >= 2 ? b : null;
+});
+const blocked = computed(() => !!bounds.value && deadCells(props.cellProbas, bounds.value).length > 0);
+
+function slotLabel(b: Bounds, dir: Direction) {
+  return t(dir === "vertical" ? "fill.column" : "fill.row", { n: slotIndex(b, dir) });
+}
+/** Crossing word through `c`, when it is complete: it then fixes the letter. */
+function completeCrossing(c: Cell) {
+  const b = crossingBounds(props.grid, c, props.dir);
+  return b && b.cells.every((x) => x.text) ? b : null;
+}
+function imposed(c: Cell) {
+  return !!c.text && !!completeCrossing(c);
+}
+const imposers = computed(() => {
+  if (!bounds.value) return [];
+  return bounds.value.cells
+    .filter((c) => c.text)
+    .map((c) => {
+      const b = completeCrossing(c);
+      if (!b) return null;
+      return { letter: c.text, word: b.cells.map((x) => x.text).join("") };
+    })
+    .filter((x): x is { letter: string; word: string } => !!x)
+    .slice(0, 3);
+});
+
+const longest = computed(() =>
+  gridSlots(props.grid).sort((a, b) => b.bounds.length - a.bounds.length)[0]
+);
+
+const candidates = computed<string[]>(() => {
+  const p = props.focus;
+  let words: string[];
+  if (props.method === "simple") {
+    words = [...props.searchResult];
+  } else {
+    // bestWordsH/V are added by the worker on top of CellProba.
+    const cp = props.cellProbas?.[p.y]?.[p.x] as (CellProba & { bestWordsH?: string[]; bestWordsV?: string[] }) | undefined;
+    words = cp ? [...((props.dir === "horizontal" ? cp.bestWordsH : cp.bestWordsV) || [])] : [];
+  }
+  if (props.ordering === "alpha") words.sort((a, b) => a.localeCompare(b));
+  else if (props.ordering === "inverse-alpha") words.sort((a, b) => b.localeCompare(a));
+  else if (props.ordering === "random") words.sort(() => Math.random() - 0.5);
+  return words;
+});
+const shown = computed(() => candidates.value.slice(0, limit.value));
+watch(() => [props.focus.x, props.focus.y, props.dir], () => (limit.value = PAGE));
+
+const orderings = computed<Ordering[]>(() =>
+  props.method === "accurate" ? ["best", "alpha", "inverse-alpha", "random"] : ["alpha", "inverse-alpha", "random"]
+);
+const nextOrdering = computed(() => {
+  const ords = orderings.value;
+  return ords[(ords.indexOf(props.ordering) + 1) % ords.length];
+});
+
+/** "Compléter le reste": the solver lives in the theme panel. */
+async function completeAll() {
+  emit("update:fillMode", "theme");
+  await nextTick();
+  await nextTick();
+  themeRef.value?.startCompletion();
+}
+defineExpose({ completeAll });
+</script>
+
+<style scoped>
+.imposed-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.imposed-swatch {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 10px;
+  border-radius: 2px;
+  background: var(--mf-info-soft);
+}
+
+.candidates {
+  gap: 4px;
+}
+</style>

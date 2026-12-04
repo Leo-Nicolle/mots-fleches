@@ -1,105 +1,85 @@
 <template>
-  <Layout :breadcrumbs="breadcrumbs" @scroll="onScroll" :left-panel-scroll="highlightMode !== 'autofill' && highlightMode !== 'theme'">
-    <template #left-panel>
-      <div class="editor-panel">
-        <span class="title">
-          <h2 class="grid-title">
-            {{ grid.title ? grid.title : $t("buttons.newGrid") }}
-          </h2>
-          <span class="title-actions">
-            <span v-for="user in remoteUsers" :key="user.clientId" class="collab-user"
-              :style="{ background: user.color }" :title="user.name + (user.focus ? ` (${user.focus.x},${user.focus.y})` : '')">
-              {{ user.name.slice(0, 1).toUpperCase() }}
-            </span>
-            <n-tooltip v-if="collabStatus" trigger="hover">
-              <template #trigger>
-                <span class="collab-dot" :class="collabStatus"></span>
-              </template>
-              {{ $t(`collab.${collabStatus}`) }}
-            </n-tooltip>
-            <GridModal v-model:grid="grid" @open="focus = nullCell" />
-          </span>
-        </span>
-        <ModeControl v-model:mode="highlightMode" :suggested="suggestedMode" />
-        <Buttons v-model:dir="dir" v-model:method="method" v-model:ordering="ordering" :mode="highlightMode"
-          :is-definition="focus.definition"></Buttons>
-        <Autofill v-if="highlightMode === 'autofill'" :grid="grid" />
-        <Theme v-else-if="highlightMode === 'theme'" :grid="grid" :focus="focus" :dir="dir"
-          @place="onGridUpdate" @analysis="onThemeAnalysis" @recommend="onRecommend" />
-        <Suggestion v-else-if="!focus.definition" :point="focus" :dir="dir" :grid-id="grid.id" :method="method"
-          :ordering="ordering" :cellProbas="cellProbas" :searchResult="searchResult" :loading="isLoadingSuggestions"
-          @hover="onHover" @click="onClick" @mouseout="onMouseOut">
-        </Suggestion>
-        <Definition v-else-if="focus.definition" :grid="grid" :focus="focus" :dir="dir" :style="style" />
+  <EditorLayout :title="grid.title || $t('buttons.newGrid')" :size="`${grid.cols} × ${grid.rows}`" :step="step"
+    :back="back" :info="stepInfo" :collab-status="collabStatus" :remote-users="remoteUsers" :collab-line="collabLine"
+    :save-text="saveText" @scroll="onScroll">
+    <template #title-actions>
+      <GridModal v-model:grid="grid" @open="focus = nullCell" />
+    </template>
+
+    <template #main>
+      <div class="editor-canvas" ref="container">
+        <div v-if="step === 'export'" class="export-preview">
+          <SVGGrid v-if="exportPreview" :grid="grid" dir="horizontal" :focus="nullCell" :style="exportPreview.style"
+            :export-options="exportPreview.options" class="svg-grid" />
+        </div>
+        <template v-else>
+          <div class="superpose grid-frame">
+            <SVGGrid @focus="onGridFocus" @hover="(cell) => (hoveredCell = cell)" @toggle-direction="toggleDirection"
+              :grid="grid" :focus="focus" :dir="dir" :style="style" :zoom="1 / zoom" class="svg-grid" :export-options="{
+                ...defaultExportOptions,
+                texts: true,
+                highlight: true,
+              }"></SVGGrid>
+            <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :cellProbas="cellProbas" :zoom="zoom"
+              :mode="highlightMode" :offset="offset" :dir="dir" :theme-heat="themeHeat"
+              :recommended-slot="recommendedSlot" @update="onGridUpdate" />
+            <CollabCursors v-if="remoteUsers && remoteUsers.length" :style="style" :zoom="zoom"
+              :remote-users="remoteUsers" />
+            <GridInput :class="{ 'grid-input--idle': Grid.equal(focus, nullCell) }" :grid="grid" :dir="dir" :style="style" :cell="focus" :offset="offset" :zoom="zoom"
+              @focus="onGridFocus" @update="onGridUpdate" @keyup="onKeyUp">
+            </GridInput>
+          </div>
+          <div class="below-grid">
+            <div v-if="highlightMode === 'heatmap'" class="legend">
+              <span class="legend-title">{{ $t("editor.legend") }}</span>
+              <span v-for="b in legend" :key="b.key" class="legend-item">
+                <span aria-hidden="true" class="legend-swatch" :style="{ background: b.color }"></span>{{ $t(`editor.heat.${b.key}`) }}
+              </span>
+            </div>
+            <div v-else-if="highlightMode === 'check'" class="legend">
+              <span v-for="p in checkLegend" :key="p" class="legend-item">
+                <span aria-hidden="true" class="legend-swatch" :style="{ background: problemColors[p] }"></span>{{ $t(`check.legend.${p}`) }}
+              </span>
+            </div>
+            <div class="below-row">
+              <div class="hints">
+                <span class="hint"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd><span>{{ $t("shortcuts.moveAround") }}</span></span>
+                <span class="hint"><kbd>Esc</kbd><span>{{ $t("shortcuts.toggleDefinition") }}</span></span>
+              </div>
+              <div class="zoom">
+                <button type="button" class="zoom-btn" :aria-label="$t('tooltips.zoomOut')" @click="onZoomOut">−</button>
+                <span class="mf-mono zoom-value">{{ Math.round(zoom * 100) }} %</span>
+                <button type="button" class="zoom-btn" :aria-label="$t('tooltips.zoomIn')" @click="onZoomIn">+</button>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
     </template>
-    <template #body>
-      <div class="container" ref="container">
-        <div class="controls">
-          <n-tooltip trigger="hover">
-            <template #trigger>
-              <n-button class="zoom-controls" @click="resetGrid">
-                {{ $t("buttons.reset") }}
-              </n-button>
-            </template>
-            {{ $t("tooltips.reset") }}
-          </n-tooltip>
-          <span class="zoom-controls">
-            {{ $t("buttons.zoom") }}
-            <n-tooltip trigger="hover">
-              <template #trigger>
-                <n-button @click="onZoomIn" circle>
-                  <n-icon>
-                    <AddCircleOutline />
-                  </n-icon>
-                </n-button>
-              </template>
-              {{ $t("tooltips.zoomIn") }}
-            </n-tooltip>
-            <n-tooltip trigger="hover">
-              <template #trigger>
-                <n-button @click="onZoomOut" circle>
-                  <n-icon>
-                    <RemoveCircleOutline />
-                  </n-icon>
-                </n-button>
-              </template>
-              {{ $t("tooltips.zoomOut") }}
-            </n-tooltip>
-          </span>
-          <span class="zoom-controls help">
-            <ShortcutHelp auto-open />
-          </span>
-        </div>
-        <div class="superpose">
-          <SVGGrid @focus="onGridFocus" @hover="(cell) => (hoveredCell = cell)" @toggle-direction="toggleDirection"
-            :grid="grid" :focus="focus"
-            :dir="dir" :style="style" :zoom="1 / zoom" class="svg-grid" :export-options="{
-    ...defaultExportOptions,
-    texts: true,
-    highlight: true,
-  }"></SVGGrid>
-          <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :cellProbas="cellProbas" :zoom="zoom"
-            :mode="highlightMode" :offset="offset" :dir="dir" :theme-heat="themeHeat" :recommended-slot="recommendedSlot"
-            @update="onGridUpdate" />
-          <CollabCursors v-if="remoteUsers && remoteUsers.length" :style="style" :zoom="zoom"
-            :remote-users="remoteUsers" />
-          <GridInput :grid="grid" :dir="dir" :style="style" :cell="focus" :offset="offset" :zoom="zoom"
-            @focus="onGridFocus" @update="onGridUpdate" @keyup="onKeyUp">
-          </GridInput>
-        </div>
-      </div>
+
+    <template #aside>
+      <FillStep v-if="step === 'fill'" ref="fillRef" v-model:fill-mode="fillMode" v-model:method="method"
+        v-model:ordering="ordering" v-model:dir="dir" :grid="grid" :focus="focus" :cell-probas="cellProbas"
+        :search-result="searchResult" :loading="isLoadingSuggestions" :progress="progress"
+        @hover="(w) => (w ? onHover(w) : onMouseOut())" @place="onClick" @focus="focusCell"
+        @definition="makeDefinition" @go="setStep" @update="onGridUpdate" @analysis="onThemeAnalysis"
+        @recommend="onRecommend" />
+      <ArrowsStep v-else-if="step === 'arrows'" :grid="grid" :focus="focus" :progress="progress" :version="version"
+        @update="onGridUpdate" @go="setStep" />
+      <DefinitionsStep v-else-if="step === 'definitions'" :grid="grid" :focus="focus" :style="style"
+        :progress="progress" :version="version" @update="onGridUpdate" @focus="focusCell" />
+      <CheckStep v-else-if="step === 'check'" :grid="grid" :validity="validity" :cell-probas="cellProbas"
+        :version="version" @go="onCheckGo" @solve="solveFromCheck" @definition="makeDefinition"
+        @update="onGridUpdate" />
+      <ExportStep v-else :grid="grid" :style="style" :problems="problemCount" @go="setStep"
+        @preview="(p) => (exportPreview = p)" />
     </template>
-  </Layout>
+  </EditorLayout>
 </template>
 
 <script setup lang="ts">
-import { ref, watchEffect, onMounted, computed, onBeforeUnmount, watch, unref, defineModel } from "vue";
+import { ref, watchEffect, onMounted, computed, watch, unref, defineModel, nextTick } from "vue";
 import type { CollabStatus, RemoteUser } from '../js/useCollab';
-import {
-  AddCircleOutline,
-  RemoveCircleOutline,
-} from "@vicons/ionicons5";
 import throttle from "lodash.throttle";
 import {
   Grid,
@@ -110,29 +90,32 @@ import {
   CellProba,
   GridValidity,
   ProblemBound,
+  SolutionStyle,
 } from "grid";
-import Layout from "../layouts/Main.vue";
+import EditorLayout, { type StepInfo } from "../layouts/EditorLayout.vue";
 import SVGGrid from "./svg-renderer/Grid.vue";
 import GridInput from "./svg-renderer/GridInput.vue";
-import { Breadcrumbs, defaultExportOptions, Method, Mode, Ordering } from "../types";
+import { defaultExportOptions, ExportOptions, Method, Mode, Ordering, Step, steps } from "../types";
 import GridModal from "./modals/GridModal.vue";
-import Autofill from "./sidebars/Autofill.vue";
-import Theme from "./sidebars/Theme.vue";
 import GridHighlight from "./svg-renderer/GridHighlight.vue";
-import Suggestion from "./sidebars/Suggestion.vue";
-import Definition from './sidebars/Definition.vue';
-import Buttons from './sidebars/Buttons.vue';
-import ModeControl from './sidebars/ModeControl.vue';
 import CollabCursors from './svg-renderer/CollabCursors.vue';
-import ShortcutHelp from './ShortcutHelp.vue';
+import FillStep from "./steps/FillStep.vue";
+import ArrowsStep from "./steps/ArrowsStep.vue";
+import DefinitionsStep from "./steps/DefinitionsStep.vue";
+import CheckStep from "./steps/CheckStep.vue";
+import ExportStep from "./steps/ExportStep.vue";
 import { workerController } from "../worker";
 import { postEvent } from "../js/telemetry";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
 import { matches } from "../js/shortcuts";
+import { computeProgress, rememberBlocked, resumeStep } from "../js/gridProgress";
+import { cellName, deadSlots } from "../js/slots";
+import { heatColors } from "../theme/heat";
 /**
- * Component to edit a grid
+ * Component to edit a grid, one step at a time:
+ * Remplir › Flèches › Définitions › Vérifier › Exporter
  */
 const props = defineProps<{
   style: GridStyle;
@@ -143,49 +126,110 @@ const emit = defineEmits<{
   (event: "update"): void;
   (event: "focus-change", x: number, y: number): void;
 }>();
-const i18n = useI18n();
-const breadcrumbs = ref<Breadcrumbs>([]);
+const { t } = useI18n();
 const router = useRouter();
+const route = useRoute();
 const grid = defineModel<Grid>({ required: true });
 const dir = ref<Direction>("horizontal");
 const focus = ref<Cell>(nullCell);
 const hoveredCell = ref<Cell>(nullCell);
 const container = ref(null as unknown as HTMLDivElement);
-const offset = ref<[number, number]>([-10, 0]);
+const offset = ref<[number, number]>([0, 0]);
 const method = ref<Method>("accurate");
 const ordering = ref<Ordering>("best");
 const orderings = ref<Ordering[]>(["best", "alpha", "inverse-alpha", "random"]);
 const zoom = ref(1);
-const highlightMode = ref<Mode>("heatmap");
+const fillMode = ref<"heatmap" | "theme">("heatmap");
 const cellProbas = ref<CellProba[][]>([]);
 const themeHeat = ref<{ x: number; y: number; domain: number }[]>([]);
 const recommendedSlot = ref<{ x: number; y: number }[]>([]);
 const searchResult = ref<string[]>([]);
 const refreshingRun = ref(false);
 const refreshingSearch = ref(false);
-const gridComplete = ref(false);
-const suggestCheck = ref(false);
-const modeGuideSeen = ref(
-  localStorage.getItem("motsflex-mode-guide-seen") === "1"
+const validity = ref<GridValidity>();
+const version = ref(0);
+const fillRef = ref<InstanceType<typeof FillStep> | null>(null);
+const exportPreview = ref<{ style: GridStyle | SolutionStyle; options: ExportOptions }>();
+const back = ref<{ to: string; text: string }>({ to: "/grids", text: t("list.myGrids") });
+
+// ── Steps ────────────────────────────────────────────────────────────────
+const step = computed<Step>(() => {
+  const s = route.params.step as Step;
+  return steps.includes(s) ? s : "fill";
+});
+function setStep(s: Step) {
+  if (s === step.value) return;
+  router.replace({ params: { ...route.params, step: s }, query: route.query });
+}
+const highlightMode = computed<Mode>(() =>
+  step.value === "fill" ? fillMode.value : step.value === "check" ? "check" : "normal"
 );
-const suggestedMode = computed<Mode | undefined>(() =>
-  suggestCheck.value ? "check" : undefined
+watch(step, (s) => postEvent("editor-step", { props: { step: s } }));
+
+const progress = computed(() => {
+  version.value;
+  return computeProgress(grid.value);
+});
+const dead = computed(() => {
+  version.value;
+  return deadSlots(grid.value, cellProbas.value);
+});
+const problemCount = computed(() => {
+  const v = validity.value;
+  const n = v ? Object.keys(v.horizontal).length + Object.keys(v.vertical).length : 0;
+  return n + dead.value.length;
+});
+watch(dead, (d) => {
+  if (cellProbas.value.length) rememberBlocked(grid.value.id, d.length > 0);
+});
+
+const stepInfo = computed<Partial<Record<Step, StepInfo>>>(() => {
+  const p = progress.value;
+  return {
+    fill: {
+      count: t("editor.count.letters", { done: p.letters, total: p.totalLetters }),
+      badge: dead.value.length ? t("editor.impossible", { n: dead.value.length }, dead.value.length) : undefined,
+    },
+    arrows: { count: t("editor.count.arrows", { done: p.arrows, total: p.totalSlots }) },
+    definitions: { count: t("editor.count.definitions", { done: p.definitions, total: p.totalSlots }) },
+    check: validity.value
+      ? problemCount.value
+        ? { count: t("editor.count.points", { n: problemCount.value }, problemCount.value), tone: "error" }
+        : { count: t("editor.count.ok") }
+      : { count: "…" },
+    export: { count: "PDF · SVG" },
+  };
+});
+
+const saveText = computed(() =>
+  props.collabStatus === "connected" ? t("account.synced")
+    : props.collabStatus === "connecting" ? t("collab.connecting")
+      : api.mode === "idb" ? t("account.savedLocally") : t("editor.saved")
 );
+const collabLine = computed(() => {
+  const u = props.remoteUsers?.find((u) => u.focus);
+  return u ? t("editor.userAt", { name: u.name, cell: cellName(u.focus!) }) : "";
+});
+
+const legend = [
+  { key: "high", color: heatColors.high },
+  { key: "mid", color: heatColors.mid },
+  { key: "low", color: heatColors.low },
+  { key: "none", color: heatColors.none },
+];
+const checkLegend = ["unknown", "incomplete", "noarrow", "nodef"] as const;
+/** Same colours as the `.problem.*` overlays in GridHighlight.vue. */
+const problemColors: Record<string, string> = {
+  unknown: "rgba(130, 9, 51, .42)",
+  incomplete: "rgba(255, 207, 153, .75)",
+  noarrow: "rgba(159, 208, 240, .75)",
+  nodef: "rgba(47, 156, 149, .28)",
+};
+
 const throttledCheckGrid = throttle(
   () => workerController.checkGrid(grid.value),
   500
 );
-function resetGrid() {
-  grid.value.cells.forEach((row) => {
-    row.forEach((cell) => {
-      if (cell.definition) {
-        cell.arrows = ['none', 'none', 'none'];
-      }
-      // cell.text = '';
-    });
-  });
-  onGridUpdate();
-}
 function refreshCellProba() {
   refreshingRun.value = true;
   workerController.run(grid.value);
@@ -196,6 +240,7 @@ function refreshSimpleSearch() {
 }
 const throttledRefresSimpleSearch = throttle(refreshSimpleSearch, 60);
 function onGridUpdate() {
+  version.value++;
   refreshCellProba();
   throttledCheckGrid();
   emit("update");
@@ -212,18 +257,7 @@ watch(focus, (cell) => {
     emit("focus-change", cell.x, cell.y);
   }
 });
-function computeOffset(e) {
-  const topOffset =
-    container.value.querySelector(".svg-grid").getBoundingClientRect().top -
-    container.value.getBoundingClientRect().top;
-  offset.value = [
-    (e ? e.target.scrollLeft : 0) - 10,
-    (e ? e.target.scrollTop : 0) - topOffset,
-  ];
-}
-function onScroll(e) {
-  computeOffset(e);
-}
+function onScroll(_e: Event) { }
 watchEffect(() => {
   grid.value.highlight(grid.value.getBounds(focus.value, dir.value).cells);
 });
@@ -233,53 +267,70 @@ watch(method, () => {
   }
   throttledRefresSimpleSearch();
 });
+
+function backFromHistory() {
+  const prev = router.options.history.state.back as string | null;
+  if (prev && prev.startsWith('/book/')) {
+    const id = prev.split('/')[2];
+    back.value = { to: `/book/${id}`, text: t("nav.book") };
+    api.db.getBook(id).then((book) => {
+      if (book) back.value = { to: `/book/${book.id}`, text: book.title };
+    });
+  }
+}
+
 onMounted(() => {
-  console.log("HERE");
-  computeOffset(null);
   workerController.checkGrid(grid.value);
   refreshCellProba();
-  const prev = router.options.history.state.back as string | null;
-  if (prev && prev.startsWith('/book')) {
-    api.db.getBook(prev.split('/')[2]).then((book) => {
-      if (!book) return;
-      breadcrumbs.value = [
-        { text: i18n.t('nav.books'), to: `/books` },
-        { text: book?.title, to: `/book/${book.id}` },
-        { text: grid.value.title }
-      ];
-    });
-  } else {
-    breadcrumbs.value = [
-      { text: i18n.t('nav.grids'), to: `/grids` },
-      { text: grid.value.title }
-    ];
+  backFromHistory();
+  if (!route.params.step) {
+    router.replace({ params: { ...route.params, step: resumeStep(progress.value) }, query: route.query });
   }
 });
 
-onBeforeUnmount(() => { });
 function onZoomIn() {
-  zoom.value = zoom.value + 0.1;
+  zoom.value = Math.round((zoom.value + 0.1) * 10) / 10;
 }
 function onZoomOut() {
-  zoom.value = Math.max(0.5, zoom.value - 0.1);
+  zoom.value = Math.max(0.5, Math.round((zoom.value - 0.1) * 10) / 10);
 }
 function onHover(value: string) {
   const cells = grid.value.getBounds(focus.value, dir.value).cells;
   if (!cells || !cells.length) return;
   grid.value.suggest([value], [cells[0]], [dir.value]);
 }
-function onMouseOut(value: string) {
+function onMouseOut() {
   grid.value.suggest([], [], []);
 }
 function onClick(value: string) {
   const cells = grid.value.getBounds(focus.value, dir.value).cells;
   if (!cells || !cells.length) return;
+  grid.value.suggest([], [], []);
   grid.value.setWord(value, cells[0], dir.value);
   postEvent("suggestion-click");
   onGridUpdate();
 }
 function toggleDirection() {
   dir.value = dir.value === "horizontal" ? "vertical" : "horizontal";
+}
+function focusCell(cell: Cell, d?: Direction) {
+  if (d) dir.value = d;
+  focus.value = grid.value.cells[cell.y]?.[cell.x] ?? cell;
+}
+function makeDefinition(cell: Cell) {
+  grid.value.setDefinition(cell, true);
+  grid.value.setText(cell, "");
+  onGridUpdate();
+}
+function onCheckGo(s: Step, cell?: Cell, d?: Direction) {
+  if (cell) focusCell(cell, d);
+  setStep(s);
+}
+async function solveFromCheck() {
+  setStep("fill");
+  await nextTick();
+  await nextTick();
+  fillRef.value?.completeAll();
 }
 function onGridFocus(cell: Cell) {
   focus.value = cell;
@@ -321,6 +372,7 @@ function onKeyUp(evt: KeyboardEvent) {
 workerController.on("run-result", (data) => {
   cellProbas.value = data;
   refreshingRun.value = false;
+  version.value++;
 });
 workerController.on("bail-result", () => {
   cellProbas.value = [];
@@ -340,6 +392,7 @@ workerController.on("start-locale-change", () => {
   refreshingSearch.value = true;
 });
 
+// ── Telemetry: stages reached ────────────────────────────────────────────
 const stageEvents = [
   { key: "filled", event: "grid-filled", check: (problems: Set<string>) => !problems.has("incomplete") },
   { key: "arrows", event: "grid-arrows", check: (problems: Set<string>) => !problems.has("noarrow") && !problems.has("too-many-arrows") },
@@ -364,7 +417,9 @@ function problemsOf(data: GridValidity): Set<string> {
 }
 
 let checkedOnce = false;
+let gridComplete = false;
 workerController.on("check-result", (data: GridValidity) => {
+  validity.value = data;
   const problems = problemsOf(data);
   if (checkedOnce) {
     for (const stage of stageEvents) {
@@ -378,10 +433,10 @@ workerController.on("check-result", (data: GridValidity) => {
     }
   }
   const complete = problems.size === 0;
-  if (complete && !gridComplete.value && checkedOnce) {
+  if (complete && !gridComplete && checkedOnce) {
     postEvent("grid-completed");
   }
-  gridComplete.value = complete;
+  gridComplete = complete;
   checkedOnce = true;
 });
 
@@ -393,25 +448,6 @@ watch(
   }
 );
 
-watch([gridComplete, highlightMode], () => {
-  suggestCheck.value =
-    gridComplete.value &&
-    highlightMode.value === "normal" &&
-    !modeGuideSeen.value;
-});
-
-watch(highlightMode, (mode) => {
-  if (mode === "check" && suggestCheck.value) {
-    modeGuideSeen.value = true;
-    localStorage.setItem("motsflex-mode-guide-seen", "1");
-    suggestCheck.value = false;
-  }
-});
-
-watch(highlightMode, (mode) => {
-  postEvent("editor-mode", { props: { mode } });
-});
-
 watch([focus, dir], () => {
   throttledRefresSimpleSearch();
 });
@@ -422,75 +458,127 @@ const isLoadingSuggestions = computed(() => {
     : refreshingSearch.value;
 });
 </script>
-
 <style>
-.container {
+.editor-canvas {
+  min-height: 100%;
   box-sizing: border-box;
-  margin-left: 10px;
-}
-
-.editor-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 100%;
+  justify-content: center;
+  gap: 22px;
+  padding: 24px;
+  width: max-content;
+  min-width: 100%;
 }
 
-.editor-panel > .title,
-.editor-panel > .buttons {
-  flex-shrink: 0;
+.grid-frame {
+  box-shadow: var(--mf-shadow-grid);
+  /* own stacking context: the check overlays (z-index: -1) sit between
+     this white background and the grid drawing */
+  isolation: isolate;
+  background: #fff;
 }
 
-.title {
+.svg-grid {
+  display: block;
+}
+
+.export-preview {
+  background: #fff;
+  box-shadow: var(--mf-shadow-grid);
+  padding: 24px;
+  max-width: 100%;
+  overflow: auto;
+}
+
+.below-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  min-width: min(587px, 100%);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+}
+
+.legend-title {
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.legend-item {
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+.legend-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(43, 11, 23, .18);
+  box-sizing: border-box;
+}
+
+.below-row {
+  display: flex;
   justify-content: space-between;
+  align-items: center;
   width: 100%;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
-.title .grid-title {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.hints {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
 }
 
-.title-actions {
+.hint {
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-.svg-grid {
-  padding-right: 20px;
-  padding-bottom: 20px;
+.hint>span {
+  margin-left: 2px;
 }
 
-.controls {
-  position: fixed;
-  bottom: 10px;
-  right: 10px;
-  margin-bottom: 5px;
+.zoom {
   display: flex;
   align-items: center;
-  gap: 5px;
-  width: 100%;
-  margin-left: 10px;
-  justify-content: flex-end;
-  z-index: 100;
-  pointer-events: none;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mf-ink-2);
 }
 
-.zoom-controls {
-  pointer-events: auto;
-  background-color: #fff;
-  padding: 4px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
+.zoom-btn {
+  font: inherit;
+  cursor: pointer;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 1px solid var(--mf-line-strong);
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.zoom-value {
+  min-width: 44px;
+  text-align: center;
 }
 
 text.highlighted {
@@ -498,42 +586,22 @@ text.highlighted {
 }
 
 .text.suggested {
-  fill: #777;
+  fill: var(--mf-primary);
 }
 
 .text.highlighted>rect {
-  fill: #def;
+  fill: rgba(159, 208, 240, .45);
 }
 
 .superpose {
   display: grid;
 }
 
+.grid-input--idle textarea {
+  opacity: 0;
+}
+
 .superpose>* {
   grid-area: 1 / 1 / 1 / 1;
-}
-
-.collab-dot {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  cursor: default;
-}
-.collab-dot.connected    { background: #2ecc71; }
-.collab-dot.connecting   { background: #f39c12; }
-.collab-dot.disconnected { background: #e74c3c; }
-
-.collab-user {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: default;
 }
 </style>

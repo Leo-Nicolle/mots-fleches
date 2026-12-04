@@ -1,0 +1,156 @@
+import type { ArrowDir, Bounds, Direction, Grid } from "grid";
+import type { Step } from "../types";
+
+/**
+ * Per-step progress of a grid, computed from the grid alone (no dictionary).
+ * Mirrors the slot rules of `Grid.check` in the grid package.
+ */
+export type GridProgress = {
+  /** letter cells that hold a letter */
+  letters: number;
+  /** letter cells */
+  totalLetters: number;
+  /** slots (≥ 2 letters) fed by exactly one arrow */
+  arrows: number;
+  /** slots fed by no arrow */
+  missingArrows: number;
+  /** slots fed by more than one arrow */
+  extraArrows: number;
+  /** slots whose definition text is written */
+  definitions: number;
+  /** slots (words of 2 letters or more) */
+  totalSlots: number;
+};
+
+export type GridStatus = "in-progress" | "ready" | "blocked";
+
+/** Arrows that feed a slot, relative to its first cell. */
+const FEEDING_ARROWS: Record<Direction, { x: number; y: number; arrow: ArrowDir }[]> = {
+  horizontal: [
+    { x: -1, y: 0, arrow: "right" },
+    { x: 0, y: -1, arrow: "downright" },
+  ],
+  vertical: [
+    { x: 0, y: -1, arrow: "down" },
+    { x: -1, y: 0, arrow: "rightdown" },
+  ],
+};
+
+export type SlotFeed = {
+  /** definition cell holding the arrow */
+  x: number;
+  y: number;
+  /** index of the arrow in `cell.arrows` */
+  arrowIndex: number;
+  /** definition text for this slot ('' when not written) */
+  text: string;
+};
+
+/** Definition cells (with the arrow) that feed a slot. */
+export function slotFeeds(grid: Grid, bounds: Bounds, dir: Direction): SlotFeed[] {
+  const feeds: SlotFeed[] = [];
+  for (const { x, y, arrow } of FEEDING_ARROWS[dir]) {
+    const pos = { x: bounds.start.x + x, y: bounds.start.y + y };
+    if (!grid.isValid(pos) || !grid.isDefinition(pos)) continue;
+    const cell = grid.cells[pos.y][pos.x];
+    cell.arrows.forEach((a, arrowIndex) => {
+      if (a !== arrow) return;
+      const lines = (cell.text || "").split("\n\n");
+      const text = lines[arrowIndex === 2 ? 1 : 0] ?? "";
+      feeds.push({ x: pos.x, y: pos.y, arrowIndex, text: text.trim() });
+    });
+  }
+  return feeds;
+}
+
+/** All slots of the grid (words of 2 letters or more), both directions. */
+export function gridSlots(grid: Grid): { bounds: Bounds; dir: Direction }[] {
+  return (["horizontal", "vertical"] as Direction[]).flatMap((dir) =>
+    grid
+      .getWords(dir)
+      .filter((b) => b.length >= 2)
+      .map((bounds) => ({ bounds, dir }))
+  );
+}
+
+export function computeProgress(grid: Grid): GridProgress {
+  let letters = 0;
+  let totalLetters = 0;
+  grid.cells.forEach((row) =>
+    row.forEach((cell) => {
+      if (cell.definition) return;
+      totalLetters++;
+      if (cell.text && cell.text.trim().length) letters++;
+    })
+  );
+  let arrows = 0;
+  let missingArrows = 0;
+  let extraArrows = 0;
+  let definitions = 0;
+  const slots = gridSlots(grid);
+  for (const { bounds, dir } of slots) {
+    const feeds = slotFeeds(grid, bounds, dir);
+    if (feeds.length === 0) missingArrows++;
+    else if (feeds.length > 1) extraArrows++;
+    else arrows++;
+    if (feeds.length === 1 && feeds[0].text.length) definitions++;
+  }
+  return {
+    letters,
+    totalLetters,
+    arrows,
+    missingArrows,
+    extraArrows,
+    definitions,
+    totalSlots: slots.length,
+  };
+}
+
+/** First step that is not finished: where a grid should reopen. */
+export function resumeStep(p: GridProgress): Step {
+  if (p.letters < p.totalLetters) return "fill";
+  if (p.arrows < p.totalSlots) return "arrows";
+  if (p.definitions < p.totalSlots) return "definitions";
+  return "check";
+}
+
+/**
+ * Status shown on a grid card. "blocked" comes from the editor (a slot
+ * where no word fits), stored with `rememberBlocked`.
+ */
+export function gridStatus(grid: Grid, p: GridProgress = computeProgress(grid)): GridStatus {
+  if (isRememberedBlocked(grid.id)) return "blocked";
+  if (
+    p.totalSlots > 0 &&
+    p.letters === p.totalLetters &&
+    p.arrows === p.totalSlots &&
+    p.definitions === p.totalSlots
+  ) {
+    return "ready";
+  }
+  return "in-progress";
+}
+
+const BLOCKED_KEY = "motsflex-blocked-grids";
+
+function readBlocked(): Record<string, true> {
+  try {
+    return JSON.parse(localStorage.getItem(BLOCKED_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function isRememberedBlocked(id: string): boolean {
+  if (typeof localStorage === "undefined") return false;
+  return !!readBlocked()[id];
+}
+
+export function rememberBlocked(id: string, blocked: boolean) {
+  if (typeof localStorage === "undefined") return;
+  const all = readBlocked();
+  if (blocked === !!all[id]) return;
+  if (blocked) all[id] = true;
+  else delete all[id];
+  localStorage.setItem(BLOCKED_KEY, JSON.stringify(all));
+}

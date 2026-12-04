@@ -366,6 +366,14 @@ onBeforeUnmount(() => {
   workerController.off("deepen-progress", onDeepenProgress);
   workerController.off("deepen-result", onDeepenResult);
 });
+
+/** Switch to the whole-grid mode and start the solver ("Compléter le reste"). */
+function startCompletion() {
+  mode.value = "deepen";
+  clearPreview();
+  startDeepen();
+}
+defineExpose({ startCompletion });
 </script>
 
 <style scoped>

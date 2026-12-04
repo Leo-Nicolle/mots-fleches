@@ -1,13 +1,24 @@
 <template>
   <Layout v-if="style && solutionsStyle"
-    :breadcrumbs="isBook ? [{ text: $t('nav.books'), to: '/books' }, { text: book!.title }] : [{ text: $t('nav.grids') }]"
-    :eltList="displayedGrids"
+    :title="isBook ? (book?.title || $t('nav.book')) : $t('list.myGrids')"
+    :subtitle="$t('list.subtitle')"
+    :create-label="$t('buttons.newGrid')"
+    :breadcrumbs="isBook ? [{ text: $t('nav.books'), to: '/books' }, { text: book?.title ?? '' }] : undefined"
+    :eltList="visibleGrids"
     :onCreate="canWrite ? openNewGrid : undefined"
     :onDelete="onDelete"
-    :getLink="(grid) => `/grid/${grid.id}/${style.id}`"
+    :getLink="(grid) => `/grid/${grid.id}/${style!.id}/${progressOf(grid).step}`"
     @select="(s) => (selected = s)"
     :has-create-button="canWrite"
     :has-delete-button="canWrite">
+    <template #filters>
+      <div class="mf-chips" role="group" :aria-label="$t('list.filter')">
+        <button v-for="f in statusFilters" :key="f" type="button" class="mf-chip"
+          :aria-pressed="statusFilter === f" @click="statusFilter = f">
+          {{ $t(`list.filters.${f}`) }}<span class="mf-chip-count">{{ statusCounts[f] }}</span>
+        </button>
+      </div>
+    </template>
     <template v-slot:left-panel>
       <n-alert v-if="!isBook && api.mode === 'idb' && grids.length >= 2 && showSyncPrompt"
         :title="$t('account.syncCta')" type="info" closable :on-close="dismissSyncPrompt">
@@ -17,7 +28,6 @@
       </n-alert>
       <BookButtons v-if="isBook && book" :style="style" :solutionsStyle="solutionsStyle" :selected="selectedIds"
         v-model="book" @update="fetch" />
-      <h3>{{ $t("nav.grids") }}</h3>
       <GroupFilter
         v-if="!isBook && api.mode === 'remote' && myGroups.length > 0"
         v-model="activeGroupId"
@@ -27,20 +37,31 @@
       <GridCopyModal :isBook="isBook" :gridIds="selectedIds" />
       <ExportButton route="book-export" :query="exportQuery" />
       <ExportModal :grids="selected.length ? selected : displayedGrids" :style="style" :solutionsStyle="solutionsStyle" />
-      <n-button round @click="download"> {{ $t('buttons.download') }} </n-button>
+      <n-button @click="download"> {{ $t('buttons.download') }} </n-button>
       <UploadModal v-if="canWrite" :title="$t('buttons.uploadGrids')" :buttonText="$t('buttons.uploadGrids')" @ok="onUpload" />
       <ImportGridModal v-if="isDev && !isBook" @imported="fetch" />
     </template>
     <template #card-title="{ elt }">
       <GridModal v-model:grid="(elt as Grid)" />
-      <span>
-        {{ elt.title ? elt.title : $t("buttons.newGrid") }}
-      </span>
+      <h2>{{ elt.title ? elt.title : $t("buttons.newGrid") }}</h2>
+      <span class="mf-mono card-size">{{ elt.cols }} × {{ elt.rows }}</span>
     </template>
-    <template #card-body="{ i }">
+    <template #card-meta="{ elt }">
+      <div class="card-status">
+        <span :class="['status-badge', `status-badge--${progressOf(elt).status}`]">
+          {{ $t(`list.status.${progressOf(elt).status}`) }}
+        </span>
+        <span class="card-step">
+          {{ $t(`steps.${progressOf(elt).step}`) }}
+          <span class="mf-mono">{{ progressOf(elt).label }}</span>
+        </span>
+      </div>
+      <span class="card-bar" aria-hidden="true"><span :style="{ width: `${progressOf(elt).ratio * 100}%` }"></span></span>
+    </template>
+    <template #card-body="{ elt }">
       <div class="preview">
-        <span v-if="thumbnails[i]" v-html="thumbnails[i]"></span>
-        <img v-else src="/placeholder.png" />
+        <span v-if="thumbnails[displayedGrids.indexOf(elt)]" v-html="thumbnails[displayedGrids.indexOf(elt)]"></span>
+        <img v-else src="/placeholder.png" alt="" />
       </div>
     </template>
   </Layout>
@@ -74,6 +95,8 @@ import { Book } from "database";
 import type { GroupSummary } from "database";
 import { postEvent } from "../js/telemetry";
 import { useI18n } from "vue-i18n";
+import { computeProgress, gridStatus, resumeStep, type GridStatus } from "../js/gridProgress";
+import type { Step } from "../types";
 
 /**
  * View to display all grids in a grid layout
@@ -105,6 +128,43 @@ const canWrite = computed(() => !isBook.value ? activeGroupId.value === null : b
 const selectedIds = computed(() => selected.value.map((s) => s.id));
 const displayedGrids = computed(() =>
   activeGroupId.value === null ? grids.value : groupGrids.value
+);
+type CardProgress = { status: GridStatus; step: Step; label: string; ratio: number };
+const progressCache = new WeakMap<Grid, CardProgress>();
+function progressOf(grid: Grid): CardProgress {
+  const cached = progressCache.get(grid);
+  if (cached) return cached;
+  const p = computeProgress(grid);
+  const step = resumeStep(p);
+  const [done, total] =
+    step === "fill" ? [p.letters, p.totalLetters]
+      : step === "arrows" ? [p.arrows, p.totalSlots]
+        : step === "definitions" ? [p.definitions, p.totalSlots]
+          : [p.totalSlots, p.totalSlots];
+  const res: CardProgress = {
+    status: gridStatus(grid, p),
+    step,
+    label: step === "check" ? "" : `${done} / ${total}`,
+    ratio: total ? done / total : 0,
+  };
+  progressCache.set(grid, res);
+  return res;
+}
+type StatusFilter = "all" | GridStatus;
+const statusFilters: StatusFilter[] = ["all", "in-progress", "ready", "blocked"];
+const statusFilter = ref<StatusFilter>("all");
+const statusCounts = computed(() => {
+  const counts: Record<StatusFilter, number> = { all: 0, "in-progress": 0, ready: 0, blocked: 0 };
+  displayedGrids.value.forEach((g) => {
+    counts.all++;
+    counts[progressOf(g).status]++;
+  });
+  return counts;
+});
+const visibleGrids = computed(() =>
+  statusFilter.value === "all"
+    ? displayedGrids.value
+    : displayedGrids.value.filter((g) => progressOf(g).status === statusFilter.value)
 );
 const exportQuery = computed(() => {
   const ids = (selected.value.length ? selected.value : displayedGrids.value)
@@ -253,14 +313,68 @@ onMounted(async () => {
   overflow: hidden;
 }
 
-.card-body {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.card-size {
+  font-size: 12px;
+  color: var(--mf-ink-2);
+  white-space: nowrap;
 }
 
-.card-body>svg {
-  max-width: 340px;
-  max-height: 340px;
+.card-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.card-step {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.card-step .mf-mono {
+  font-size: 12px;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.status-badge--in-progress {
+  background: var(--mf-primary-soft);
+  color: var(--mf-primary);
+}
+
+.status-badge--ready {
+  background: #E3F6E8;
+  color: var(--mf-ok);
+}
+
+.status-badge--blocked {
+  background: var(--mf-accent-soft);
+  color: var(--mf-on-accent);
+}
+
+.card-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--mf-line);
+  overflow: hidden;
+}
+
+.card-bar>span {
+  display: block;
+  height: 100%;
+  background: var(--mf-primary);
+  border-radius: 2px;
 }
 </style>

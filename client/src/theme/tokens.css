@@ -1,0 +1,248 @@
+/* MotsFlex UI tokens. Mirrors src/theme/tokens.ts. Not for the printed grid. */
+:root {
+  --mf-ink: #2B0B17;
+  --mf-ink-2: #6A4552;
+  --mf-ink-3: #8D7F86;
+  --mf-paper: #FBF5EE;
+  --mf-surface: #FFFFFF;
+  --mf-line: #EADCD2;
+  --mf-line-strong: #D6C2B5;
+
+  --mf-primary: #17645F;
+  --mf-primary-hover: #1E7D77;
+  --mf-primary-soft: #DDF1EE;
+
+  --mf-accent: #FFCF99;
+  --mf-accent-soft: #FFF1E0;
+  --mf-on-accent: #7E420B;
+
+  --mf-magenta: #D84797;
+  --mf-magenta-strong: #9E1E63;
+  --mf-magenta-soft: #FBE3EF;
+
+  --mf-error: #820933;
+  --mf-error-soft: #F7DDE5;
+  --mf-ok: #1F7A3A;
+  --mf-ok-dot: #A3F7B5;
+  --mf-info: #1C5A85;
+  --mf-info-soft: #9FD0F0;
+
+  --mf-heat-high: rgba(163, 247, 181, .55);
+  --mf-heat-mid: rgba(255, 207, 153, .75);
+  --mf-heat-low: rgba(216, 71, 151, .30);
+  --mf-heat-none: rgba(130, 9, 51, .42);
+
+  --mf-font-ui: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mf-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --mf-radius-sm: 7px;
+  --mf-radius-md: 8px;
+  --mf-radius-lg: 10px;
+  --mf-radius-card: 14px;
+
+  --mf-shadow-grid: 0 1px 0 rgba(43, 11, 23, .04), 0 18px 40px -22px rgba(43, 11, 23, .35);
+}
+
+body {
+  margin: 0;
+  background: var(--mf-paper);
+  color: var(--mf-ink);
+  font-family: var(--mf-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--mf-primary);
+}
+
+a:hover {
+  color: var(--mf-ink);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--mf-primary);
+  outline-offset: 2px;
+}
+
+.mf-mono {
+  font-family: var(--mf-font-mono);
+}
+
+kbd,
+.mf-kbd {
+  font-family: var(--mf-font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--mf-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+}
+
+.scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll::-webkit-scrollbar-thumb {
+  background: var(--mf-line-strong);
+  border-radius: 20px;
+}
+
+.scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Buttons outside naive-ui (links styled as buttons, header actions…) */
+.mf-btn {
+  font: inherit;
+  cursor: pointer;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 9px;
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+  border: 1px solid var(--mf-line-strong);
+  font-size: 14px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.mf-btn:hover {
+  border-color: var(--mf-ink-2);
+  color: var(--mf-ink);
+}
+
+.mf-btn--primary {
+  background: var(--mf-primary);
+  border-color: var(--mf-primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.mf-btn--primary:hover {
+  background: var(--mf-primary-hover);
+  border-color: var(--mf-primary-hover);
+  color: #fff;
+}
+
+.mf-btn--danger {
+  color: var(--mf-error);
+  border-color: var(--mf-error);
+}
+
+.mf-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+/* Header controls (dark header of the site and of the editor) */
+.mf-hpill {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--mf-radius-md);
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--mf-paper);
+}
+
+.mf-hpill:hover {
+  color: var(--mf-paper);
+  background: rgba(251, 245, 238, .08);
+}
+
+.mf-hpill[aria-current="page"] {
+  font-weight: 600;
+  background: rgba(251, 245, 238, .14);
+}
+
+.mf-hbtn {
+  font: inherit;
+  cursor: pointer;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--mf-radius-md);
+  background: transparent;
+  border: 1px solid rgba(251, 245, 238, .22);
+  color: var(--mf-paper);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.mf-hbtn:hover {
+  color: var(--mf-paper);
+  background: rgba(251, 245, 238, .08);
+}
+
+.mf-hbtn--icon {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.mf-hbtn--accent {
+  background: var(--mf-accent);
+  border-color: var(--mf-accent);
+  color: var(--mf-ink);
+  font-weight: 600;
+}
+
+.mf-hbtn--accent:hover {
+  background: #FFD9AD;
+  color: var(--mf-ink);
+}
+
+.mf-hstatus {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: rgba(251, 245, 238, .78);
+  background: none;
+  border: none;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+button.mf-hstatus {
+  cursor: pointer;
+}
+
+.mf-hstatus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mf-ok-dot);
+}
+
+.mf-hstatus-dot--local {
+  background: var(--mf-accent);
+}
+

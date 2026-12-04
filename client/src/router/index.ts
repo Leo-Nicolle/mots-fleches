@@ -30,7 +30,7 @@ const routes: Array<RouteRecordRaw> = [
     component: () => import("../views/Books.vue"),
   },
   {
-    path: "/grid/:id/:style",
+    path: "/grid/:id/:style/:step?",
     name: "grid",
     component: () => import("../views/editors/GridEditor.vue"),
   },

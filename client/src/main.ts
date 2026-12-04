@@ -3,6 +3,7 @@ import App from "./App.vue";
 import naive from "naive-ui";
 import VueHighlightJS from "vue3-highlightjs";
 import "highlight.js/styles/monokai.css";
+import "./theme/tokens.css";
 import { i18n } from "./i18n";
 import router from "./router";
 

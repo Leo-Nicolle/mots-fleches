@@ -44,6 +44,9 @@ export type Handle = {
 export type Ordering = 'best' | 'alpha' | 'inverse-alpha' | 'random';
 export type Method = 'simple' | 'accurate';
 export type Mode = "normal" | "check" | "heatmap" | "autofill" | "theme";
+/** The five steps of the grid editor, in order. */
+export const steps = ["fill", "arrows", "definitions", "check", "export"] as const;
+export type Step = typeof steps[number];
 
 
 export type Breadcrumbs = { text: string, to?: string; }[];
