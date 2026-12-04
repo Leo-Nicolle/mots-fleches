@@ -1,4 +1,5 @@
 import { AC3Solver } from "./ac3-solver";
+import { solutionQuality } from "./scoring";
 import type { DictionaryIndex } from "./dictionary-index";
 import type { Direction, GridCell, ScoredWord, WordSlot } from "./ac3-solver";
 
@@ -39,6 +40,31 @@ export interface FillOptions {
   transposition?: boolean;
   /** Max transposition-table entries (FIFO eviction). Default 4096. */
   maxTranspositions?: number;
+  /**
+   * Anytime mode. When set, the search does NOT stop at the first solution:
+   * it keeps backtracking and calls this for every *new best* complete
+   * solution, then returns the best one found. Quality is ranked by
+   * {@link solutionQuality}.
+   */
+  onSolution?: (placements: Placement[], quality: number) => void;
+  /**
+   * Periodic progress callback, throttled to at most one call per
+   * `progressIntervalMs` (default 100ms → ≤ 10 Hz) so postMessage-style
+   * consumers are not flooded.
+   */
+  onProgress?: (progress: FillProgress) => void;
+  progressIntervalMs?: number;
+}
+
+export interface FillProgress {
+  /** Number of placements currently committed (search depth). */
+  depth: number;
+  /** Placement commits explored so far. */
+  nodes: number;
+  /** Complete solutions found so far. */
+  solutions: number;
+  /** Best solution quality found so far, or null when none yet. */
+  best: number | null;
 }
 
 export type FillResult =
@@ -85,9 +111,14 @@ export class Filler {
     const shouldStop = options.shouldStop ?? (() => false);
     const onPlacement = options.onPlacement;
     const onBacktrack = options.onBacktrack;
+    const onSolution = options.onSolution;
+    const onProgress = options.onProgress;
+    const progressIntervalMs = options.progressIntervalMs ?? 100;
     const lookahead = options.lookahead === true;
     const useTransposition = options.transposition !== false;
     const transCap = options.maxTranspositions ?? 4096;
+    // Anytime mode: keep searching after the first solution to find a better one.
+    const anytime = !!onSolution;
 
     const rank = (words: ScoredWord[]): ScoredWord[] => {
       if (!priority) return words;
@@ -136,8 +167,43 @@ export class Filler {
     };
 
     const placements: Placement[] = [];
+    /** Log-domain suggest score per committed placement (parallel to `placements`). */
+    const scores: number[] = [];
     const undoStack: Written[][] = [];
     let deadSlotsSeen: number[] = [];
+
+    let best: { placements: Placement[]; quality: number } | null = null;
+    let nodes = 0;
+    let solutions = 0;
+    let lastProgressAt = 0;
+
+    const recordSolution = (): void => {
+      solutions++;
+      const quality = solutionQuality(placements, scores, priority);
+      if (!best || quality > best.quality) {
+        best = { placements: placements.slice(), quality };
+        onSolution?.(placements.slice(), quality);
+      }
+    };
+
+    const emitProgress = (force = false): void => {
+      if (!onProgress) return;
+      const now = Date.now();
+      if (!force && now - lastProgressAt < progressIntervalMs) return;
+      lastProgressAt = now;
+      onProgress({
+        depth: placements.length,
+        nodes,
+        solutions,
+        best: best?.quality ?? null,
+      });
+    };
+
+    const finish = (): FillResult => {
+      emitProgress(true);
+      if (best) return { status: "solved", placements: best.placements };
+      return { status: "unsolved", placements: [], deadSlots: deadSlotsSeen };
+    };
 
     type Step =
       | { kind: "frame"; frame: Frame }
@@ -190,7 +256,13 @@ export class Filler {
     };
 
     const first = step();
-    if (first.kind === "done") return { status: "solved", placements: [] };
+    if (first.kind === "done") {
+      if (anytime) {
+        recordSolution();
+        return finish();
+      }
+      return { status: "solved", placements: [] };
+    }
     if (first.kind === "dead") {
       return { status: "unsolved", placements: [], deadSlots: first.deadSlots };
     }
@@ -199,11 +271,7 @@ export class Filler {
 
     while (stack.length > 0) {
       if (shouldStop()) {
-        return {
-          status: "unsolved",
-          placements: placements.slice(),
-          deadSlots: deadSlotsSeen,
-        };
+        return finish();
       }
 
       const frame = stack[stack.length - 1];
@@ -217,12 +285,14 @@ export class Filler {
           for (const { x, y, prev } of writes) text[y][x] = prev;
           solver.revert();
           placements.pop();
+          scores.pop();
         }
         onBacktrack?.([], placements.slice());
         continue;
       }
 
-      const { word } = frame.candidates[frame.nextIdx++];
+      const cand = frame.candidates[frame.nextIdx++];
+      const { word } = cand;
       const slot = frame.target;
       const res = solver.setWord(slot.id, word);
       if (res.hasDeadEnd) {
@@ -245,11 +315,27 @@ export class Filler {
         cells: slot.cells.map((c) => ({ ...c })),
       };
       placements.push(placement);
+      scores.push(cand.score);
       undoStack.push(writes);
+      nodes++;
       onPlacement?.(placements.slice());
+      emitProgress();
 
       const s = step();
       if (s.kind === "done") {
+        if (anytime) {
+          recordSolution();
+          emitProgress();
+          // Undo this placement and keep searching for a better solution.
+          const writes0 = undoStack.pop();
+          if (writes0) {
+            for (const { x, y, prev } of writes0) text[y][x] = prev;
+            solver.revert();
+            placements.pop();
+            scores.pop();
+          }
+          continue;
+        }
         return { status: "solved", placements: placements.slice() };
       }
       if (s.kind === "dead") {
@@ -260,6 +346,7 @@ export class Filler {
           for (const { x, y, prev } of writes0) text[y][x] = prev;
           solver.revert();
           placements.pop();
+          scores.pop();
         }
         onBacktrack?.(s.deadSlots, placements.slice());
         continue;
@@ -267,6 +354,6 @@ export class Filler {
       stack.push(s.frame);
     }
 
-    return { status: "unsolved", placements: [], deadSlots: deadSlotsSeen };
+    return finish();
   }
 }

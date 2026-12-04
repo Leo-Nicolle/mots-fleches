@@ -1,5 +1,5 @@
 <template>
-  <Layout :breadcrumbs="breadcrumbs" @scroll="onScroll" :left-panel-scroll="highlightMode !== 'autofill'">
+  <Layout :breadcrumbs="breadcrumbs" @scroll="onScroll" :left-panel-scroll="highlightMode !== 'autofill' && highlightMode !== 'theme'">
     <template #left-panel>
       <div class="editor-panel">
         <span class="title">
@@ -24,6 +24,8 @@
         <Buttons v-model:dir="dir" v-model:method="method" v-model:ordering="ordering" :mode="highlightMode"
           :is-definition="focus.definition"></Buttons>
         <Autofill v-if="highlightMode === 'autofill'" :grid="grid" />
+        <Theme v-else-if="highlightMode === 'theme'" :grid="grid" :focus="focus" :dir="dir"
+          @place="onGridUpdate" @analysis="onThemeAnalysis" @recommend="onRecommend" />
         <Suggestion v-else-if="!focus.definition" :point="focus" :dir="dir" :grid-id="grid.id" :method="method"
           :ordering="ordering" :cellProbas="cellProbas" :searchResult="searchResult" :loading="isLoadingSuggestions"
           @hover="onHover" @click="onClick" @mouseout="onMouseOut">
@@ -78,7 +80,8 @@
     highlight: true,
   }"></SVGGrid>
           <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :cellProbas="cellProbas" :zoom="zoom"
-            :mode="highlightMode" :offset="offset" :dir="dir" @update="onGridUpdate" />
+            :mode="highlightMode" :offset="offset" :dir="dir" :theme-heat="themeHeat" :recommended-slot="recommendedSlot"
+            @update="onGridUpdate" />
           <CollabCursors v-if="remoteUsers && remoteUsers.length" :style="style" :zoom="zoom"
             :remote-users="remoteUsers" />
           <GridInput :grid="grid" :dir="dir" :style="style" :cell="focus" :offset="offset" :zoom="zoom"
@@ -114,6 +117,7 @@ import GridInput from "./svg-renderer/GridInput.vue";
 import { Breadcrumbs, defaultExportOptions, Method, Mode, Ordering } from "../types";
 import GridModal from "./modals/GridModal.vue";
 import Autofill from "./sidebars/Autofill.vue";
+import Theme from "./sidebars/Theme.vue";
 import GridHighlight from "./svg-renderer/GridHighlight.vue";
 import Suggestion from "./sidebars/Suggestion.vue";
 import Definition from './sidebars/Definition.vue';
@@ -154,6 +158,8 @@ const orderings = ref<Ordering[]>(["best", "alpha", "inverse-alpha", "random"]);
 const zoom = ref(1);
 const highlightMode = ref<Mode>("heatmap");
 const cellProbas = ref<CellProba[][]>([]);
+const themeHeat = ref<{ x: number; y: number; domain: number }[]>([]);
+const recommendedSlot = ref<{ x: number; y: number }[]>([]);
 const searchResult = ref<string[]>([]);
 const refreshingRun = ref(false);
 const refreshingSearch = ref(false);
@@ -193,6 +199,12 @@ function onGridUpdate() {
   refreshCellProba();
   throttledCheckGrid();
   emit("update");
+}
+function onThemeAnalysis({ heat }: { heat: { x: number; y: number; domain: number }[]; deadSlots: number[] }) {
+  themeHeat.value = heat;
+}
+function onRecommend(cells: { x: number; y: number }[]) {
+  recommendedSlot.value = cells;
 }
 
 watch(focus, (cell) => {

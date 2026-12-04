@@ -384,7 +384,29 @@ const handles = computed<Handle[]>(() => {
 });
 function onLooseFocus(evt: FocusEvent) {
   if (Grid.equal(props.cell, nullCell)) return;
+  // Only claw focus back when it moved to a non-focusable spot (e.g. clicking
+  // the canvas). If the user is focusing a real control — the theme input, a
+  // button, etc. — leave it alone so typing goes where they pointed.
+  if (isFocusable(evt.relatedTarget)) return;
   (evt.target as HTMLElement).focus();
+}
+
+/** Whether an element can receive keyboard focus. */
+function isFocusable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target === document.body || target === document.documentElement) {
+    return false;
+  }
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    tag === "BUTTON" ||
+    tag === "A" ||
+    target.isContentEditable ||
+    target.hasAttribute("tabindex")
+  );
 }
 
 watchEffect(() => {

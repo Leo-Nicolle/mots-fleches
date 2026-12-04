@@ -7,6 +7,8 @@ node_modules
 dist
 .turbo
 *.zip
+*.vec.gz
+client/public/*.vec.bin
 build/
 docs/.vuepress/.cache
 docs/.vuepress/.temp

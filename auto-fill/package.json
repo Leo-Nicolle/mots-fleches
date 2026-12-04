@@ -5,15 +5,20 @@
   "type": "module",
   "main": "./dist/auto-fill.cjs",
   "module": "./dist/auto-fill.js",
+  "types": "./dist/types/index.d.ts",
   "exports": {
     ".": {
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/auto-fill.js",
       "require": "./dist/auto-fill.cjs"
     }
   },
   "scripts": {
     "dev": "vite",
+    "prebuild": "rm -rf dist",
     "build": "vite build",
+    "postbuild": "npm run types",
+    "types": "tsc -p tsconfig.types.json",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",

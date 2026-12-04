@@ -43,7 +43,7 @@ export type Handle = {
 };
 export type Ordering = 'best' | 'alpha' | 'inverse-alpha' | 'random';
 export type Method = 'simple' | 'accurate';
-export type Mode = "normal" | "check" | "heatmap" | "autofill";
+export type Mode = "normal" | "check" | "heatmap" | "autofill" | "theme";
 
 
 export type Breadcrumbs = { text: string, to?: string; }[];

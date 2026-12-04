@@ -26,16 +26,18 @@ import {
   CreateOutline,
   CheckmarkCircleOutline,
   FlameOutline,
+  ColorPaletteOutline,
 } from "@vicons/ionicons5";
 import type { Component } from "vue";
 import type { Mode } from "../../types";
 
-const modes: Mode[] = ["normal", "check", "heatmap"];
+const modes: Mode[] = ["normal", "check", "heatmap", "theme"];
 const icons: Record<Mode, Component> = {
   normal: CreateOutline,
   check: CheckmarkCircleOutline,
   heatmap: FlameOutline,
   autofill: CreateOutline,
+  theme: ColorPaletteOutline,
 };
 
 const props = defineProps<{

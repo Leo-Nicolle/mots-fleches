@@ -9,6 +9,42 @@ export interface PlacementCandidate {
   word: string;
 }
 
+/**
+ * Weights for {@link solutionQuality}. Exposed as constants so the tunable
+ * quality metric lives in one place (see autocomplete.md).
+ */
+export const QUALITY_THEME_WEIGHT = 0.7;
+export const QUALITY_FREEDOM_WEIGHT = 0.3;
+/** Log-domain freedom scale: saturates the freedom term near ~this value. */
+export const QUALITY_FREEDOM_SCALE = 8;
+
+/**
+ * Rank a complete solution. Higher is better.
+ *
+ * Quality = theme weight × mean relevance + freedom weight × normalized freedom.
+ * Relevance is the per-word theme priority (0 when unknown); freedom is the
+ * log-domain suggest score captured for each placement at the moment it was
+ * committed, normalized with a smooth saturation so it sits in [0, 1).
+ */
+export function solutionQuality(
+  placements: { word: string }[],
+  scores: number[],
+  priority?: Map<string, number>
+): number {
+  if (placements.length === 0) return 0;
+  let theme = 0;
+  let freedom = 0;
+  for (let i = 0; i < placements.length; i++) {
+    theme += priority?.get(placements[i].word) ?? 0;
+    freedom += Math.max(0, scores[i] ?? 0);
+  }
+  const n = placements.length;
+  const themeScore = Math.max(0, Math.min(1, theme / n));
+  const freedomScore =
+    1 - Math.exp(-freedom / (n * QUALITY_FREEDOM_SCALE));
+  return QUALITY_THEME_WEIGHT * themeScore + QUALITY_FREEDOM_WEIGHT * freedomScore;
+}
+
 export interface PlacementScore {
   slotId: number;
   word: string;

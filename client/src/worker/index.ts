@@ -4,6 +4,15 @@ import * as fflate from "fflate";
 import throttle from "lodash.throttle";
 import { api } from "../api";
 import { copyCellProbas } from "./utils/heatmap";
+import type {
+  ThemeResult,
+  FinishResult,
+  PlaceResult,
+  StepResult,
+  DeepenProgress,
+  DeepenSolution,
+  DeepenResult,
+} from "./utils/theme";
 
 export type Events = {
   "run-result": CellProba[][];
@@ -16,20 +25,29 @@ export type Events = {
   "searchdefinition-result": { title: string; text: string }[];
   "setuserdefinition-done": undefined;
   "check-result": GridValidity;
+  "theme-result": ThemeResult;
+  "place-result": PlaceResult;
+  "finish-result": FinishResult;
+  "next-result": StepResult;
+  "deepen-progress": DeepenProgress;
+  "deepen-solution": DeepenSolution;
+  "deepen-result": DeepenResult;
 };
 
 class WorkerController extends EventEmitter<Events> {
   public searchWorker: Worker;
   public suggestionWorker: Worker;
   public definitionWorker: Worker;
-  private busy: boolean[] = [false, false];
-  private queues: { type: string; data: string }[][] = [[], [], []];
+  public themeWorker: Worker;
+  private busy: boolean[] = [false, false, false, false];
+  private queues: { type: string; data: string }[][] = [[], [], [], []];
   private flagsBuffer: ArrayBuffer | SharedArrayBuffer;
   private flagsArray: Uint8Array;
   private distribution: [number, number][];
   private searchWorkerId = 0;
   private suggestionWorkerId = 1;
   private definitionWorkerId = 2;
+  private themeWorkerId = 3;
   private locale = "";
   public loadingPromise;
 
@@ -37,7 +55,6 @@ class WorkerController extends EventEmitter<Events> {
   /* sending the buffer (copy) to worker */
   constructor(locale = "fr-fr") {
     super();
-    debugger;
     this.loadingPromise = new Promise((resolve) => setTimeout(resolve, 1000));
     if (!window.isSecureContext) {
       throw new Error("Not in a secure context");
@@ -65,6 +82,10 @@ class WorkerController extends EventEmitter<Events> {
       new URL("./workers/definition", import.meta.url),
       { type: "module" }
     );
+    this.themeWorker = new Worker(
+      new URL("./workers/theme", import.meta.url),
+      { type: "module" }
+    );
     this.searchWorker.addEventListener("message", (evt) =>
       this.onMessage(this.searchWorkerId, evt)
     );
@@ -73,6 +94,9 @@ class WorkerController extends EventEmitter<Events> {
     );
     this.definitionWorker.addEventListener("message", (evt) =>
       this.onMessage(this.definitionWorkerId, evt)
+    );
+    this.themeWorker.addEventListener("message", (evt) =>
+      this.onMessage(this.themeWorkerId, evt)
     );
     // Workers fail silently otherwise: a load/runtime error just leaves
     // setLocale's Promise.all hanging with no "loaded" message.
@@ -84,6 +108,9 @@ class WorkerController extends EventEmitter<Events> {
     );
     this.definitionWorker.addEventListener("error", (evt) =>
       console.error("[worker] definition failed", evt.message || evt)
+    );
+    this.themeWorker.addEventListener("error", (evt) =>
+      console.error("[worker] theme failed", evt.message || evt)
     );
     this.setLocale(locale);
   }
@@ -162,6 +189,63 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
+  resolveTheme(theme: string, grid: Grid, topN = 50) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "resolve",
+        JSON.stringify({ theme, grid: grid.serialize(), topN }),
+        this.themeWorkerId
+      );
+    });
+  }
+
+  verifyPlace(
+    theme: string,
+    grid: Grid,
+    word: string,
+    start: Vec,
+    direction: Direction,
+    topN = 50
+  ) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "place",
+        JSON.stringify({ theme, grid: grid.serialize(), word, start, direction, topN }),
+        this.themeWorkerId
+      );
+    });
+  }
+
+  finishGrid(theme: string, grid: Grid, topN = 50) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "finish",
+        JSON.stringify({ theme, grid: grid.serialize(), topN }),
+        this.themeWorkerId
+      );
+    });
+  }
+
+  nextPlacement(theme: string, grid: Grid, topN = 50, skipped: number[] = []) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "next",
+        JSON.stringify({ theme, grid: grid.serialize(), topN, skipped }),
+        this.themeWorkerId
+      );
+    });
+  }
+
+  deepenGrid(theme: string, grid: Grid, topN = 50, budget = 5000) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "deepen",
+        JSON.stringify({ theme, grid: grid.serialize(), topN, budget }),
+        this.themeWorkerId
+      );
+    });
+  }
+
   _postMessage(type: string, data: string, workerId: number) {
     if (this.busy[workerId]) {
       this.queues[workerId].push({ type, data });
@@ -175,6 +259,8 @@ class WorkerController extends EventEmitter<Events> {
         ? this.suggestionWorker
         : workerId === this.searchWorkerId
         ? this.searchWorker
+        : workerId === this.themeWorkerId
+        ? this.themeWorker
         : this.definitionWorker;
     this.loadingPromise.then(() => {
       try {
@@ -182,7 +268,7 @@ class WorkerController extends EventEmitter<Events> {
       } catch (err) {
         this.busy[workerId] = false;
         console.error(
-          `[worker] ${["search", "suggestion", "definition"][workerId]} postMessage("${type}") failed:`,
+          `[worker] ${["search", "suggestion", "definition", "theme"][workerId]} postMessage("${type}") failed:`,
           err
         );
       }
@@ -217,6 +303,27 @@ class WorkerController extends EventEmitter<Events> {
     if (type == "setuserdefinitions-result") {
       this.emit("setuserdefinition-done");
     }
+    if (type === "theme-result") {
+      this.emit("theme-result", data);
+    }
+    if (type === "place-result") {
+      this.emit("place-result", data);
+    }
+    if (type === "finish-result") {
+      this.emit("finish-result", data);
+    }
+    if (type === "next-result") {
+      this.emit("next-result", data);
+    }
+    if (type === "deepen-progress") {
+      this.emit("deepen-progress", data);
+    }
+    if (type === "deepen-solution") {
+      this.emit("deepen-solution", data);
+    }
+    if (type === "deepen-result") {
+      this.emit("deepen-result", data);
+    }
     const queue = this.queues[workerId];
     const job = queue.shift();
     if (!job) return;
@@ -228,7 +335,25 @@ class WorkerController extends EventEmitter<Events> {
   destroy() {
     this.suggestionWorker.terminate();
     this.searchWorker.terminate();
+    this.definitionWorker.terminate();
+    this.themeWorker.terminate();
     this.removeAllListeners();
+  }
+
+  private _loadThemeVectors(locale: string) {
+    fetch(`/${locale}.vec.bin`)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`no embedding asset for ${locale}`);
+        }
+        return response.arrayBuffer();
+      })
+      .then((buffer) =>
+        this.themeWorker.postMessage({ type: "loaded", buffer }, [buffer])
+      )
+      .catch((err) =>
+        console.warn("[worker] theme vectors unavailable:", err.message || err)
+      );
   }
 
   private _fetchLocale(locale: string) {
@@ -270,8 +395,10 @@ class WorkerController extends EventEmitter<Events> {
         ? this.suggestionWorker
         : workerId === this.searchWorkerId
         ? this.searchWorker
+        : workerId === this.themeWorkerId
+        ? this.themeWorker
         : this.definitionWorker;
-    const name = ["search", "suggestion", "definition"][workerId];
+    const name = ["search", "suggestion", "definition", "theme"][workerId];
     return new Promise<T>((resolve, reject) => {
       const listenner = (evt: MessageEvent) => {
         if (evt.data.type === event) {
@@ -313,6 +440,7 @@ class WorkerController extends EventEmitter<Events> {
       });
     this.locale = locale;
     this.emit("start-locale-change");
+    this._loadThemeVectors(locale);
     this.loadingPromise = Promise.all([
       this._fetchLocale(locale),
       api.db.getWords() as Promise<string[]>,
@@ -345,6 +473,14 @@ class WorkerController extends EventEmitter<Events> {
             definitions,
           },
           this.definitionWorkerId,
+          "loaded"
+        ),
+        this.promisifiedCall(
+          {
+            words,
+            bannedWords,
+          },
+          this.themeWorkerId,
           "loaded"
         ),
       ])

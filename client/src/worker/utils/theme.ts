@@ -1,5 +1,5 @@
 import { Grid, Direction } from "grid";
-import { AC3Solver, DictionaryIndex, Filler, scorePlacements } from "auto-fill";
+import { AC3Solver, AnytimeFiller, DictionaryIndex, Filler, scorePlacements } from "auto-fill";
 import type { Placement, RawSlot, PlacementCandidate } from "auto-fill";
 
 /** A parsed per-locale embedding asset (see scripts/build-embeddings.mjs). */
@@ -182,6 +182,19 @@ function buildRawSlots(grid: Grid): RawSlot[] {
   return raw;
 }
 
+/** Words already fully placed in the grid (used to penalize redundancy). */
+function getPlacedWords(grid: Grid): Set<string> {
+  const placed = new Set<string>();
+  (["horizontal", "vertical"] as Direction[]).forEach((direction) => {
+    grid.getWords(direction).forEach((b) => {
+      if (b.length < 2) return;
+      if (b.cells.some(({ x, y }) => !grid.cells[y][x].text.length)) return;
+      placed.add(b.cells.map(({ x, y }) => grid.cells[y][x].text).join(""));
+    });
+  });
+  return placed;
+}
+
 /** Grid cells in the shape AC3Solver expects. */
 function toCells(grid: Grid) {
   return grid.cells.map((row, y) =>
@@ -287,20 +300,39 @@ export function resolveTheme(
     c.safe = c.possibilities > 0;
   }
 
-  candidates.sort((a, b) => b.possibilities - a.possibilities || b.relevance - a.relevance);
+  const placed = getPlacedWords(grid);
+  candidates.sort((a, b) => {
+    const pa = placed.has(a.word) ? 1 : 0;
+    const pb = placed.has(b.word) ? 1 : 0;
+    if (pa !== pb) return pa - pb; // non-placed words first (redundancy penalty)
+    return b.possibilities - a.possibilities || b.relevance - a.relevance;
+  });
   return { candidates: candidates.slice(0, topN), slots, heat, deadSlots, hasDeadEnd };
 }
+
+/**
+ * Relevance penalty subtracted from words already placed in the grid, so the
+ * solver avoids reusing them. Theme relevance is normalized to [-1, 1] and is
+ * ≤ 1 for a match, so a penalty of 1 drops any placed word to (or below) a
+ * non-theme word in the ranking.
+ */
+const REDUNDANCY_PENALTY = 1;
 
 function buildPriority(
   vectors: ThemeVectors | null,
   theme: string | null,
-  topN: number
+  topN: number,
+  placed?: Set<string>
 ): Map<string, number> | undefined {
   if (!vectors || !theme) return undefined;
   const query = embedQuery(vectors, theme);
   if (!query) return undefined;
   const ranked = rankCandidates(vectors, query, Math.max(topN, 300));
-  return new Map(ranked.map((r) => [r.word, r.relevance]));
+  const map = new Map<string, number>();
+  for (const r of ranked) {
+    map.set(r.word, placed?.has(r.word) ? r.relevance - REDUNDANCY_PENALTY : r.relevance);
+  }
+  return map;
 }
 
 export interface PlaceResult {
@@ -345,7 +377,7 @@ export function canPlace(
   });
 
   const rawSlots = buildRawSlots(grid);
-  const priority = buildPriority(vectors, theme, topN);
+  const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
   const deadline = Date.now() + 3000;
   const filler = new Filler(dict);
   const result = filler.fill(cells, rawSlots, {
@@ -377,7 +409,7 @@ export function finishGrid(
     }))
   );
   const rawSlots = buildRawSlots(grid);
-  const priority = buildPriority(vectors, theme, topN);
+  const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
 
   const filler = new Filler(dict);
   const result = filler.fill(cells, rawSlots, { priority, maxCandidates: 40 });
@@ -385,4 +417,240 @@ export function finishGrid(
   return result.status === "solved"
     ? { status: "solved", placements: result.placements, deadSlots: [] }
     : { status: "unsolved", placements: result.placements, deadSlots: result.deadSlots };
+}
+
+/** One candidate for the recommended slot in step mode. */
+export interface StepCandidate {
+  word: string;
+  /** Total word possibilities remaining after placing this word; 0 = dead end. */
+  possibilities: number;
+  /** Theme relevance (0 when no theme/vectors). */
+  relevance: number;
+  /** False when placing the word dead-ends the grid (possibilities === 0). */
+  safe: boolean;
+}
+
+export interface StepResult {
+  /** The recommended slot, or null when none remains. */
+  slot: SlotInfo | null;
+  candidates: StepCandidate[];
+  slots: SlotInfo[];
+  heat: ThemeHeat[];
+  deadSlots: number[];
+  hasDeadEnd: boolean;
+  /**
+   * True when a theme is set but no theme word fits any remaining empty slot.
+   * The UI uses this to guide the user from "place theme words" to
+   * "complete with whatever fits" (deepen).
+   */
+  themeExhausted: boolean;
+}
+
+/**
+ * Theme words that fit a slot's current domain, ranked by relevance desc.
+ * Only words with positive relevance are returned, so the caller can tell
+ * whether a slot can actually host an on-theme word.
+ */
+function themeWordsForSlot(
+  slotId: number,
+  solver: AC3Solver,
+  priority: Map<string, number>
+): { word: string; relevance: number }[] {
+  const out: { word: string; relevance: number }[] = [];
+  for (const word of solver.getWords(slotId)) {
+    const relevance = priority.get(word) ?? 0;
+    if (relevance > 0) out.push({ word, relevance });
+  }
+  out.sort((a, b) => b.relevance - a.relevance);
+  return out;
+}
+
+/**
+ * Step mode: propose a single next placement, biased toward theme words.
+ *
+ * Slot choice (phase 2 "place the theme words first"): prefer empty slots that
+ * can host a theme word; among those, pick the most constrained (MRV, degree
+ * tie-break). When no theme word fits anywhere, fall back to plain MRV (phase 3
+ * "complete with whatever fits") and set `themeExhausted`.
+ *
+ * Candidates are ranked theme-relevance first, then freedom; theme words that
+ * fit the slot are always included (not pruned by the freedom top-K). One
+ * graph + one AC-3 pass is reused for batched scoring.
+ */
+export function nextPlacement(
+  dict: DictionaryIndex | null,
+  vectors: ThemeVectors | null,
+  theme: string,
+  gridJson: string,
+  topN: number,
+  skipped: number[] = []
+): StepResult {
+  const grid = Grid.unserialize(gridJson);
+  const slots = buildSlots(grid);
+  const rawSlots = buildRawSlots(grid);
+  if (!dict) {
+    return { slot: null, candidates: [], slots, heat: [], deadSlots: [], hasDeadEnd: false, themeExhausted: false };
+  }
+
+  const solver = new AC3Solver(dict);
+  solver.buildGraph(toCells(grid), rawSlots);
+  const res = solver.solve();
+  const deadSet = new Set(res.deadSlots);
+  for (const slot of slots) {
+    slot.domainSize = solver.getDomainSize(slot.id);
+    slot.dead = deadSet.has(slot.id);
+  }
+  const heat = buildHeat(grid, slots);
+  const skipSet = new Set(skipped);
+
+  const empty = slots.filter(
+    (s) => s.empty && !s.dead && solver.getDomainSize(s.id) > 0 && !skipSet.has(s.id)
+  );
+  if (empty.length === 0) {
+    return {
+      slot: null,
+      candidates: [],
+      slots,
+      heat,
+      deadSlots: res.deadSlots,
+      hasDeadEnd: res.hasDeadEnd,
+      themeExhausted: false,
+    };
+  }
+
+  const placed = getPlacedWords(grid);
+  const priority = buildPriority(vectors, theme, topN);
+
+  // Prefer slots that can host a (not-yet-placed) theme word.
+  const themeBySlot = new Map<number, { word: string; relevance: number }[]>();
+  const themeSlots: SlotInfo[] = [];
+  if (priority) {
+    for (const s of empty) {
+      const tw = themeWordsForSlot(s.id, solver, priority).filter(
+        (t) => !placed.has(t.word)
+      );
+      if (tw.length > 0) {
+        themeBySlot.set(s.id, tw);
+        themeSlots.push(s);
+      }
+    }
+  }
+  const themeExhausted = !!priority && themeSlots.length === 0;
+
+  const candidatesPool = themeSlots.length > 0 ? themeSlots : empty;
+  const target = candidatesPool.reduce((a, b) => {
+    const da = solver.getDomainSize(a.id);
+    const db = solver.getDomainSize(b.id);
+    if (da !== db) return da <= db ? a : b;
+    return solver.getCrossingCount(a.id) >= solver.getCrossingCount(b.id) ? a : b;
+  });
+
+  // Candidates: theme words first (relevance desc), then freedom-ranked words.
+  // Words already placed in the grid are penalized (sorted to the bottom).
+  const picked: { word: string; relevance: number; score: number }[] = [];
+  const seen = new Set<string>();
+  for (const t of priority ? themeWordsForSlot(target.id, solver, priority) : []) {
+    picked.push({ word: t.word, relevance: t.relevance, score: 0 });
+    seen.add(t.word);
+  }
+  for (const s of solver.suggest(target.id, Math.max(topN, 50))) {
+    if (seen.has(s.word)) continue;
+    picked.push({ word: s.word, relevance: 0, score: s.score });
+    if (picked.length >= topN) break;
+  }
+  picked.sort((a, b) => {
+    const pa = placed.has(a.word) ? 1 : 0;
+    const pb = placed.has(b.word) ? 1 : 0;
+    if (pa !== pb) return pa - pb; // non-placed first
+    if (a.relevance !== b.relevance) return b.relevance - a.relevance;
+    return b.score - a.score;
+  });
+  const top = picked.slice(0, topN);
+
+  const placementCandidates: PlacementCandidate[] = top.map((s) => ({
+    slotId: target.id,
+    word: s.word,
+  }));
+  const scores = scorePlacements(dict, toCells(grid), rawSlots, placementCandidates, solver);
+  const byWord = new Map(scores.map((s) => [s.word, s.possibilities]));
+
+  const candidates: StepCandidate[] = top.map((s) => {
+    const possibilities = byWord.get(s.word) ?? 0;
+    return {
+      word: s.word,
+      possibilities,
+      relevance: s.relevance,
+      safe: possibilities > 0,
+    };
+  });
+
+  return {
+    slot: target,
+    candidates,
+    slots,
+    heat,
+    deadSlots: res.deadSlots,
+    hasDeadEnd: res.hasDeadEnd,
+    themeExhausted,
+  };
+}
+
+export interface DeepenProgress {
+  depth: number;
+  nodes: number;
+  solutions: number;
+  best: number | null;
+  tier: number;
+  maxCandidates: number;
+}
+
+export interface DeepenSolution {
+  placements: Placement[];
+  quality: number;
+}
+
+export interface DeepenResult {
+  status: "solved" | "unsolved";
+  placements: Placement[];
+  deadSlots: number[];
+  quality: number;
+}
+
+/**
+ * Deepen mode: run an anytime, iterative-deepening search. Streams every new
+ * best solution to `onSolution` and throttled progress to `onProgress`, and
+ * returns the best found when the budget (`timeBudgetMs` or `shouldStop`) is
+ * exhausted.
+ */
+export function deepenGrid(
+  dict: DictionaryIndex | null,
+  vectors: ThemeVectors | null,
+  gridJson: string,
+  theme: string | null,
+  topN: number,
+  timeBudgetMs: number,
+  onSolution: (s: DeepenSolution) => void,
+  onProgress: (p: DeepenProgress) => void,
+  shouldStop?: () => boolean
+): DeepenResult {
+  if (!dict) {
+    return { status: "unsolved", placements: [], deadSlots: [], quality: 0 };
+  }
+  const grid = Grid.unserialize(gridJson);
+  const cells = toCells(grid);
+  const rawSlots = buildRawSlots(grid);
+  const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
+
+  const anytime = new AnytimeFiller(dict);
+  const result = anytime.search(cells, rawSlots, {
+    priority,
+    timeBudgetMs,
+    shouldStop,
+    onSolution: (placements, quality) => onSolution({ placements, quality }),
+    onProgress,
+  });
+
+  return result.status === "solved"
+    ? { status: "solved", placements: result.placements, deadSlots: [], quality: result.quality }
+    : { status: "unsolved", placements: [], deadSlots: result.deadSlots, quality: 0 };
 }

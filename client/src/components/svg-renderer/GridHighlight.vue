@@ -18,6 +18,9 @@
     <span class="heatmap" v-if="mode === 'heatmap'">
       <canvas ref="heatmapref" />
     </span>
+    <span class="heatmap" v-if="mode === 'theme'">
+      <canvas ref="themeHeatref" />
+    </span>
     <span v-for="{ style, key, problem } in highlights" :class="`problem ${problem}`" :key="key" :style="style">
     </span>
     <span class="gridhighlight" v-if="visible && tooltip">
@@ -82,6 +85,8 @@ const props = defineProps<{
   zoom: number;
   offset: [number, number];
   dir: Direction;
+  themeHeat?: { x: number; y: number; domain: number }[];
+  recommendedSlot?: { x: number; y: number }[];
 }>();
 const emit = defineEmits<{
   /**
@@ -91,6 +96,7 @@ const emit = defineEmits<{
 }>();
 const word = ref("");
 const heatmapref = ref<HTMLCanvasElement>(null);
+const themeHeatref = ref<HTMLCanvasElement | null>(null);
 const heatmapTransform = ref("");
 const transform = ref("");
 const hovered = ref(false);
@@ -122,6 +128,15 @@ watchEffect(() => {
     heatmapTransform.value = useTransform(props, props.grid.cells[0][0]);
     cellWidth.value = Number(cellAndBorderSize(props, 1).slice(0, -2));
     tooltip.value = "heatmap";
+    return;
+  }
+  if (props.mode === "theme") {
+    cellWidth.value = Number(cellAndBorderSize(props, 1).slice(0, -2));
+    heatmapTransform.value = useTransform(props, props.grid.cells[0][0]);
+    width.value = 0;
+    height.value = 0;
+    transform.value = "";
+    tooltip.value = "";
     return;
   }
   const bounds = props.grid.getBounds(props.cell, props.dir);
@@ -244,6 +259,7 @@ async function refreshHeatmap() {
 watchEffect(() => {
   hotLetters.value = getLetters(props.cell, props.cellProbas);
   refreshHeatmap();
+  refreshThemeHeat();
 });
 watch(() => [props.mode, props.grid], () => {
   throttledRefresValidity();
@@ -251,6 +267,62 @@ watch(() => [props.mode, props.grid], () => {
 onMounted(() => {
   throttledRefresValidity();
 });
+const themeColorScale = chroma.scale(["#014", "#22C", "red"]).mode("lab");
+function refreshThemeHeat() {
+  const canvas = themeHeatref.value;
+  const width = cellWidth.value;
+  if (!canvas || !width) return;
+
+  const heat = props.themeHeat || [];
+  const byCell = new Map<string, number>();
+  let maxDomain = 1;
+  for (const h of heat) {
+    byCell.set(`${h.x},${h.y}`, h.domain);
+    if (h.domain > maxDomain) maxDomain = h.domain;
+  }
+  const norm = Math.log(maxDomain + 1);
+
+  canvas.width = width * props.grid.cols;
+  canvas.height = width * props.grid.rows;
+  canvas.style.width = `${width * props.grid.cols}px`;
+  canvas.style.height = `${width * props.grid.rows}px`;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  for (let y = 0; y < props.grid.rows; y++) {
+    for (let x = 0; x < props.grid.cols; x++) {
+      const cell = props.grid.cells[y][x];
+      if (cell.definition || cell.text.length) continue;
+      const domain = byCell.get(`${x},${y}`);
+      if (domain === undefined) continue;
+
+      if (domain === 0) {
+        ctx.fillStyle = "rgba(198, 40, 40, 0.85)";
+      } else {
+        // Small domain = most constrained = complete first → warm.
+        const urgency = 1 - Math.log(domain) / norm;
+        const [r, g, b] = themeColorScale(urgency).rgb();
+        ctx.fillStyle = `rgba(${r},${g},${b},0.5)`;
+      }
+      ctx.fillRect(x * width, y * width, width, width);
+    }
+  }
+
+  // Highlight the recommended next slot with a solid border.
+  const slot = props.recommendedSlot || [];
+  if (slot.length) {
+    ctx.strokeStyle = "#4d7cfe";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(
+      Math.min(...slot.map((c) => c.x)) * width,
+      Math.min(...slot.map((c) => c.y)) * width,
+      (Math.max(...slot.map((c) => c.x)) - Math.min(...slot.map((c) => c.x)) + 1) * width,
+      (Math.max(...slot.map((c) => c.y)) - Math.min(...slot.map((c) => c.y)) + 1) * width
+    );
+  }
+}
+
 function onMouseMove(evt: MouseEvent) { }
 function add() {
   api.db.pushWord(toRaw(word.value)).then(() => {

@@ -115,12 +115,18 @@ export class AC3Solver {
   /** Instrumentation counters (see SolverStats). */
   public stats: SolverStats = emptyStats();
 
-  // Transaction state for setWord()/revert(): records the ORIGINAL domain and
-  // pattern of every slot mutated during the local propagation, so revert()
-  // can restore them exactly.
-  private checkpointDomains: Map<number, BitSet> | null = null;
-  private checkpointPatterns: Map<number, string> | null = null;
-  private changedSlots: number[] = [];
+  /**
+   * Transaction stack for setWord()/revert(): each entry records the ORIGINAL
+   * domain and pattern of every slot mutated during one local propagation, so
+   * revert() can restore them exactly. A stack (rather than a single slot)
+   * supports the Filler's nested backtracking, where several placements are
+   * committed before the first is rolled back.
+   */
+  private checkpoints: {
+    domains: Map<number, BitSet>;
+    patterns: Map<number, string>;
+    changedSlots: number[];
+  }[] = [];
   /** Reused scratch buffers for `revise`, one per word length. */
   private scratchByLen: Map<number, BitSet> = new Map();
 
@@ -268,14 +274,17 @@ export class AC3Solver {
       return { hasDeadEnd: true, changedSlots: [], domainSizeDelta: 0 };
     }
 
-    this.checkpointDomains = new Map();
-    this.checkpointPatterns = new Map();
-    this.changedSlots = [];
+    const checkpoint = {
+      domains: new Map<number, BitSet>(),
+      patterns: new Map<number, string>(),
+      changedSlots: [] as number[],
+    };
+    this.checkpoints.push(checkpoint);
 
     // Record the original domain + pattern of the changed slot.
-    this.remember(slotId);
-    if (!this.checkpointPatterns!.has(slotId)) {
-      this.checkpointPatterns!.set(slotId, slot.pattern);
+    this.remember(checkpoint, slotId);
+    if (!checkpoint.patterns.has(slotId)) {
+      checkpoint.patterns.set(slotId, slot.pattern);
     }
     slot.pattern = word;
 
@@ -303,8 +312,8 @@ export class AC3Solver {
     // Compute the domain-size delta over the slots that changed.
     let delta = 0;
     let hasDeadEnd = false;
-    for (const id of this.changedSlots) {
-      const before = this.checkpointDomains.get(id)!.popcount();
+    for (const id of checkpoint.changedSlots) {
+      const before = checkpoint.domains.get(id)!.popcount();
       const after = this.domains.get(id)?.popcount() ?? 0;
       delta += after - before;
       if (after === 0) hasDeadEnd = true;
@@ -312,22 +321,20 @@ export class AC3Solver {
 
     return {
       hasDeadEnd,
-      changedSlots: this.changedSlots.slice(),
+      changedSlots: checkpoint.changedSlots.slice(),
       domainSizeDelta: delta,
     };
   }
 
   /** Roll back the most recent {@link setWord}, restoring prior domains. */
   revert(): void {
-    if (!this.checkpointDomains || !this.checkpointPatterns) return;
-    for (const id of this.changedSlots) {
-      this.domains.set(id, this.checkpointDomains.get(id)!);
-      const pattern = this.checkpointPatterns.get(id);
+    const checkpoint = this.checkpoints.pop();
+    if (!checkpoint) return;
+    for (const id of checkpoint.changedSlots) {
+      this.domains.set(id, checkpoint.domains.get(id)!);
+      const pattern = checkpoint.patterns.get(id);
       if (pattern !== undefined) this.slots[id].pattern = pattern;
     }
-    this.checkpointDomains = null;
-    this.checkpointPatterns = null;
-    this.changedSlots = [];
   }
 
   /**
@@ -336,10 +343,13 @@ export class AC3Solver {
    * (it is never mutated in place), so we keep the original object by reference
    * instead of cloning it.
    */
-  private remember(id: number): void {
-    if (this.checkpointDomains && !this.checkpointDomains.has(id)) {
-      this.checkpointDomains.set(id, this.domains.get(id)!);
-      this.changedSlots.push(id);
+  private remember(
+    checkpoint: { domains: Map<number, BitSet>; changedSlots: number[] },
+    id: number
+  ): void {
+    if (!checkpoint.domains.has(id)) {
+      checkpoint.domains.set(id, this.domains.get(id)!);
+      checkpoint.changedSlots.push(id);
     }
   }
 
@@ -360,15 +370,17 @@ export class AC3Solver {
       // Snapshot the target's domain before its first mutation so the
       // enclosing transaction (if any) can roll it back. Only keep it if the
       // revision actually shrank the domain.
-      const checkpointing =
-        this.checkpointDomains !== null && !this.checkpointDomains.has(arc.target);
+      const top = this.checkpoints.length
+        ? this.checkpoints[this.checkpoints.length - 1]
+        : null;
+      const checkpointing = top !== null && !top.domains.has(arc.target);
       const before = checkpointing ? domains.get(arc.target)!.clone() : null;
 
       const changed = this.revise(domains, arc);
       if (!changed) continue;
       if (before) {
-        this.checkpointDomains!.set(arc.target, before);
-        this.changedSlots.push(arc.target);
+        top!.domains.set(arc.target, before);
+        top!.changedSlots.push(arc.target);
       }
 
       const domTarget = domains.get(arc.target)!;
