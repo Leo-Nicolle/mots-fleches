@@ -22,6 +22,26 @@ describe('RemoteDB', () => {
     db.fetcher = { get, post, delete: del } as any;
   });
 
+  it('pushWords sends words in chunks of 1000 to POST /words', async () => {
+    post.mockResolvedValue({ data: [] });
+    const words = Array.from({ length: 2500 }, (_, i) => `W${i}`);
+    await expect(db.pushWords(words)).resolves.toEqual(words);
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(post.mock.calls.map(([url, body]) => [url, body.words.length])).toEqual([
+      ['/words', 1000],
+      ['/words', 1000],
+      ['/words', 500],
+    ]);
+  });
+
+  it('pushBannedWords posts to /banned-words and skips the request when empty', async () => {
+    post.mockResolvedValue({ data: [] });
+    await db.pushBannedWords([]);
+    expect(post).not.toHaveBeenCalled();
+    await db.pushBannedWords(['A', 'B']);
+    expect(post).toHaveBeenCalledWith('/banned-words', { words: ['A', 'B'] });
+  });
+
   it('getGrids calls GET /grids', async () => {
     get.mockResolvedValue({ data: [] });
     await db.getGrids();

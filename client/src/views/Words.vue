@@ -43,13 +43,11 @@ function download() {
 }
 function onUpload(filesContents: [string, string][]) {
   postEvent("upload-words");
-  return Promise.all(
-    filesContents.map(([filename, json]) => {
-      return Promise.all(
-        JSON.parse(json).map((word) => api.db.pushWord(word.trim()))
-      );
-    })
-  )
+  const words = filesContents
+    .flatMap(([, json]) => JSON.parse(json) as string[])
+    .map((word) => word.trim())
+    .filter(Boolean);
+  return api.db.pushWords(words)
     .then(() => version.value = version.value + 1);
 }
 </script>

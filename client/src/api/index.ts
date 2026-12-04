@@ -326,15 +326,20 @@ class API {
     }
 
     // --- Words / BannedWords (union) ---
+    // Batched: one request per word used to exhaust the API rate limit.
     const idbWordSet = new Set(idbWords as string[]);
     const remoteWordSet = new Set(remoteWords as string[]);
-    for (const w of idbWordSet) if (!remoteWordSet.has(w)) ops.push(this.remote.pushWord(w));
-    for (const w of remoteWordSet) if (!idbWordSet.has(w)) ops.push(this.idb.pushWord(w));
+    const wordsToRemote = [...idbWordSet].filter((w) => !remoteWordSet.has(w));
+    const wordsToIdb = [...remoteWordSet].filter((w) => !idbWordSet.has(w));
+    if (wordsToRemote.length) ops.push(this.remote.pushWords(wordsToRemote));
+    if (wordsToIdb.length) ops.push(this.idb.pushWords(wordsToIdb));
 
     const idbBannedSet = new Set(idbBanned as string[]);
     const remoteBannedSet = new Set(remoteBanned as string[]);
-    for (const w of idbBannedSet) if (!remoteBannedSet.has(w)) ops.push(this.remote.pushBannedWord(w));
-    for (const w of remoteBannedSet) if (!idbBannedSet.has(w)) ops.push(this.idb.pushBannedWord(w));
+    const bannedToRemote = [...idbBannedSet].filter((w) => !remoteBannedSet.has(w));
+    const bannedToIdb = [...remoteBannedSet].filter((w) => !idbBannedSet.has(w));
+    if (bannedToRemote.length) ops.push(this.remote.pushBannedWords(bannedToRemote));
+    if (bannedToIdb.length) ops.push(this.idb.pushBannedWords(bannedToIdb));
 
     await Promise.allSettled(ops);
   }

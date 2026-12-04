@@ -287,6 +287,12 @@ export class Idatabase extends Database {
       db.put('bannedwords', { id: word })
     );
   }
+  async pushBannedWords(words: string[]) {
+    const db = await this.loadingPromise;
+    const tx = db.transaction('bannedwords', 'readwrite');
+    await Promise.all([...words.map((id) => tx.store.put({ id })), tx.done]);
+    return words;
+  }
   async deleteBannedWord(wordId: string) {
     return await this.loadingPromise.then((db) =>
       db.delete('bannedwords', wordId)
@@ -308,6 +314,12 @@ export class Idatabase extends Database {
     return await this.loadingPromise.then((db) =>
       db.put('words', { id: word })
     );
+  }
+  async pushWords(words: string[]) {
+    const db = await this.loadingPromise;
+    const tx = db.transaction('words', 'readwrite');
+    await Promise.all([...words.map((id) => tx.store.put({ id })), tx.done]);
+    return words;
   }
   async deleteWord(wordId: string) {
     return await this.loadingPromise.then((db) =>

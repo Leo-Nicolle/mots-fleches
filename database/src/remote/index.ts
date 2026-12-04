@@ -4,6 +4,8 @@ import { Book, Font } from "../types";
 import axios from "axios";
 import { AxiosAPI } from "./types";
 
+const WORDS_BATCH_SIZE = 1000;
+
 export class RemoteDB extends Database {
   public fetcher: AxiosAPI;
   private anonKey: string;
@@ -172,6 +174,11 @@ export class RemoteDB extends Database {
     return word;
   }
 
+  async pushWords(words: string[]) {
+    await this.postInChunks("/words", words);
+    return words;
+  }
+
   async deleteWord(wordId: string) {
     await this.fetcher.delete(`/word/${wordId}`);
   }
@@ -189,6 +196,19 @@ export class RemoteDB extends Database {
   async pushBannedWord(word: string) {
     await this.fetcher.post("/banned-word", { word });
     return word;
+  }
+
+  async pushBannedWords(words: string[]) {
+    await this.postInChunks("/banned-words", words);
+    return words;
+  }
+
+  // The server accepts at most WORDS_BATCH_SIZE words per request (and
+  // express' default 100kb JSON body limit); send chunks one after another.
+  private async postInChunks(url: "/words" | "/banned-words", words: string[]) {
+    for (let i = 0; i < words.length; i += WORDS_BATCH_SIZE) {
+      await this.fetcher.post(url, { words: words.slice(i, i + WORDS_BATCH_SIZE) });
+    }
   }
 
   async deleteBannedWord(wordId: string) {

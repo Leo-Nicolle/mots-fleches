@@ -193,6 +193,14 @@ type ApiPostMap = {
     body: { word: string };
     response: string;
   };
+  "/words": {
+    body: { words: string[] };
+    response: string[];
+  };
+  "/banned-words": {
+    body: { words: string[] };
+    response: string[];
+  };
   "/font": {
     body: Font;
     response: string;
