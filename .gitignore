@@ -20,6 +20,10 @@ postgres-data/
 .env.turnstile
 .env.mail
 server/.env
+client/**/.env*
+server/**/.env*
+!server/.env.production-example
+!server/.env.preprod-example
 /dashboard
 server/api/src/routes/admin.ts
 server/api/src/routes/plausible.ts
