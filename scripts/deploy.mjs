@@ -64,28 +64,120 @@ async function withAdminSources(fn) {
 }
 
 const help = `
-Deploy utility script: 
+Deploy utility script:
  -h --help: print help
  -w --fast -f deploy only client .js,.css,.html files
  -s --server Deploy the server only
  -c --config Deploy the nginx config and reload nginx
  -a --all deploy client + server folder, then refresh the API container
+ -p --preprod target the preprod stack (dev.motsflex.com) instead of production.
+              Combine with -w/-s/-a (or none of them, e.g. just -p) - preprod
+              always deploys client + server together regardless of which of
+              those is passed, and also seeds the preprod DB.
+ -t --test    after a preprod deploy, run the live smoke test against
+              https://dev.motsflex.com
+ -r --remote-build  build the API image on the VPS (old method) instead of
+              building it locally and streaming it over ssh
 `;
 
-async function deployClient() {
-  await run(`ssh ${REMOTE_HOST} "rm -rf ${REMOTE_DIR}/public && mkdir -p ${REMOTE_DIR}/public"`);
-  await run(`scp -r dist/public/* ${REMOTE_ADDRESS}/public`);
+// Preprod is a second, fully separate Compose project on the same VPS
+// (explicit -p so its network/containers never collide with prod's implicit
+// "server" project), deployed into a sibling remote directory.
+function remoteDirFor(target) {
+  return target === 'preprod' ? `${REMOTE_DIR}-preprod` : REMOTE_DIR;
+}
+function remoteAddressFor(target) {
+  return target === 'preprod' ? `${REMOTE_ADDRESS}-preprod` : REMOTE_ADDRESS;
+}
+function composeArgsFor(target) {
+  return target === 'preprod'
+    ? '-p motsflex-preprod --env-file .env --profile preprod'
+    : '--env-file .env --profile production';
 }
 
-async function deployServer() {
-  await withAdminSources(async () => {
-    await run(`ssh ${REMOTE_HOST} "rm -rf ${REMOTE_DIR}/server/api ${REMOTE_DIR}/server/db && mkdir -p ${REMOTE_DIR}/server/api ${REMOTE_DIR}/server/db"`);
-    await run(`scp -r server/api/src server/api/prisma server/api/test ${REMOTE_ADDRESS}/server/api/`);
-    await run(`scp server/api/Dockerfile server/api/.dockerignore server/api/.npmrc server/api/.prettierrc server/api/esbuild.config.js server/api/eslint.config.mjs server/api/nodemon.json server/api/package.json server/api/package-lock.json server/api/tsconfig.json ${REMOTE_ADDRESS}/server/api/`);
-    await run(`scp -r server/db/init-scripts ${REMOTE_ADDRESS}/server/db/`);
-    await run(`scp server/docker-compose.yml ${REMOTE_ADDRESS}/server/`);
-    await run(`ssh ${REMOTE_HOST} "cd ${REMOTE_DIR}/server && docker compose --env-file .env --profile production up -d --build"`);
-  });
+async function deployClient(target = 'production') {
+  const remoteDir = remoteDirFor(target);
+  const remoteAddress = remoteAddressFor(target);
+  await run(`ssh ${REMOTE_HOST} "rm -rf ${remoteDir}/public && mkdir -p ${remoteDir}/public"`);
+  await run(`scp -r client/dist/* ${remoteAddress}/public`);
+}
+
+// The Docker build context is scoped to server/api, so it can't reach the
+// monorepo's tsconfig.base.json two levels up. Stage a deploy-only copy
+// inside server/api and point tsconfig.json's `extends` at it, so `COPY . .`
+// in the Dockerfile picks it up; restore both files afterwards.
+async function withDeployTsconfig(fn) {
+  const apiDir = path.join(REPO_ROOT, 'server', 'api');
+  const tsconfigPath = path.join(apiDir, 'tsconfig.json');
+  const baseCopyPath = path.join(apiDir, 'tsconfig.base.json');
+  const original = fs.readFileSync(tsconfigPath, 'utf8');
+  try {
+    fs.copyFileSync(path.join(REPO_ROOT, 'tsconfig.base.json'), baseCopyPath);
+    fs.writeFileSync(tsconfigPath, original.replace('../../tsconfig.base.json', './tsconfig.base.json'));
+    return await fn();
+  } finally {
+    fs.writeFileSync(tsconfigPath, original);
+    fs.rmSync(baseCopyPath, { force: true });
+  }
+}
+
+// The api service has no `image:` key, so Compose names its image
+// `<project>-api`: the prod project is implicitly "server" (its directory),
+// preprod's is set explicitly in composeArgsFor. Tagging the locally built
+// image with that name lets `up --no-build` pick it up as-is.
+function apiImageFor(target) {
+  return target === 'preprod' ? 'motsflex-preprod-api:latest' : 'server-api:latest';
+}
+
+// By default the API image is built here and streamed to the VPS: the VPS
+// (1 CPU, 2GB RAM, no swap) runs out of memory during `npm install`, which
+// takes minutes and gets other services OOM-killed. --remote-build keeps the
+// old behaviour of shipping the sources and building on the VPS.
+async function deployServer(target = 'production', { remoteBuild = false } = {}) {
+  const remoteDir = remoteDirFor(target);
+  const remoteAddress = remoteAddressFor(target);
+  const composeArgs = composeArgsFor(target);
+  const image = apiImageFor(target);
+  await withAdminSources(() => withDeployTsconfig(async () => {
+    // Build before touching the remote, so a failed build leaves it intact.
+    if (!remoteBuild) {
+      await run(`docker build --platform linux/amd64 -t ${image} server/api`);
+    }
+    await run(`ssh ${REMOTE_HOST} "rm -rf ${remoteDir}/server/api ${remoteDir}/server/db && mkdir -p ${remoteDir}/server/api ${remoteDir}/server/db"`);
+    if (remoteBuild) {
+      await run(`scp -r server/api/src server/api/prisma server/api/test ${remoteAddress}/server/api/`);
+      await run(`scp server/api/Dockerfile server/api/.dockerignore server/api/.npmrc server/api/esbuild.config.js server/api/eslint.config.mjs server/api/nodemon.json server/api/package.json server/api/tsconfig.json server/api/tsconfig.base.json ${remoteAddress}/server/api/`);
+    }
+    await run(`scp -r server/db/init-scripts ${remoteAddress}/server/db/`);
+    await run(`scp server/docker-compose.yml ${remoteAddress}/server/`);
+    if (remoteBuild) {
+      await run(`ssh ${REMOTE_HOST} "cd ${remoteDir}/server && docker compose ${composeArgs} up -d --build"`);
+    } else {
+      await run(`set -o pipefail && docker save ${image} | gzip | ssh ${REMOTE_HOST} "gunzip | docker load"`);
+      // Compose recreates the api container because its image changed; the
+      // previous image is left untagged, so drop dangling images to keep the
+      // small VPS disk from filling up.
+      await run(`ssh ${REMOTE_HOST} "cd ${remoteDir}/server && docker compose ${composeArgs} up -d --no-build --pull never && docker image prune -f"`);
+    }
+  }));
+  if (target === 'preprod') {
+    await seedPreprod();
+  }
+}
+
+// Reseeds the preprod DB (idempotent - see src/scripts/seed-preprod.ts) right
+// after (re)deploying the preprod API container.
+async function seedPreprod() {
+  const remoteDir = remoteDirFor('preprod');
+  const composeArgs = composeArgsFor('preprod');
+  await run(`ssh ${REMOTE_HOST} "cd ${remoteDir}/server && docker compose ${composeArgs} exec -T api node dist/scripts/seed-preprod.js"`);
+}
+
+// Runs the live smoke test (scripts/smoke-test.mjs) against the deployed
+// preprod URL. Requires TEST_BASE_URL to be set here rather than defaulted,
+// so a misconfigured run can never silently hit production.
+async function smokeTestPreprod() {
+  await run(`TEST_BASE_URL=https://dev.motsflex.com node scripts/smoke-test.mjs`);
 }
 
 async function deployNginx() {
@@ -97,13 +189,17 @@ async function deployNginx() {
 
 async function main() {
 
+  const argSet = new Set(process.argv);
+  const has = (...flags) => flags.some((f) => argSet.has(f));
+
   const args = {
-    help: ['-h', '--help'],
     website: ['-w', '--fast', '-f'],
     server: ['-s', '--server'],
     config: ['-c', '--config'],
     all: ['-a', '--all']
   };
+  // No action flag (and no -p) means "help", same as always. But a bare -p
+  // with no -w/-s/-c/-a should still deploy - see deployBoth below.
   const action = Object.entries(args)
     .reduce((acc, [key, value]) => {
       const vset = new Set(value);
@@ -111,17 +207,36 @@ async function main() {
       return key;
     }, 'help');
 
-  if (action === 'help') {
+  // -p/--preprod and -t/--test are orthogonal to the action above: they pick
+  // the deploy target and whether to smoke-test afterwards.
+  const target = has('-p', '--preprod') ? 'preprod' : 'production';
+  const runSmokeTest = has('-t', '--test');
+  const serverOptions = { remoteBuild: has('-r', '--remote-build') };
+  const wantsHelp = has('-h', '--help');
+  // Preprod is small enough, and redeployed often enough, that there's no
+  // value in shipping client/server independently there - always ship both
+  // together (even from a bare -p, with no -w/-s/-a) so preprod never sits
+  // with a mismatched client/API pair.
+  const deployBoth = target === 'preprod' && action !== 'config' && !wantsHelp;
+
+  if (wantsHelp || (action === 'help' && !deployBoth)) {
     return console.log(help);
-  } else if (action === 'website') {
-    return deployClient();
-  } else if (action === 'server') {
-    return deployServer();
   } else if (action === 'config') {
     return deployNginx();
+  } else if (deployBoth) {
+    await deployClient(target);
+    await deployServer(target, serverOptions);
+  } else if (action === 'website') {
+    await deployClient(target);
+  } else if (action === 'server') {
+    await deployServer(target, serverOptions);
   } else if (action === 'all') {
-    await deployClient();
-    return deployServer();
+    await deployClient(target);
+    await deployServer(target, serverOptions);
+  }
+
+  if (target === 'preprod' && runSmokeTest && deployBoth) {
+    await smokeTestPreprod();
   }
 }
 
