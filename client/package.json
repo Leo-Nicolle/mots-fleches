@@ -4,11 +4,14 @@
   "scripts": {
     "dev": "vite -c vite.config.ts",
     "build": "vite build",
+    "build:preprod": "vite build --mode preprod",
     "pretest": "rm -rf reports/ && vite build --mode testing",
     "update:snapshot": "UPDATE_SNAPSHOTS=true vitest run --mode testing Grid-view",
     "test": "vitest run --mode testing",
     "test2": "vitest run -c vitest.config.ts",
     "test:e2e": "playwright test",
+    "test:e2e:preprod": "playwright test -c playwright.preprod.config.ts --grep-invert @restart",
+    "test:e2e:preprod:restart": "playwright test -c playwright.preprod.config.ts --grep @restart",
     "lint": "eslint ."
   },
   "dependencies": {

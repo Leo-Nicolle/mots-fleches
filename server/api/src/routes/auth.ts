@@ -20,6 +20,12 @@ const router = Router();
 
 const verifyTurnstile = async (turnstileToken: string | undefined): Promise<boolean> => {
   if (!config.turnstile.secretKey) return true;
+  // Preprod-only escape hatch for automated e2e tests: the real Cloudflare
+  // widget can't be solved by a headless/headed browser. Only ever set
+  // TURNSTILE_TEST_BYPASS_TOKEN in preprod's .env.turnstile - never prod's.
+  if (config.turnstile.testBypassToken && turnstileToken === config.turnstile.testBypassToken) {
+    return true;
+  }
   if (!turnstileToken) return false;
   const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
     method: 'POST',

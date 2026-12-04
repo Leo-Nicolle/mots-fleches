@@ -42,6 +42,9 @@ const config = {
   environment: process.env.NODE_ENV || 'development',
   turnstile: {
     secretKey: process.env.TURNSTILE_SECRET_KEY || '',
+    // Preprod-only escape hatch for automated e2e tests - see verifyTurnstile
+    // in routes/auth.ts. Must never be set in production's .env.turnstile.
+    testBypassToken: process.env.TURNSTILE_TEST_BYPASS_TOKEN || '',
   },
   mail: {
     host: process.env.SMTP_HOST || '',
