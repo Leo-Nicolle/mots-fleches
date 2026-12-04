@@ -32,9 +32,20 @@ try {
 const app = express();
 const PORT = config.port || 3000;
 
+// The API always runs behind exactly one reverse proxy (nginx), which sets
+// X-Forwarded-For. Without this, req.ip resolves to the same address for
+// every request, so express-rate-limit buckets all visitors together.
+// Note: nginx reaches the container through Docker's published port, so the
+// immediate connection comes from the Docker bridge gateway, not 127.0.0.1 -
+// trusting "1 hop" (rather than 'loopback') is what actually matches that.
+app.set('trust proxy', 1);
+
+// cors() must run before the rate limiter/helmet so that a blocked request
+// (429, etc.) still carries Access-Control-Allow-Origin — otherwise browsers
+// report an opaque "CORS policy" error instead of the real status code.
+app.use(cors());
 helmet(app);
 passport(app);
-app.use(cors());
 
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
