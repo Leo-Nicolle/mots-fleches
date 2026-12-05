@@ -77,6 +77,12 @@ const ROUTES = [
       page.waitForSelector("#app h1", { timeout: 20000 }),
   },
   {
+    path: "/help",
+    outFile: path.join("help", "index.html"),
+    ready: (page) =>
+      page.waitForSelector("#app #manuel", { timeout: 20000 }),
+  },
+  {
     path: "/changelog",
     outFile: path.join("changelog", "index.html"),
     ready: (page) =>

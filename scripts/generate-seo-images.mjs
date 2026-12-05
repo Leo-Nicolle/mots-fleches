@@ -52,7 +52,7 @@ async function launch() {
 const ogHtml = `<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="utf-8" /></head>
-<body style="margin:0;width:1200px;height:630px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1a73e8 0%,#0d47a1 100%);font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<body style="margin:0;width:1200px;height:630px;display:flex;align-items:center;justify-content:center;background:#104547;font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
   <div style="display:flex;align-items:center;gap:48px;padding:0 64px;">
     <div style="width:260px;height:260px;background:#ffffff;border-radius:56px;display:flex;align-items:center;justify-content:center;box-shadow:0 20px 60px rgba(0,0,0,0.35);">
       ${ICON_SVG.replace(/width="[^"]*"/, 'width="200px"').replace(/height="[^"]*"/, 'height="200px"')}
