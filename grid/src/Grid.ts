@@ -290,20 +290,49 @@ export class Grid {
     }
   }
   /**
-   * Write a word within the grid, one letter per cell 
-   * @param word word to write
+   * Write a word within the grid, one letter per cell
+   *
+   * A space in `word` is a **word boundary**, not a letter: it consumes no cell
+   * and draws a wall after the previous letter — a vertical wall for a
+   * horizontal word (`spaceH` on that cell), a horizontal wall for a vertical
+   * one (`spaceV`). That is how a composed answer (`A LA BONNE FRANQUETTE`,
+   * whose key is `ALABONNEFRANQUETTE`) renders with the thicker wall the editor
+   * already supports (`|`/`_`, `style.grid.spaceSize`).
+   *
+   * The direction's own wall of every written cell is cleared as it goes, so
+   * overwriting a word never leaves a wall from the previous answer *on the
+   * cells it writes*. Walls of the *other* direction belong to the crossing
+   * word and are left alone.
+   *
+   * @param word word to write, letters and `' '` only
    * @param point start coordinates of the word
    * @param direction writing direction
    */
   setWord(word: string, point: Vec, direction: Direction) {
     const v = Grid.getDirVec(direction);
     const s = new Vector(point.x, point.y);
-    word.split('')
-      .forEach((letter, i) => {
-        const { x, y } = s.add(v.mulScalar(i));
-        this.cells[y][x].text = letter;
-        this.cells[y][x].suggestion = '';
-      });
+    const wall = direction === 'horizontal' ? 'spaceH' : 'spaceV';
+    let offset = 0;
+    // Leading/trailing spaces are not word boundaries.
+    for (const char of word.trim()) {
+      if (char === ' ') {
+        // The wall goes on the cell just before the boundary.
+        if (offset > 0) {
+          const { x, y } = s.add(v.mulScalar(offset - 1));
+          const cell = this.cells[y]?.[x];
+          if (cell) cell[wall] = true;
+        }
+        continue;
+      }
+      const { x, y } = s.add(v.mulScalar(offset));
+      const cell = this.cells[y]?.[x];
+      if (cell) {
+        cell.text = char;
+        cell.suggestion = '';
+        cell[wall] = false;
+      }
+      offset++;
+    }
   }
   /**
    * Set one of the arrows of a definition cell

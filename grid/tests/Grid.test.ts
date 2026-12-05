@@ -164,6 +164,88 @@ describe('setDefinition / setText / setWord', () => {
   });
 });
 
+describe('Grid.setWord — composed answers', () => {
+  // `A LA BONNE FRANQUETTE` is how a composed answer reaches the grid: the fold
+  // (`ALABONNEFRANQUETTE`) is the answer key, the spaces are word boundaries.
+  // Hyphens are not boundaries (French convention): `À CONTRE-LUMIÈRE` arrives
+  // as `A CONTRELUMIERE`, one wall only.
+  const word = 'A LA BONNE FRANQUETTE';
+  const letters = (g: Grid, direction: 'horizontal' | 'vertical', n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      direction === 'horizontal' ? g.cells[0][i].text : g.cells[i][0].text
+    ).join('');
+
+  it('skips the space, writing one letter per cell', () => {
+    const g = new Grid(1, 19);
+    g.setWord(word, { x: 0, y: 0 }, 'horizontal');
+    expect(letters(g, 'horizontal', 19)).toBe('ALABONNEFRANQUETTE');
+  });
+
+  it('draws a vertical wall after the letter before the space (horizontal word)', () => {
+    const g = new Grid(1, 19);
+    g.setWord(word, { x: 0, y: 0 }, 'horizontal');
+    // walls after `A` (0), `LA` (2) and `BONNE` (7)
+    expect(g.cells[0].map((c, i) => (c.spaceH ? i : -1)).filter((i) => i >= 0)).toEqual([0, 2, 7]);
+    // and not a horizontal wall on the crossing axis
+    expect(g.cells[0].some((c) => c.spaceV)).toBe(false);
+  });
+
+  it('draws a horizontal wall for a vertical composed word', () => {
+    const g = new Grid(19, 1);
+    g.setWord(word, { x: 0, y: 0 }, 'vertical');
+    expect(letters(g, 'vertical', 19)).toBe('ALABONNEFRANQUETTE');
+    expect(g.cells.map((row, i) => (row[0].spaceV ? i : -1)).filter((i) => i >= 0)).toEqual([0, 2, 7]);
+    expect(g.cells.some((row) => row[0].spaceH)).toBe(false);
+  });
+
+  it('clears the walls of its own direction when a word is overwritten', () => {
+    const g = new Grid(1, 19);
+    g.setWord(word, { x: 0, y: 0 }, 'horizontal');
+    g.setWord('ALABONNEFRANQUETTE', { x: 0, y: 0 }, 'horizontal');
+    expect(g.cells[0].some((c) => c.spaceH)).toBe(false);
+  });
+
+  it("leaves the other direction's walls alone", () => {
+    const g = new Grid(2, 3);
+    g.setWord('AB C', { x: 0, y: 0 }, 'horizontal');
+    // a vertical word crossing cell (0,0) owns that cell's vertical wall
+    g.cells[0][0].spaceV = true;
+    g.setWord('ABC', { x: 0, y: 0 }, 'horizontal');
+    expect(g.cells[0][0].spaceV).toBe(true);
+  });
+
+  it('a composed word is still one word to getBounds/check', () => {
+    const g = new Grid(1, 19);
+    g.setWord(word, { x: 0, y: 0 }, 'horizontal');
+    const bounds = g.getBounds({ x: 3, y: 0 }, 'horizontal');
+    expect(bounds.length).toBe(19);
+    expect(bounds.cells.map((c) => c.text).join('')).toBe('ALABONNEFRANQUETTE');
+  });
+
+  it('tolerates a leading or trailing space without writing a cell or a wall', () => {
+    const g = new Grid(1, 3);
+    g.setWord(' CAT ', { x: 0, y: 0 }, 'horizontal');
+    expect(letters(g, 'horizontal', 3)).toBe('CAT');
+    expect(g.cells[0].some((c) => c.spaceH)).toBe(false);
+  });
+
+  it('walls a compound written with a hyphen, like a space', () => {
+    // The dictionary spells `WAGON-SALON`; `foldSpacing` turns the hyphen into
+    // the same boundary a space is, so the grid must draw the wall.
+    const g = new Grid(1, 10);
+    g.setWord('WAGON SALON', { x: 0, y: 0 }, 'horizontal');
+    expect(letters(g, 'horizontal', 10)).toBe('WAGONSALON');
+    expect(g.cells[0].map((c, i) => (c.spaceH ? i : -1)).filter((i) => i >= 0)).toEqual([4]);
+  });
+
+  it('writes a word with no boundary solid', () => {
+    const g = new Grid(1, 9);
+    g.setWord('ARCENCIEL', { x: 0, y: 0 }, 'horizontal');
+    expect(letters(g, 'horizontal', 9)).toBe('ARCENCIEL');
+    expect(g.cells[0].some((c) => c.spaceH)).toBe(false);
+  });
+});
+
 describe('arrows', () => {
   it('setArrow sets the arrow on the cell', () => {
     const g = new Grid(2, 2);
