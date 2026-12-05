@@ -2,7 +2,26 @@ export { AC3Solver } from './ac3-solver'
 export { DictionaryIndex } from './dictionary-index'
 export { Filler } from './filler'
 export { AnytimeFiller, DEFAULT_TIERS } from './anytime-filler'
+export { DeepFiller, DEEP_TIERS, defaultTranspositionSize } from './deep-filler'
 export { scorePlacements, solutionQuality, QUALITY_THEME_WEIGHT, QUALITY_FREEDOM_WEIGHT, QUALITY_FREEDOM_SCALE } from './scoring'
+export {
+  proposeUnblocks,
+  exploreUnblocks,
+  planUnblockEdits,
+  verifyUnblockCandidate,
+  rankUnblockSolutions,
+} from './unblock'
+export type {
+  ClearWordProposal,
+  MoveDefinitionProposal,
+  UnblockProposal,
+  Edit,
+  UnblockSolution,
+  UnblockCandidate,
+  ExploreOptions,
+} from './unblock'
+export { planSplitRoot, mergeSplitRoot, proveUnfillable } from './split-root'
+export type { SplitRootJob, SplitRootPlan, SplitRootVerdict } from './split-root'
 export type {
   GridCell,
   Direction,
@@ -12,7 +31,10 @@ export type {
   ScoredWord,
   SetWordResult,
   SolverStats,
+  BlockedCell,
+  BlockReason,
 } from './ac3-solver'
-export type { RawSlot, Placement, FillOptions, FillResult, FillProgress } from './filler'
-export type { AnytimeOptions, AnytimeResult, AnytimeProgress } from './anytime-filler'
+export type { RawSlot, Placement, FillOptions, FillResult, FillProgress, FillReason, FillBounds } from './filler'
+export type { AnytimeOptions, AnytimeResult, AnytimeProgress, AnytimeVerdict } from './anytime-filler'
+export type { DeepOptions, DeepResult } from './deep-filler'
 export type { PlacementCandidate, PlacementScore } from './scoring'

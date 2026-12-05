@@ -66,6 +66,8 @@ export interface SolverResult {
   deadSlots: number[];
   /** True if any slot is dead */
   hasDeadEnd: boolean;
+  /** Squares that must change for the grid to become solvable (see {@link BlockedCell}). */
+  blockedCells: BlockedCell[];
 }
 
 export interface ScoredWord {
@@ -101,6 +103,46 @@ const emptyStats = (): SolverStats => ({
   bitSetAllocs: 0,
 });
 
+/** Why a square blocks the grid from being completed. */
+export type BlockReason = "length" | "pattern" | "clash";
+
+/**
+ * A square (grid cell) that prevents the grid from being filled, plus why.
+ * Produced by {@link AC3Solver.solve} to answer "which squares must change?".
+ */
+export interface BlockedCell {
+  x: number;
+  y: number;
+  reason: BlockReason;
+  /** Slot whose candidate-word set is empty because of this square. */
+  slotId: number;
+  /** For "clash": the other slot crossing at this square. */
+  otherSlotId?: number;
+  /** For "clash": letters the blocked slot still allowed here before it died. */
+  letters?: string;
+  /** For "clash": letters the other slot allows here. */
+  otherLetters?: string;
+}
+
+/**
+ * Internal record of the immediate reason a slot's domain became empty, so
+ * {@link AC3Solver.computeBlockedCells} can surface root-cause squares (and
+ * follow cascade chains) without re-deriving them from already-empty domains.
+ */
+type DeathCause =
+  | { kind: "length" }
+  | { kind: "pattern" }
+  | {
+      kind: "clash";
+      /** Position of the shared square within the dead slot. */
+      posSelf: number;
+      /** Position of the shared square within the other slot. */
+      posOther: number;
+      otherSlotId: number;
+      /** True when the other slot was already empty (a cascade, not a clash). */
+      sourceWasEmpty: boolean;
+    };
+
 // ─── Solver ─────────────────────────────────────────────────────────────
 
 export class AC3Solver {
@@ -111,6 +153,9 @@ export class AC3Solver {
   private crossingsOf: Map<number, Crossing[]> = new Map();
   /** Last solve result — domains kept for suggest() */
   private domains: Map<number, BitSet> = new Map();
+
+  /** Why each slot's domain became empty during the last solve (see DeathCause). */
+  private deathCause: Map<number, DeathCause> = new Map();
 
   /** Instrumentation counters (see SolverStats). */
   public stats: SolverStats = emptyStats();
@@ -213,9 +258,16 @@ export class AC3Solver {
 
     // 1. Initialize domains from patterns
     const domains = new Map<number, BitSet>();
+    this.deathCause = new Map();
     for (const slot of slots) {
-      const domain = this.dict.getMatchingWords(slot.length, slot.pattern);
-      domains.set(slot.id, domain ?? new BitSet(0));
+      const domain = this.dict.getMatchingWords(slot.length, slot.pattern) ?? new BitSet(0);
+      domains.set(slot.id, domain);
+      if (domain.isEmpty()) {
+        this.deathCause.set(
+          slot.id,
+          this.dict.counts.has(slot.length) ? { kind: "pattern" } : { kind: "length" }
+        );
+      }
     }
 
     // 2. Build the full AC-3 queue (two directed arcs per crossing)
@@ -255,6 +307,7 @@ export class AC3Solver {
       slots,
       deadSlots,
       hasDeadEnd: deadSlots.length > 0,
+      blockedCells: this.computeBlockedCells(),
     };
   }
 
@@ -423,7 +476,7 @@ export class AC3Solver {
    */
   private revise(
     domains: Map<number, BitSet>,
-    arc: { target: number; source: number; posTarget: number; posSource: number }
+    arc: Arc
   ): boolean {
     this.stats.reviseCalls++;
     const domTarget = domains.get(arc.target)!;
@@ -439,6 +492,7 @@ export class AC3Solver {
 
     const posTarget = arc.posTarget;
     const posSource = arc.posSource;
+    const sourceWasEmpty = domSource.isEmpty();
 
     let supported = this.scratchByLen.get(lenTarget);
     if (!supported) {
@@ -448,9 +502,10 @@ export class AC3Solver {
     supported.clearAll();
 
     if (domSource.popcount() <= AC3Solver.SPARSE_REVISE) {
-      if (domSource.isEmpty()) {
+      if (sourceWasEmpty) {
         const had = !domTarget.isEmpty();
         domTarget.data.fill(0);
+        if (had) this.recordClash(arc, true);
         return had;
       }
       // Collect the (few) letters present at posSource.
@@ -472,7 +527,21 @@ export class AC3Solver {
       }
     }
 
-    return domTarget.andWith(supported);
+    const changed = domTarget.andWith(supported);
+    if (changed && domTarget.isEmpty()) this.recordClash(arc, false);
+    return changed;
+  }
+
+  /** Record the immediate cause when a slot's domain first becomes empty. */
+  private recordClash(arc: Arc, sourceWasEmpty: boolean): void {
+    if (this.deathCause.has(arc.target)) return;
+    this.deathCause.set(arc.target, {
+      kind: "clash",
+      posSelf: arc.posTarget,
+      posOther: arc.posSource,
+      otherSlotId: arc.source,
+      sourceWasEmpty,
+    });
   }
 
   /**
@@ -666,6 +735,107 @@ export class AC3Solver {
     }
     return total;
   }
+
+  /**
+   * Diagnose the squares that currently block completion, from the death
+   * causes recorded by the last {@link solve}.
+   *
+   * - **length**: a slot has no dictionary word of its length (e.g. longer
+   *   than every word in the dictionary).
+   * - **pattern**: the slot's already-filled letters match no dictionary word
+   *   (e.g. "WK" where no word has that pair).
+   * - **clash**: two crossing slots cannot agree on the letter at the reported
+   *   square (e.g. one side only allows "W", the other only "K").
+   *
+   * Cascade deaths (a slot emptied only because its neighbour died first) are
+   * resolved to the neighbour's root cause instead of a misleading crossing.
+   */
+  private computeBlockedCells(): BlockedCell[] {
+    const out: BlockedCell[] = [];
+    const seen = new Set<string>();
+    const memo = new Map<number, BlockedCell[]>();
+    const visiting = new Set<number>();
+
+    const add = (cell: BlockedCell): void => {
+      const key = `${cell.x},${cell.y}:${cell.reason}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(cell);
+    };
+
+    const resolve = (slotId: number): BlockedCell[] => {
+      const cached = memo.get(slotId);
+      if (cached) return cached;
+      if (visiting.has(slotId)) return [];
+      visiting.add(slotId);
+
+      const cells: BlockedCell[] = [];
+      const slot = this.slots[slotId];
+      if (slot) {
+        const cause = this.deathCause.get(slotId);
+        if (cause?.kind === "length") {
+          for (const { x, y } of slot.cells) {
+            cells.push({ x, y, reason: "length", slotId });
+          }
+        } else if (cause?.kind === "pattern") {
+          const fixed = slot.cells.filter((_, i) => slot.pattern[i] !== "*");
+          for (const { x, y } of fixed.length > 0 ? fixed : slot.cells) {
+            cells.push({ x, y, reason: "pattern", slotId });
+          }
+        } else if (cause?.kind === "clash") {
+          if (cause.sourceWasEmpty) {
+            cells.push(...resolve(cause.otherSlotId));
+          } else {
+            cells.push(this.clashCell(slot, cause));
+          }
+        }
+      }
+
+      visiting.delete(slotId);
+      memo.set(slotId, cells);
+      return cells;
+    };
+
+    for (const id of this.getDeadSlots()) {
+      for (const cell of resolve(id)) add(cell);
+    }
+    return out;
+  }
+
+  /** Build the {@link BlockedCell} for a genuine crossing clash. */
+  private clashCell(
+    slot: WordSlot,
+    cause: Extract<DeathCause, { kind: "clash" }>
+  ): BlockedCell {
+    const { x, y } = slot.cells[cause.posSelf];
+    const other = this.slots[cause.otherSlotId];
+
+    // Letters each side's own pattern allows at this square, read from the
+    // pattern-only domains so the result is deterministic even though both
+    // domains are empty by the time we diagnose.
+    const laSelf = this.dict.letterAt.get(slot.length);
+    const baseSelf =
+      this.dict.getMatchingWords(slot.length, slot.pattern) ?? new BitSet(0);
+    const letters = laSelf ? lettersAt(baseSelf, laSelf, cause.posSelf) : "";
+
+    let otherLetters = "";
+    if (other) {
+      const laOther = this.dict.letterAt.get(other.length);
+      const baseOther =
+        this.dict.getMatchingWords(other.length, other.pattern) ?? new BitSet(0);
+      otherLetters = laOther ? lettersAt(baseOther, laOther, cause.posOther) : "";
+    }
+
+    return {
+      x,
+      y,
+      reason: "clash",
+      slotId: slot.id,
+      otherSlotId: cause.otherSlotId,
+      letters,
+      otherLetters,
+    };
+  }
 }
 
 function enqueueArc(queue: Arc[], inQueue: Set<string>, arc: Arc): void {
@@ -678,4 +848,15 @@ function enqueueArc(queue: Arc[], inQueue: Set<string>, arc: Arc): void {
 
 function arcKey(arc: Arc): string {
   return `${arc.target}->${arc.source}`;
+}
+
+/** Uppercase letters present at `pos` in a domain, sorted A→Z. */
+function lettersAt(domain: BitSet, la: BitSet[][], pos: number): string {
+  let out = "";
+  for (let c = 0; c < 26; c++) {
+    if (popcountAnd(domain, la[pos][c]) > 0) {
+      out += String.fromCharCode(A_CODE + c);
+    }
+  }
+  return out;
 }

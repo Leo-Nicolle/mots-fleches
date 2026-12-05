@@ -1,7 +1,7 @@
 import { AC3Solver } from "./ac3-solver";
 import { solutionQuality } from "./scoring";
 import type { DictionaryIndex } from "./dictionary-index";
-import type { Direction, GridCell, ScoredWord, WordSlot } from "./ac3-solver";
+import type { BlockedCell, Direction, GridCell, ScoredWord, WordSlot } from "./ac3-solver";
 
 /** A word slot as expected by {@link AC3Solver.buildGraph}. */
 export interface RawSlot {
@@ -22,6 +22,18 @@ export interface FillOptions {
   priority?: Map<string, number>;
   /** Max candidates tried per slot before backtracking. Lower = faster, may miss solutions. */
   maxCandidates?: number;
+  /**
+   * Deterministic node budget: the search stops with reason `"budget"` once
+   * this many placement commits have been counted. Preferred over wall clock
+   * wherever a result must be reproducible (tests, proofs). Default `Infinity`.
+   *
+   * A budget of `0` (or less) means "don't search": the free root probe still
+   * runs, so a root `dead-end` — read off the propagated Domains, costing no
+   * commits — is still reported, but everything that needs an arrangement
+   * explored is `budget`, including the case where the grid is already
+   * complete. Nothing is proven for free.
+   */
+  maxNodes?: number;
   /** Called after each placement (for progress UI). */
   onPlacement?: (placements: Placement[]) => void;
   /** Called when a dead end forces backtracking. */
@@ -67,9 +79,75 @@ export interface FillProgress {
   best: number | null;
 }
 
+/**
+ * Why a search ended without a complete fill (see {@link FillResult}).
+ *
+ * - `dead-end` — the **root** state is inconsistent: a Slot's Domain emptied
+ *   before (or at) the first branching step. The grid (or the edit) cannot be
+ *   filled as-is.
+ * - `exhausted` — the search tree was fully explored and pruned under the
+ *   recorded {@link FillBounds}: no interruption and no candidate-cap
+ *   truncation. An *absolute* proof that no fill exists when nothing was
+ *   truncated; only *relative* when a cap really cut a slot's candidate list
+ *   (then it proves "no fill up to N candidates"). A configured cap that never
+ *   bound (e.g. `maxCandidates: 40` over domains of 12 words) does not weaken
+ *   it, and neither does a node allowance that was simply never consumed.
+ * - `budget` — interrupted (`shouldStop` or `maxNodes`). **Inconclusive**: an
+ *   informative "maybe", never "unsolvable".
+ */
+export type FillReason = "dead-end" | "exhausted" | "budget";
+
+/**
+ * The bounds a search actually ran under — the scope of any claim made about an
+ * `"exhausted"` result.
+ *
+ * By the precedence rule a non-`budget` verdict already means no node, clock or
+ * `shouldStop` cut fired, so an `"exhausted"` result is an *absolute* proof
+ * exactly when `truncated === false`; otherwise it proves only "no fill up to
+ * this candidate cap". A `"budget"` result proves nothing at all.
+ */
+export interface FillBounds {
+  /** Per-slot candidate cap actually applied (`Infinity` = complete). */
+  maxCandidates: number;
+  /**
+   * Node allowance applied to the search, **not necessarily consumed** — an
+   * `"exhausted"` result finished well inside it, so it does not weaken the
+   * proof (`Infinity` = no node cap).
+   */
+  maxNodes: number;
+  /** True when the candidate cap cut at least one slot's candidate list. */
+  truncated: boolean;
+}
+
 export type FillResult =
-  | { status: "solved"; placements: Placement[] }
-  | { status: "unsolved"; placements: Placement[]; deadSlots: number[] };
+  | {
+      status: "solved";
+      placements: Placement[];
+      /** Placement commits spent finding the fill. */
+      nodes: number;
+      /** Caps the search ran under. */
+      bounds: FillBounds;
+    }
+  | {
+      status: "unsolved";
+      placements: [];
+      /**
+       * Slots that emptied their Domain during the search, in first-occurrence
+       * order. For `dead-end` they are the root inconsistency; for `exhausted`
+       * they are a *witness* (the first slots that died, whether at the root's
+       * candidate pruning or deeper), usable as a seed for edits — not a
+       * verdict of their own.
+       */
+      deadSlots: number[];
+      /** Squares that must change for the grid to become solvable. */
+      blockedCells: BlockedCell[];
+      /** Why the search ended: a verdict, or a cut (see {@link FillReason}). */
+      reason: FillReason;
+      /** Placement commits spent before giving up. */
+      nodes: number;
+      /** Caps the search ran under — the scope of `reason`. */
+      bounds: FillBounds;
+    };
 
 interface Frame {
   target: WordSlot;
@@ -93,6 +171,11 @@ interface Written {
  * incremental `setWord`/`revert` (optimization A) instead of rebuilding the
  * graph and deep-copying the grid at every node. Uses MRV + degree ordering
  * and a dead-end transposition table.
+ *
+ * The search is bounded by `maxCandidates` (per slot) and `maxNodes` (whole
+ * search). Every result reports the bounds it ran under and why it ended, so a
+ * truncated search is never mistaken for a verdict — see {@link FillResult} and
+ * {@link FillReason} for what each outcome is allowed to claim.
  */
 export class Filler {
   private dict: DictionaryIndex;
@@ -107,6 +190,12 @@ export class Filler {
     options: FillOptions = {}
   ): FillResult {
     const maxCandidates = options.maxCandidates ?? 60;
+    const maxNodes = options.maxNodes ?? Infinity;
+    // The caps this search reports; `truncated` fills in once a slot's
+    // candidate list is actually cut (see `step`).
+    const bounds: FillBounds = { maxCandidates, maxNodes, truncated: false };
+    /** True once the search is cut short, which makes any "no fill" result a `budget`. */
+    let stopped = false;
     const priority = options.priority;
     const shouldStop = options.shouldStop ?? (() => false);
     const onPlacement = options.onPlacement;
@@ -134,8 +223,18 @@ export class Filler {
     solver.buildGraph(cells, rawSlots);
     const initial = solver.solve();
     const slots = initial.slots;
+    const blockedCells = initial.blockedCells;
     if (initial.hasDeadEnd) {
-      return { status: "unsolved", placements: [], deadSlots: initial.deadSlots };
+      // The root state is inconsistent: a verdict, not a cut.
+      return {
+        status: "unsolved",
+        placements: [],
+        deadSlots: initial.deadSlots,
+        blockedCells,
+        reason: "dead-end",
+        nodes: 0,
+        bounds,
+      };
     }
 
     // Current letter grid (mutated in place; definition cells keep their text
@@ -170,7 +269,21 @@ export class Filler {
     /** Log-domain suggest score per committed placement (parallel to `placements`). */
     const scores: number[] = [];
     const undoStack: Written[][] = [];
-    let deadSlotsSeen: number[] = [];
+    /**
+     * Slots seen to empty their Domain, in first-occurrence order (deduped).
+     * Recorded both from `step()`'s dead result and from candidates pruned
+     * inside `setWord`, so an exhaustively-dead grid whose every root candidate
+     * is pruned still reports a witness (see {@link FillResult.deadSlots}).
+     */
+    const deadSlotsSeen: number[] = [];
+    const deadSlotsRecorded = new Set<number>();
+    const noteDeadSlots = (ids: number[]): void => {
+      for (const id of ids) {
+        if (deadSlotsRecorded.has(id)) continue;
+        deadSlotsRecorded.add(id);
+        deadSlotsSeen.push(id);
+      }
+    };
 
     let best: { placements: Placement[]; quality: number } | null = null;
     let nodes = 0;
@@ -201,8 +314,20 @@ export class Filler {
 
     const finish = (): FillResult => {
       emitProgress(true);
-      if (best) return { status: "solved", placements: best.placements };
-      return { status: "unsolved", placements: [], deadSlots: deadSlotsSeen };
+      if (best) {
+        return { status: "solved", placements: best.placements, nodes, bounds };
+      }
+      // Precedence: a cut is inconclusive; otherwise every branch of the tree
+      // was explored and pruned, which is a proof *relative to* `bounds`.
+      return {
+        status: "unsolved",
+        placements: [],
+        deadSlots: deadSlotsSeen,
+        blockedCells,
+        reason: stopped ? "budget" : "exhausted",
+        nodes,
+        bounds,
+      };
     };
 
     type Step =
@@ -233,7 +358,15 @@ export class Filler {
         return ca >= cb ? a : b;
       });
 
-      let candidates = rank(solver.suggest(target.id, maxCandidates));
+      // Ask for one candidate beyond the cap: `suggest` ranks the whole domain
+      // anyway, so the extra entry reveals whether the cap actually cut this
+      // slot's list. A cap that never bound is not truncation, and a word
+      // dropped by `suggest`'s zero-support check is genuinely dead here.
+      const probe = maxCandidates === Infinity ? Infinity : maxCandidates + 1;
+      const suggested = solver.suggest(target.id, probe);
+      const cut = suggested.length > maxCandidates;
+      if (cut) bounds.truncated = true;
+      let candidates = rank(cut ? suggested.slice(0, maxCandidates) : suggested);
       if (lookahead) {
         const kept: ScoredWord[] = [];
         for (const c of candidates) {
@@ -256,21 +389,42 @@ export class Filler {
     };
 
     const first = step();
+    // The root probe above costs no nodes, so a root inconsistency is still a
+    // verdict under a zero budget — it was read off the propagated Domains, not
+    // off an explored arrangement.
+    if (first.kind === "dead") {
+      // The root state is inconsistent: a verdict, not a cut.
+      return {
+        status: "unsolved",
+        placements: [],
+        deadSlots: first.deadSlots,
+        blockedCells,
+        reason: "dead-end",
+        nodes,
+        bounds,
+      };
+    }
+    if (maxNodes <= 0) {
+      // Zero budget = "don't search", not "search for free": not one
+      // arrangement was explored, so nothing is proven — including the
+      // already-complete grid below, which would otherwise be reported as
+      // `solved` at 0 nodes and let a zero budget emit a solution.
+      stopped = true;
+      return finish();
+    }
     if (first.kind === "done") {
       if (anytime) {
         recordSolution();
         return finish();
       }
-      return { status: "solved", placements: [] };
-    }
-    if (first.kind === "dead") {
-      return { status: "unsolved", placements: [], deadSlots: first.deadSlots };
+      return { status: "solved", placements: [], nodes, bounds };
     }
 
     const stack: Frame[] = [first.frame];
 
     while (stack.length > 0) {
-      if (shouldStop()) {
+      if (nodes >= maxNodes || shouldStop()) {
+        stopped = true;
         return finish();
       }
 
@@ -296,6 +450,12 @@ export class Filler {
       const slot = frame.target;
       const res = solver.setWord(slot.id, word);
       if (res.hasDeadEnd) {
+        // The Domains this propagation emptied are a witness for the result;
+        // read them before `revert` restores the domains. Only changed slots
+        // can have just emptied, so this stays O(changed), not O(slots).
+        noteDeadSlots(
+          res.changedSlots.filter((id) => solver.getDomainSize(id) === 0)
+        );
         solver.revert();
         onBacktrack?.(solver.getDeadSlots(), placements.slice());
         continue;
@@ -336,10 +496,10 @@ export class Filler {
           }
           continue;
         }
-        return { status: "solved", placements: placements.slice() };
+        return { status: "solved", placements: placements.slice(), nodes, bounds };
       }
       if (s.kind === "dead") {
-        if (deadSlotsSeen.length === 0) deadSlotsSeen = s.deadSlots;
+        noteDeadSlots(s.deadSlots);
         // Undo this placement (the child state is dead).
         const writes0 = undoStack.pop();
         if (writes0) {
