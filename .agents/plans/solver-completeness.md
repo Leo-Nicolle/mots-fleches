@@ -1,8 +1,10 @@
 # Deep search when it matters: approximate interactive, exact for unblocking
 
-Status: proposal · owner: none · feeds: [`unblocking.md`](./unblocking.md) · builds on:
+Status: **implemented** (phases 1–6; phase 7 not adopted on measurement; phase 8 closed) ·
+owner: none · feeds: [`unblocking.md`](./unblocking.md) · builds on:
 `auto-fill/src/filler.ts` (bounded `Filler`), `auto-fill/src/anytime-filler.ts` (tiers),
-`client/src/worker/` (worker infrastructure)
+`client/src/worker/` (worker infrastructure) · see **Implementation status** at the end of
+this file
 
 ## The problem
 
@@ -179,3 +181,118 @@ only if profiling shows `revise` dominating after the heap of cheap wins.
 - **UI copy** — "couldn't verify in time" (unknown) and "no fill exists" (proven) are
   different messages and must not be conflated by the client (phase 7 of
   `unblocking.md`, or the theme UI).
+
+---
+
+## Implementation status (landed)
+
+Phases 1–6 are implemented and verified; phase 7 was not adopted because the phase-4
+measurement does not support it, and phase 8 is closed without a trigger. Test counts:
+**173** library tests (13 files) and **117** client unit tests (20 files); the library
+suite runs in ~5 s and is deterministic (two identical runs).
+
+### Phase 1 — status contract
+- `auto-fill/src/filler.ts`: `FillReason` (`dead-end | exhausted | budget`), `FillBounds`
+  (`maxCandidates`, `maxNodes`, `truncated`), `FillResult` carrying `reason`/`nodes`/
+  `bounds` on both branches, and `FillOptions.maxNodes` (`0` = don't search). Truncation is
+  detected by asking `suggest` for `maxCandidates + 1` words; the precedence is root
+  dead-end → `dead-end`, otherwise a cut → `budget`, otherwise full exploration →
+  `exhausted`. The `deadSlots` witness also records slots emptied by a pruned `setWord`, so
+  an AC-3-clean-but-unfillable grid yields a usable seed instead of `[]`.
+- `auto-fill/src/anytime-filler.ts`: `AnytimeResult.reason` (`null` when solved), `nodes`,
+  `bounds` (the caps the answer was read under) and `verdict`. Two invariants keep the
+  ladder honest: **a conclusive rung outranks a later cut** (a `dead-end`, or an
+  `exhausted` whose `bounds.truncated === false`, is reported with that rung's witness even
+  if a wider rung later ran out of budget), and **`verdict !== null` ⇒ the run concluded**
+  (a truncated exhaustion and a plain cut leave it `null`), so `reason` + `bounds.truncated`
+  are enough to tell a proof from a maybe. `timeBudgetMs: 0` is a deterministic cut.
+- `client/src/worker/utils/theme.ts`: `PlaceStatus`/`placeStatus` tri-state, truncation
+  aware — a truncated exhaustion is `unknown`, not "impossible". `canPlace` stays the
+  approximate tier (40 candidates, 3 s wall clock).
+- `Theme.vue` + fr/en/es: a separate, muted "couldn't verify within the interactive limits"
+  message; the dead-end copy is reserved for `"unsolved"`. `deepenGrid` now forwards
+  `reason`, so a clock cut is no longer rendered as a dead end.
+
+### Phase 2 — deep tier
+`auto-fill/src/deep-filler.ts`: `DEEP_TIERS = [40, 160, 640, Infinity]`; a ladder that ends
+on `solved`, on `dead-end` (cap-independent) or on an **untruncated** `exhausted`, and
+escalates only a truncated exhaustion or a `budget` cut, giving each rung a geometric share
+of the remaining node budget so a narrow probe cannot starve the complete rung. `proof` is
+`"absolute"` iff `reason === "exhausted" && !bounds.truncated` (a cap that never bound, or
+a node allowance never consumed, does not weaken a proof); `tier`/`bounds` name the rung
+that produced the verdict. `defaultTranspositionSize` scales with slot count between the
+`Filler`'s 4096-entry floor and a 32768 memory ceiling.
+
+### Phase 3 — the deep gate
+`auto-fill/src/unblock.ts`: AC-3 diagnosis → primitive seeds → AC-3 pre-filter (at least one
+fewer blocking square, no new ones) → **deep gate** on the edited grid; only a `solved`
+search becomes an `UnblockSolution`, carrying its fill, `quality`, `removedBlocks` and
+`provenance` (`ac3` or `search`). AC-3-clean grids run the deep tier once on the original
+grid and seed from its `deadSlots` witness (`provenance: "search"`) — on the plan's own
+3×3 example that produces `set-definition(1,1)` with a verified fill. Edits that strand a
+white square outside any Slot are rejected. The pipeline is also exported as
+`planUnblockEdits` / `verifyUnblockCandidate` / `rankUnblockSolutions` so a worker pool can
+shard candidates; `exploreUnblocks` is that pipeline plus compound (beam-composed) edits,
+and the sharded path reproduces it byte-for-byte.
+
+### Phase 4 — measurement
+`auto-fill/bench/deep.ts` + `bench/DEEP-RESULTS.md`, real dictionary (460 430 words) and 58
+real published grids from `client/public/debug-db-8.json`. Headline numbers: filling a
+13×10 is greedy (39 node commits for 41 slots; 156 for a 26×20's 159), a real
+AC-3-clean-but-unfillable 10×10 is refuted in **4 nodes**, per-node cost is domain-width
+bound (5–160 nodes/s), so a proof on a wide-open grid is out of reach of any interactive
+budget (10⁴ nodes ≈ 75 s, 10⁶ ≈ 2 h). The dominant interactive cost is the per-edit initial
+AC-3 (30–40 ms; a 41-edit gate workload is 1.6 s sequentially), and one worker costs
+≈125 MB.
+
+### Phases 5 + 6 — pool and split-root proof
+Library `auto-fill/src/split-root.ts`: `planSplitRoot` (MRV root slot, word-ascending jobs,
+`maxJobs`/`omitted`, and plan verdicts `kind: "dead" | "complete" | "split"` so an AC-3-dead
+or already-complete grid needs no jobs), per-job `DeepFiller`, `mergeSplitRoot` (proven only
+when every job is conclusive, nothing was omitted and no job was cut; a solved verdict's
+`placements` fill the **input** grid with the root word first, and name `winningJobIndex`/
+`winningWord`) and `proveUnfillable` (stops at the first solved job).
+
+Client: `deep-protocol.ts`, `deep-pool.ts`, `workers/deep.ts` and
+`WorkerController.proveUnfillable/exploreUnblocks/cancelDeep`. The pool is created lazily,
+sized `min(8+ cores ? 4 : 2, max(1, cores - 1))` (measured ≈125 MB/worker; the win is
+fan-out over cheap edits, not a single proof), replays the dictionary on locale change, and
+merges by plan index so completion order cannot change a verdict. The pool's defaults are
+always finite (`maxNodes` 20 000 per job, `maxNodesPerEdit` 2 000, `timeBudgetMs` 4 000 per
+job and 1 500 per edit — a clock cut is reported as `budget`, never as a verdict — and
+`maxJobs` 512, whose `omitted > 0` makes any verdict honestly unproven); the library API
+itself still accepts `Infinity`, documented there as "hangs instead of answering don't
+know", so a caller opting out owns that choice. `cancelDeep()` terminates
+the pool and rejects in-flight work, since a worker search is otherwise uninterruptible.
+
+### Phase 7 — not adopted, and the measurement says that is right
+`lookahead` is off by default (identical node counts, ~20 % slower per node); resizing the
+transposition table above the default changes nothing (131 072 is slower), although keeping
+it **on** matters (+67 % nodes when off); restarts were not implemented because the
+measurement points at per-node cost and per-edit setup, which restarts do not change.
+
+### Phase 8 — closed
+No WebGPU trigger: the bottleneck is search-tree size and the per-node `suggest` ranking,
+not bitset arithmetic.
+
+### What this plan's text needs correcting
+- §2's transposition-sizing premise is unsupported by the measurement: the sizing survives
+  as a memory/no-regression bound, not as a speed win.
+- §2/§5's "a wider pool rescues a hard proof" does not hold — on wide-domain grids the tree
+  is out of reach at any pool size; the pool pays off on fan-out over many cheap edits.
+- §4's `lookahead` is not a win, and the plan missed the dominant interactive cost: the
+  per-edit initial AC-3. Reusing one `AC3Solver` per base grid is therefore the biggest
+  remaining lever (`unblocking.md` "Search reuse").
+
+### Deliberate deviations from the original wording
+`proof` is decided by *actual* truncation rather than by the configured cap; a split job's
+root `dead-end` is conclusive; `kind` plan verdicts short-circuit dead/complete grids; clocks
+exist only in the client layer (library proofs use node budgets); the pool has no
+main-thread fallback (the dictionary lives in workers) and sizes 2/4 rather than
+`min(4, cores - 1)`; the tri-state mapping treats a truncated exhaustion as `unknown`.
+
+### Left for later
+`unblocking.md` phases 3–7 (proposal surface, compound-edit UI, client wiring) — this plan
+only defines the shape; solver reuse/warm start per base grid; carrying theme `priority`
+across `postMessage` (needs an entries array); browser E2E for the deep pool (unit-tested,
+not yet consumed by any UI).

@@ -30,15 +30,21 @@ cheap provider (DeepSeek) with BYOK later.
 - Cost via `deepseek-chat`: **~$8** to generate all 63,712 lemmas once; pennies
   if we only generate the frequent subset.
 
-### Build output (`scripts/build-definitions.mjs`, done)
+### Build output (`scripts/build-definitions.mjs`, done — phase A re-accent)
 
-- `definitions.txt` (lemma-level): **54,250** lemma entries, **13.1 MB** raw
-  (down from 15.9 MB), covering **324,778 / 440,645 forms (74%)**.
+- `definitions.txt` (**per-form**, not lemma-level — merging onto the lemma lost
+  each form's own inflection and was reverted): **114,488** defined forms,
+  **14.0 MB**, keys and clue text re-accented and deduped (`AALÉNIEN`,
+  `MATIÈRE TEXTILE VÉGÉTALE`).
 - `morphalou-map.txt` (TSV): `FORM→LEMMA+CATEGORIE+GENRE+NOMBRE+MODE+TEMPS+PERSONNE`
-  for every dictionary word (27 MB raw, 2.8 MB gzipped).
-- Accent-collision handling: 42,393 forms map to several lemmas after
-  accent-stripping (`CHATTE` = fem. of `CHAT` *and* participle of `CHATTER`).
-  The resolver prefers the **defined** lemma, so `CHATTE → CHAT`.
+  for every dictionary word, **445,739** lines, with the surface forms spelled
+  faithfully (`DÉCHIFFRÉ`, `AIMÉE`).
+- **71.7%** of the 440,308 dictionary forms resolve through their own clue or a
+  defined lemma.
+- Accent-collision handling: 19,692 folded keys have several spellings
+  (`CHATTE` = fem. of `CHAT` *and* participle of `CHATTER`; `COTE` = *cote*,
+  *côté*, *côte*). The resolver keeps every candidate and picks a spelling from
+  the source, the corpus frequency, or the morphology of the line.
 
 ## Current state (files)
 

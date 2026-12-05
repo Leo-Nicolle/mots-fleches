@@ -32,11 +32,60 @@ For a **Slot**, the set of **Dictionary** words still consistent with its **Patt
 _Avoid_: candidate set, options
 
 **Dictionary**:
-The normalized list of placeable words (accents stripped, uppercased), shipped per locale in `dico.txt`.
+The list of placeable words, shipped per locale in `dico.txt` in its faithful
+spelling (accents kept, and the spaces of a **Composed answer**). What a **Slot**
+matches is not this spelling but its **Fold**.
 _Avoid_: lexicon, word list
 
+**Fold**:
+The match key of a **Dictionary** word and of a **Clue**: uppercased, accents,
+apostrophes, hyphens and composed-word spaces removed (`À CONTRE-LUMIÈRE` →
+`ACONTRELUMIERE`). **Letter cells** hold bare letters, so a **Slot**'s text is
+compared with folds; the faithful spelling is only for display
+(`definition-search.ts`).
+A fold can cover several real words (**ambiguous fold**): `NE` folds the
+negation and *né*, `COTE` folds *cote*, *coté*, *côte* and *côté*. The
+definitions resolver looks up every spelling of the fold, so each reading is
+found; the grid still matches the single fold.
+_Avoid_: normalization, key
+
+**Display form**:
+The faithful spelling of a **Dictionary** word, shown where the word is *read*
+(suggestion lists, placed-word chips): `ÉTÉ`, `ARC-EN-CIEL`, `À LA BONNE
+FRANQUETTE`. It never replaces the **Fold** — a **Slot** still holds bare
+letters, and clicking a suggestion sends the fold. Ambiguous folds and one/two
+letter answers keep their bare letters (`js/wordDisplay.ts`).
+_Avoid_: pretty word, label
+
+**Composed answer**:
+A **Dictionary** word written in several parts, with spaces (`À LA BONNE
+FRANQUETTE`, `AB HOC ET AB HAC`) or hyphens (`WAGON-SALON`). The fold drops the
+boundaries, so it still fills one **Slot**; each space and each hyphen is a
+**Word wall**.
+_Avoid_: multi-word answer, phrase
+
+**Word wall**:
+The thicker border between two **Letter cells** of a **Slot**, marking the word
+boundary inside a **Composed answer** (`Cell.spaceH` / `Cell.spaceV`, drawn with
+`style.grid.spaceSize`). Both ways of writing a compound raise it — a space
+(`À LA BONNE FRANQUETTE`) and a hyphen (`WAGON-SALON`, `ARC-EN-CIEL`). An
+apostrophe does not: `L'ENVERS` and `AUJOURD'HUI` are one word with an elision,
+written solid.
+_Avoid_: space, separator, split
+
+**Définition accordée**:
+A **Clue** whose head word is inflected like the word it defines
+(`omirent → tairent`, `félines → lionnes`), as French crossword tradition
+expects. The definitions worker builds one at runtime by re-inflecting a
+lemma's **Clue** to the form's morphology.
+_Avoid_: clue agreement, accord
+
 **Clue**:
-A crossword-style definition for a **Dictionary** word, stored in `definitions.txt`. A word that has at least one clue is a **clue-word**.
+A crossword-style definition for a **Dictionary** word, stored in
+`definitions.txt` under the word's faithful spelling. A word that has at least
+one clue is a **clue-word**. A **Clue** may be reused from a lemma and
+re-inflected (see **Définition accordée**), under a note like *"féminin pluriel
+de CHATTE"*.
 _Avoid_: definition text, hint
 
 **Theme**:
@@ -85,6 +134,11 @@ _Avoid_: guarantee, certainty, unsolvable
 **Deep tier**:
 A search that explores the whole fill space instead of a bounded part of it, so its failures are conclusions rather than guesses. It answers only where a verdict is required; the interactive path stays bounded.
 _Avoid_: slow mode, exact mode
+
+**Grid shape**:
+A **Grid**'s structural profile: how many one-letter words it has, how dense it is (how few **Definition cells**), and how many short words (2–3 letters) its **Slots** are. It is what ranks unblocking **Solutions**: fewest one-letter words first, then densest grid, then fewest short words, then the smallest **Edit**, then **Theme** quality. A solution that adds a **Definition cell** which strands a one-letter word is still returned, it just ranks below one that does not.
+The one-letter words of row `0` (horizontal) and column `0` (vertical) are **inherent** to the grid's structure — a mots-fléchés grid is pushed right and down from the corner — so they are not counted; every other one-letter run is.
+_Avoid_: grid score, layout quality, density metric
 
 **Constraint heatmap**:
 An overlay colouring each empty **Letter cell** by the size of the smallest **Domain** passing through it, so the most constrained (least flexible) cells stand out as the ones to complete first.
