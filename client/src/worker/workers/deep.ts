@@ -110,6 +110,9 @@ function handle(msg: DeepRequest) {
       const grid = Grid.unserialize(msg.grid);
       const cells = toCells(grid);
       const rawSlots = buildRawSlots(grid);
+      // One candidate = one call = one budget: `timeBudgetMs` restarts inside
+      // every `verifyUnblockCandidate`, so a slow candidate cannot eat the
+      // budget of the ones behind it in this batch.
       const options = exploreOptions(msg.options);
       const solutions = msg.candidates.map((candidate) =>
         verifyUnblockCandidate(dictionary(), cells, rawSlots, candidate, options)
@@ -157,20 +160,31 @@ function splitPlan(grid: GridState, options?: { rootSlotId?: number; maxJobs?: n
 
 /**
  * The deep tier's options as they can arrive from the pool. `priority`,
- * `shouldStop` and `timeBudgetMs` cannot cross `postMessage` (see
- * `deep-protocol.ts`), so a worker search is bounded by nodes only — which is
- * also what keeps a proof reproducible.
+ * `shouldStop` and `onSolution` cannot cross `postMessage` (see
+ * `deep-protocol.ts`); `maxNodes` is the deterministic bound and
+ * `timeBudgetMs` the clock one the pool defaults per job.
  */
 function deepOptions(options: DeepRequestOptions = {}): DeepOptions {
-  return { maxNodes: options.maxNodes, tiers: options.tiers };
+  return {
+    maxNodes: options.maxNodes,
+    tiers: options.tiers,
+    timeBudgetMs: options.timeBudgetMs,
+  };
 }
 
-/** Same for the unblocking pipeline: level-1 shards, or one compound run. */
+/**
+ * Same for the unblocking pipeline: level-1 shards, or one compound run.
+ *
+ * `timeBudgetMs` keeps the pool's "one unit of work" meaning, because each of
+ * these entry points is a single call: one planning step, one candidate
+ * verification, or one whole compound exploration.
+ */
 function exploreOptions(options: DeepRequestOptions = {}): ExploreOptions {
   return {
     maxEdits: options.maxEdits,
     maxNodesPerEdit: options.maxNodesPerEdit,
     tiers: options.tiers,
+    timeBudgetMs: options.timeBudgetMs,
   };
 }
 
