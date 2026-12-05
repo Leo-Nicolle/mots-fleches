@@ -1,4 +1,5 @@
-// Generates SEO images (og-image.png + apple-touch-icon.png) from icon.svg
+// Generates SEO images (og-image.png + apple-touch-icon.png) and the favicon
+// (icon.ico, plus the desktop copies in scripts/assets) from icon.svg
 // using a headless Chromium (system install) via Playwright.
 // Run once:  node scripts/generate-seo-images.mjs
 import { fileURLToPath } from "url";
@@ -8,6 +9,11 @@ import fs from "fs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const PUBLIC_DIR = path.join(ROOT, "client", "public");
+const ASSETS_DIR = path.join(ROOT, "scripts", "assets");
+const FAVICON_SIZES = [16, 32, 48, 64];
+// The whole bird is unreadable at 16 px: the favicon is a close-up on the beak
+// (icon.svg's viewBox is 0 0 800 800).
+const FAVICON_VIEWBOX = "230 0 450 330";
 
 // Must be set before importing Playwright so its browser registry resolves
 // the workspace-local browser install.
@@ -73,6 +79,38 @@ const appleHtml = `<!DOCTYPE html>
 </body>
 </html>`;
 
+/** The bare icon at `size` px on a transparent background, optionally cropped to `viewBox`. */
+async function renderIcon(browser, size, viewBox) {
+  const page = await browser.newPage({ viewport: { width: size, height: size } });
+  let svg = ICON_SVG.replace(/width="[^"]*"/, `width="${size}"`).replace(/height="[^"]*"/, `height="${size}"`);
+  if (viewBox) svg = svg.replace(/viewBox="[^"]*"/, `viewBox="${viewBox}"`);
+  await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:transparent">${svg}</body></html>`);
+  const png = await page.screenshot({ type: "png", omitBackground: true });
+  await page.close();
+  return png;
+}
+
+/** Packs PNG images into an .ico (PNG-compressed entries). */
+function toIco(images) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(images.length, 4);
+  let offset = 6 + 16 * images.length;
+  const entries = images.map(({ size, png }) => {
+    const e = Buffer.alloc(16);
+    e.writeUInt8(size >= 256 ? 0 : size, 0);
+    e.writeUInt8(size >= 256 ? 0 : size, 1);
+    e.writeUInt16LE(1, 4); // colour planes
+    e.writeUInt16LE(32, 6); // bits per pixel
+    e.writeUInt32LE(png.length, 8);
+    e.writeUInt32LE(offset, 12);
+    offset += png.length;
+    return e;
+  });
+  return Buffer.concat([header, ...entries, ...images.map((i) => i.png)]);
+}
+
 async function main() {
   const browser = await launch();
   try {
@@ -91,6 +129,20 @@ async function main() {
       await page.screenshot({ path: path.join(PUBLIC_DIR, "apple-touch-icon.png"), type: "png" });
       await page.close();
       console.log("Wrote apple-touch-icon.png");
+    }
+    // Favicon (beak close-up) + desktop icons (whole bird)
+    {
+      const icoOf = async (viewBox) => {
+        const images = [];
+        for (const size of FAVICON_SIZES) images.push({ size, png: await renderIcon(browser, size, viewBox) });
+        return toIco(images);
+      };
+      fs.writeFileSync(path.join(PUBLIC_DIR, "icon.ico"), await icoOf(FAVICON_VIEWBOX));
+      fs.writeFileSync(path.join(PUBLIC_DIR, "favicon.svg"),
+        ICON_SVG.replace(/viewBox="[^"]*"/, `viewBox="${FAVICON_VIEWBOX}"`));
+      fs.writeFileSync(path.join(ASSETS_DIR, "icon.ico"), await icoOf());
+      fs.writeFileSync(path.join(ASSETS_DIR, "icon.png"), await renderIcon(browser, 512));
+      console.log("Wrote icon.ico, favicon.svg and scripts/assets/icon.{ico,png}");
     }
   } finally {
     await browser.close();
