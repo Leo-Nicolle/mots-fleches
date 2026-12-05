@@ -6,6 +6,8 @@
     </div>
   </div>
 
+  <FillNoticeBar />
+
   <p v-if="!validity" class="step-empty">{{ $t("check.running") }}</p>
 
   <template v-else>
@@ -13,18 +15,20 @@
 
     <!-- Bloquant: mot impossible -->
     <template v-for="(d, i) in dead" :key="`dead-${i}`">
-      <div v-if="i === 0" class="callout callout--error">
-        <div class="step-row">
+      <div v-if="i === 0" class="callout callout--blocked">
+        <div class="step-row blocked-head">
+          <span class="blocked-dot" aria-hidden="true"></span>
           <h3>{{ $t("check.impossible", { slot: slotLabel(d.bounds, d.dir) }) }}</h3>
-          <span class="tag tag--error">{{ $t("check.blocking") }}</span>
+          <span class="tag-blocked">{{ $t("check.blocking") }}</span>
         </div>
       </div>
       <BlockedSlot v-if="i === 0" :grid="grid" :blocked="d" :analysis="analysis"
-        @solve="emit('solve')" @focus="(c, dir) => goTo('fill', c, dir)" @definition="(c) => emit('definition', c)" />
+        @focus="(c, dir) => goTo('fill', c, dir)" @definition="(c) => emit('definition', c)"
+        @update="emit('update')" />
       <button v-else type="button" class="issue" v-on="hoverOn([slotMention(d.bounds, d.dir)])"
         @click="goTo('fill', d.bounds.cells[0], d.dir)">
         <span class="issue-title">{{ $t("check.impossible", { slot: slotLabel(d.bounds, d.dir) }) }}</span>
-        <span class="tag tag--error">{{ $t("check.blocking") }}</span>
+        <span class="tag-blocked">{{ $t("check.blocking") }}</span>
       </button>
     </template>
 
@@ -66,6 +70,7 @@ import { useI18n } from "vue-i18n";
 import { Grid } from "grid";
 import type { Bounds, Cell, Direction, GridValidity } from "grid";
 import BlockedSlot from "./BlockedSlot.vue";
+import FillNoticeBar from "./FillNoticeBar.vue";
 import type { Step } from "../../types";
 import { blockedSlots, cellName, slotIndex, slotPattern } from "../../js/slots";
 import type { HandAnalysis } from "../../worker/utils/hand";
@@ -83,7 +88,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (event: "go", step: Step, cell?: Cell, dir?: Direction): void;
-  (event: "solve"): void;
   (event: "definition", cell: Cell): void;
   (event: "update"): void;
 }>();
@@ -193,9 +197,38 @@ div.issue .issue-title {
   align-self: flex-start;
 }
 
-.tag--error {
-  background: var(--mf-error);
-  color: #fff;
+.callout--blocked {
+  border: 2px solid var(--mf-blocked);
+  background: var(--mf-blocked-soft);
+  padding: 16px;
+  border-radius: 12px;
+}
+
+.blocked-head {
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.blocked-head h3 {
+  flex: 1;
+  font-size: 16px;
+  color: var(--mf-ink);
+}
+
+.blocked-dot {
+  flex: 0 0 12px;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--mf-blocked-dot);
+  box-shadow: 0 0 0 1px var(--mf-blocked);
+}
+
+.tag-blocked {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mf-blocked);
+  white-space: nowrap;
 }
 
 .step-footer .step-note {

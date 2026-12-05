@@ -53,7 +53,7 @@ function shardedSplit(
   slots: RawSlot[],
   parts: number,
   options?: { maxJobs?: number }
-): { jobs: number; verdict: SplitRootVerdict } {
+): { jobs: number; results: DeepResult[]; verdict: SplitRootVerdict } {
   const plan = planSplitRoot(dict, cells, slots, options);
   const ranges = shard(plan.jobs.length, parts);
   const filler = new DeepFiller(dict);
@@ -63,7 +63,12 @@ function shardedSplit(
   }));
   const merged = reassemble<DeepResult>(plan.jobs.length, chunks);
   expect(merged.slice(0, plan.jobs.length).every((r) => r !== undefined)).toBe(true);
-  return { jobs: plan.jobs.length, verdict: mergeSplitRoot(plan, merged as DeepResult[]) };
+  const results = merged as DeepResult[];
+  // Same prefix trim as `DeepPool.proveUnfillable`: one fill settles the
+  // question, so the tail is dropped exactly like the sequential loop's `break`.
+  const solvedAt = results.findIndex((r) => r.status === "solved");
+  const trimmed = solvedAt >= 0 ? results.slice(0, solvedAt + 1) : results;
+  return { jobs: plan.jobs.length, results: trimmed, verdict: mergeSplitRoot(plan, trimmed) };
 }
 
 describe("split-root sharding", () => {
@@ -77,9 +82,12 @@ describe("split-root sharding", () => {
     expect(reference.status).toBe("solved");
 
     for (const parts of [1, 2, 4]) {
-      const { jobs, verdict } = shardedSplit(dict, cells, slots, parts);
+      const { jobs, results, verdict } = shardedSplit(dict, cells, slots, parts);
       expect(jobs).toBe(2);
+      // Identical to the sequential reference, `nodes`/`jobs` summary included:
+      // the tail after the first solved job is dropped, not merged.
       expect(verdict).toEqual(reference);
+      expect(results).toHaveLength(reference.jobs.length);
       // Plan order, not completion order: the first solved job wins.
       expect(verdict.placements).toEqual(reference.placements);
     }

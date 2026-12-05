@@ -306,7 +306,7 @@ function stepLink(s: Step) {
   align-items: center;
   gap: 5px;
   font-size: 11.5px;
-  color: var(--mf-on-accent);
+  color: var(--mf-blocked);
   font-weight: 600;
 }
 
@@ -314,8 +314,8 @@ function stepLink(s: Step) {
   width: 8px;
   height: 8px;
   border-radius: 2px;
-  background: var(--mf-accent);
-  box-shadow: 0 0 0 1px var(--mf-on-accent);
+  background: var(--mf-blocked-dot);
+  box-shadow: 0 0 0 1px var(--mf-blocked);
 }
 
 .editor-body {

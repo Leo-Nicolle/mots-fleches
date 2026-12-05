@@ -330,11 +330,18 @@ export class DeepPool {
         `[deep-pool] split-run returned ${results.length}/${total} job results`
       );
     }
+    // One fill settles the question: the merge only ever uses the first solved
+    // job in plan order, so the sequential `proveUnfillable` stops there and its
+    // `nodes`/`jobs` cover that prefix only. A fan-out cannot skip the tail (it
+    // is already in flight), so it drops it here instead — same answer, same
+    // summary, byte-for-byte, whatever the completion order.
+    const solvedAt = results.findIndex((r) => r.status === "solved");
+    const mergedResults = solvedAt >= 0 ? results.slice(0, solvedAt + 1) : results;
     return this._one<SplitRootVerdict>({
       id: this.nextId++,
       type: "split-merge",
       grid: snapshot,
-      results,
+      results: mergedResults,
       options: requestOptions,
     });
   }

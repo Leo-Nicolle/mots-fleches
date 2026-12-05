@@ -45,7 +45,7 @@
     <template #intro>
       <div v-if="!isBook && api.mode === 'idb' && grids.length && showSyncPrompt" class="list-banner">
         <span class="list-banner-text">
-          <n-icon size="18" aria-hidden="true" color="var(--mf-on-accent)">
+          <n-icon size="18" aria-hidden="true" color="var(--mf-blocked)">
             <DeviceIcon />
           </n-icon>
           <span>{{ $t("list.localBanner.before") }}<b>{{ $t("list.localBanner.where") }}</b>{{ $t("list.localBanner.after") }}</span>
@@ -377,7 +377,7 @@ function progressOf(grid: Grid): CardProgress {
 function badgeOf(grid: Grid): { text: string; cls: string; detail: string } {
   const p = progressOf(grid);
   const count = `${p.done} / ${p.total}`;
-  if (p.status === "blocked") return { text: t("list.status.blocked"), cls: "mf-badge--accent", detail: t("list.detail.blocked") };
+  if (p.status === "blocked") return { text: t("list.status.blocked"), cls: "mf-badge--blocked", detail: t("list.detail.blocked") };
   if (p.status === "ready") return { text: t("list.status.ready"), cls: "mf-badge--ok", detail: t("list.detail.ready") };
   if (p.empty) return { text: t("list.status.empty"), cls: "mf-badge--neutral", detail: t("list.detail.fill", { count }) };
   const cls = p.step === "definitions" ? "mf-badge--info" : "";
@@ -609,7 +609,7 @@ onMounted(async () => {
 }
 
 .card-detail--blocked {
-  color: var(--mf-on-accent);
+  color: var(--mf-blocked);
   font-weight: 600;
 }
 

@@ -1,6 +1,14 @@
 import { Grid, Direction } from "grid";
 import { AC3Solver, AnytimeFiller, DictionaryIndex, Filler, scorePlacements } from "auto-fill";
-import type { FillReason, FillResult, Placement, RawSlot, PlacementCandidate } from "auto-fill";
+import type {
+  FillBounds,
+  FillReason,
+  FillResult,
+  Placement,
+  RawSlot,
+  PlacementCandidate,
+} from "auto-fill";
+import { normalizeWord } from "./normalize";
 
 /** A parsed per-locale embedding asset (see scripts/build-embeddings.mjs). */
 export interface ThemeVectors {
@@ -29,10 +37,11 @@ export interface ThemeCandidate {
   word: string;
   relevance: number;
   fitSlots: number[];
-  /** Total word possibilities remaining after placing this word; 0 = dead end. */
+  /**
+   * Total word possibilities remaining after placing this word. Always > 0:
+   * a word that would dead-end the grid is never returned.
+   */
   possibilities: number;
-  /** False when placing the word dead-ends the grid (possibilities === 0). */
-  safe: boolean;
 }
 
 /** Per-cell heat: the smallest slot domain passing through the empty cell. */
@@ -50,15 +59,11 @@ export interface ThemeResult {
   hasDeadEnd: boolean;
 }
 
-/** Matches scripts/build-embeddings.mjs normalizeDictWord. */
-export function normalizeWord(w: string): string {
-  return w
-    .trim()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/ ?'?-?/g, "")
-    .toUpperCase();
-}
+/**
+ * The canonical dictionary form of a word — see `utils/normalize.ts`, which
+ * owns it so the main thread can use it without pulling the solver in.
+ */
+export { normalizeWord };
 
 export function parseVectors(buffer: ArrayBuffer): ThemeVectors {
   const view = new DataView(buffer);
@@ -249,8 +254,9 @@ function buildHeat(grid: Grid, slots: SlotInfo[]): ThemeHeat[] {
 }
 
 /**
- * Resolve a theme: top-N candidates that currently fit somewhere in the grid,
- * ordered by freedom (most possibilities left) first, then relevance.
+ * Resolve a theme: top-N candidates that currently fit somewhere in the grid
+ * without blocking it, ordered by freedom (most possibilities left) first,
+ * then relevance.
  */
 export function resolveTheme(
   dict: DictionaryIndex | null,
@@ -298,7 +304,7 @@ export function resolveTheme(
     if (fitSlots.length === 0) continue;
 
     placementCandidates.push({ slotId: fitSlots[0], word });
-    candidates.push({ word, relevance, fitSlots, possibilities: 0, safe: false });
+    candidates.push({ word, relevance, fitSlots, possibilities: 0 });
   }
 
   const scores = scorePlacements(dict, toCells(grid), rawSlots, placementCandidates, solver);
@@ -307,17 +313,19 @@ export function resolveTheme(
 
   for (const c of candidates) {
     c.possibilities = scoreByPlacement.get(`${c.fitSlots[0]}:${c.word}`) ?? 0;
-    c.safe = c.possibilities > 0;
   }
 
   const placed = getPlacedWords(grid);
-  candidates.sort((a, b) => {
+  // 0 possibilities = placing the word provably blocks the grid (AC-3 empties
+  // a slot): it cannot be placed, so it is not offered.
+  const placeable = candidates.filter((c) => c.possibilities > 0);
+  placeable.sort((a, b) => {
     const pa = placed.has(a.word) ? 1 : 0;
     const pb = placed.has(b.word) ? 1 : 0;
     if (pa !== pb) return pa - pb; // non-placed words first (redundancy penalty)
     return b.possibilities - a.possibilities || b.relevance - a.relevance;
   });
-  return { candidates: candidates.slice(0, topN), slots, heat, deadSlots, hasDeadEnd };
+  return { candidates: placeable.slice(0, topN), slots, heat, deadSlots, hasDeadEnd };
 }
 
 /**
@@ -420,13 +428,32 @@ export function canPlace(
   start: { x: number; y: number },
   direction: Direction,
   theme: string | null,
-  topN: number
+  topN: number,
+  /** Wall-clock budget; past it the answer is `unknown`, never `unsolved`. */
+  budgetMs = 3000
 ): PlaceResult {
   const grid = Grid.unserialize(gridJson);
   // No dictionary ⇒ no fill is possible at all (every slot is filled from it),
   // so this placement cannot complete anything: a verdict, not a cut.
   if (!dict) return { status: "unsolved", deadSlots: [] };
+  const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
+  return checkPlacement(dict, grid, word, start, direction, priority, budgetMs);
+}
 
+/**
+ * The search behind {@link canPlace}, on an already parsed grid, so a caller
+ * checking several words of one grid (see {@link nextPlacement}) parses it and
+ * builds the theme priority once.
+ */
+function checkPlacement(
+  dict: DictionaryIndex,
+  grid: Grid,
+  word: string,
+  start: { x: number; y: number },
+  direction: Direction,
+  priority: Map<string, number> | undefined,
+  budgetMs: number
+): PlaceResult {
   // The word does not fit a word slot as entered (single cell) — dead end.
   const bounds = grid.getBounds(start, direction);
   if (bounds.length < 2) return { status: "unsolved", deadSlots: [] };
@@ -442,8 +469,7 @@ export function canPlace(
   });
 
   const rawSlots = buildRawSlots(grid);
-  const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + budgetMs;
   const filler = new Filler(dict);
   const result = filler.fill(cells, rawSlots, {
     priority,
@@ -488,12 +514,13 @@ export function finishGrid(
 /** One candidate for the recommended slot in step mode. */
 export interface StepCandidate {
   word: string;
-  /** Total word possibilities remaining after placing this word; 0 = dead end. */
+  /**
+   * Total word possibilities remaining after placing this word. Always > 0:
+   * a word that would dead-end the grid is never offered.
+   */
   possibilities: number;
   /** Theme relevance (0 when no theme/vectors). */
   relevance: number;
-  /** False when placing the word dead-ends the grid (possibilities === 0). */
-  safe: boolean;
 }
 
 export interface StepResult {
@@ -510,6 +537,13 @@ export interface StepResult {
    * "complete with whatever fits" (deepen).
    */
   themeExhausted: boolean;
+  /**
+   * True when the recommended slot still has words in its domain, but every
+   * one of them blocks the grid once placed (all were scored): no complete
+   * fill exists from here, so the grid has to be unblocked (`candidates` is
+   * empty).
+   */
+  stuck: boolean;
 }
 
 /**
@@ -531,6 +565,13 @@ function themeWordsForSlot(
   return out;
 }
 
+/** Theme words of the recommended slot checked by a real search per call. */
+const MAX_CHECKED_THEME_WORDS = 6;
+/** Budget of one such check (the click's own check gets 3 s). */
+const CHECK_WORD_BUDGET_MS = 1000;
+/** Budget of all of them together, so the list never waits more than this. */
+const DEFAULT_CHECK_BUDGET_MS = 2500;
+
 /**
  * Step mode: propose a single next placement, biased toward theme words.
  *
@@ -541,7 +582,10 @@ function themeWordsForSlot(
  *
  * Candidates are ranked theme-relevance first, then freedom; theme words that
  * fit the slot are always included (not pruned by the freedom top-K). One
- * graph + one AC-3 pass is reused for batched scoring.
+ * graph + one AC-3 pass is reused for batched scoring. Words that AC-3 shows
+ * would block the grid are dropped, and so are theme words a bounded real
+ * search proves would block it: every returned word can be placed as far as
+ * those checks can tell.
  */
 export function nextPlacement(
   dict: DictionaryIndex | null,
@@ -549,13 +593,18 @@ export function nextPlacement(
   theme: string,
   gridJson: string,
   topN: number,
-  skipped: number[] = []
+  skipped: number[] = [],
+  /**
+   * Total wall-clock budget for checking the slot's theme words with a real
+   * search before returning them (see below). 0 disables the check.
+   */
+  checkBudgetMs = DEFAULT_CHECK_BUDGET_MS
 ): StepResult {
   const grid = Grid.unserialize(gridJson);
   const slots = buildSlots(grid);
   const rawSlots = buildRawSlots(grid);
   if (!dict) {
-    return { slot: null, candidates: [], slots, heat: [], deadSlots: [], hasDeadEnd: false, themeExhausted: false };
+    return { slot: null, candidates: [], slots, heat: [], deadSlots: [], hasDeadEnd: false, themeExhausted: false, stuck: false };
   }
 
   const solver = new AC3Solver(dict);
@@ -581,6 +630,7 @@ export function nextPlacement(
       deadSlots: res.deadSlots,
       hasDeadEnd: res.hasDeadEnd,
       themeExhausted: false,
+      stuck: false,
     };
   }
 
@@ -613,16 +663,20 @@ export function nextPlacement(
 
   // Candidates: theme words first (relevance desc), then freedom-ranked words.
   // Words already placed in the grid are penalized (sorted to the bottom).
+  // More words are scored than shown, so dropping the ones that would block
+  // the grid still leaves a full list.
+  const pool = Math.max(topN * 2, 100);
   const picked: { word: string; relevance: number; score: number }[] = [];
   const seen = new Set<string>();
   for (const t of priority ? themeWordsForSlot(target.id, solver, priority) : []) {
     picked.push({ word: t.word, relevance: t.relevance, score: 0 });
     seen.add(t.word);
   }
-  for (const s of solver.suggest(target.id, Math.max(topN, 50))) {
+  for (const s of solver.suggest(target.id, pool)) {
     if (seen.has(s.word)) continue;
     picked.push({ word: s.word, relevance: 0, score: s.score });
-    if (picked.length >= topN) break;
+    seen.add(s.word);
+    if (picked.length >= pool) break;
   }
   picked.sort((a, b) => {
     const pa = placed.has(a.word) ? 1 : 0;
@@ -631,24 +685,63 @@ export function nextPlacement(
     if (a.relevance !== b.relevance) return b.relevance - a.relevance;
     return b.score - a.score;
   });
-  const top = picked.slice(0, topN);
 
-  const placementCandidates: PlacementCandidate[] = top.map((s) => ({
-    slotId: target.id,
-    word: s.word,
-  }));
-  const scores = scorePlacements(dict, toCells(grid), rawSlots, placementCandidates, solver);
-  const byWord = new Map(scores.map((s) => [s.word, s.possibilities]));
+  const scoreAll = (words: { word: string; relevance: number }[]): StepCandidate[] => {
+    const scores = scorePlacements(
+      dict,
+      toCells(grid),
+      rawSlots,
+      words.map((w) => ({ slotId: target.id, word: w.word })),
+      solver
+    );
+    const byWord = new Map(scores.map((s) => [s.word, s.possibilities]));
+    return words.map((w) => ({
+      word: w.word,
+      possibilities: byWord.get(w.word) ?? 0,
+      relevance: w.relevance,
+    }));
+  };
 
-  const candidates: StepCandidate[] = top.map((s) => {
-    const possibilities = byWord.get(s.word) ?? 0;
-    return {
-      word: s.word,
-      possibilities,
-      relevance: s.relevance,
-      safe: possibilities > 0,
-    };
-  });
+  // 0 possibilities = placing the word provably blocks the grid (AC-3 empties
+  // a slot): it cannot be placed, so it is not offered.
+  let placeable = scoreAll(picked).filter((c) => c.possibilities > 0);
+  if (placeable.length === 0) {
+    // Every scored word blocks: score the rest of the slot's domain before
+    // calling the slot stuck, so `stuck` is a statement about all its words.
+    const rest = solver
+      .getWords(target.id)
+      .filter((word) => !seen.has(word))
+      .map((word) => ({ word, relevance: 0 }));
+    placeable = scoreAll(rest).filter((c) => c.possibilities > 0);
+  }
+  // AC-3 (the "possibilities" score) cannot see that a word blocks the grid
+  // further away; only a real search can. The theme words — what the user is
+  // here for, and few per slot — are checked with the same bounded search as
+  // a click, and the ones it proves would block are not returned. A check cut
+  // by the budget keeps its word: that is a "don't know", not a dead end, and
+  // the click runs the full check anyway.
+  const checkPriority = buildPriority(vectors, theme, topN, placed);
+  const deadline = Date.now() + checkBudgetMs;
+  let checked = 0;
+  const blocks = new Set<string>();
+  for (const c of placeable) {
+    if (checked >= MAX_CHECKED_THEME_WORDS) break;
+    if (c.relevance <= 0) continue;
+    const left = deadline - Date.now();
+    if (left <= 0) break;
+    checked++;
+    const result = checkPlacement(
+      dict,
+      grid,
+      c.word,
+      target.start,
+      target.direction,
+      checkPriority,
+      Math.min(left, CHECK_WORD_BUDGET_MS)
+    );
+    if (result.status === "unsolved") blocks.add(c.word);
+  }
+  const candidates = placeable.filter((c) => !blocks.has(c.word)).slice(0, topN);
 
   return {
     slot: target,
@@ -658,6 +751,7 @@ export function nextPlacement(
     deadSlots: res.deadSlots,
     hasDeadEnd: res.hasDeadEnd,
     themeExhausted,
+    stuck: candidates.length === 0,
   };
 }
 
@@ -687,10 +781,23 @@ export interface DeepenResult {
    * - `"budget"` — the ladder was **cut** (the 5 s wall clock or `shouldStop`):
    *   inconclusive, so it must never be shown as "this grid cannot be
    *   finished";
-   * - `"dead-end"` / `"exhausted"` — a verdict (the ladder reached one);
+   * - `"dead-end"` / `"exhausted"` — the ladder reached a verdict, but see
+   *   {@link bounds}: an `"exhausted"` is only a verdict when its candidate cap
+   *   never truncated;
    * - `null` — the grid was solved.
    */
   reason: FillReason | null;
+  /**
+   * The caps the verdict ran under, forwarded from `AnytimeResult.bounds`.
+   *
+   * This is what the UI needs to stay honest: the anytime ladder caps
+   * candidates per tier too, so an `"exhausted"` whose `truncated` is true is
+   * only a *relative* claim ("no fill up to N candidates per slot") and must
+   * not be rendered as a dead end. Absent when no search ran (no dictionary),
+   * which `deepenPresentation` reads as unknown provenance — never as
+   * evidence of a dead end.
+   */
+  bounds?: FillBounds;
 }
 
 /**
@@ -748,5 +855,9 @@ export function deepenGrid(
         deadSlots: result.deadSlots,
         quality: 0,
         reason: result.reason,
+        // The caps the verdict ran under: `bounds.truncated` is what makes an
+        // `exhausted` a verdict instead of a relative claim — see
+        // `deepenPresentation`. Always present on an unsolved `AnytimeResult`.
+        bounds: result.bounds,
       };
 }

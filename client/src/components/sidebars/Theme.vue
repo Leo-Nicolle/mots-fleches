@@ -72,67 +72,79 @@
     <template v-else-if="themeStep === 'suggestions'">
       <p v-if="loading" class="step-empty">{{ $t("theme.checking") }}</p>
 
-      <template v-else-if="recommendedSlot">
-        <section class="theme-rec" :aria-label="$t('theme.recommendedCell')">
-          <div class="theme-rec-boxes">
-            <span v-for="(c, i) in recommendedCells" :key="i" class="theme-rec-box" :class="{ imposed: c.imposed }">
-              {{ c.letter }}
+      <!-- Nothing from the previous list while the next one is computed. -->
+      <template v-else>
+        <template v-if="recommendedSlot">
+          <section class="theme-rec" :aria-label="$t('theme.recommendedCell')">
+            <div class="theme-rec-boxes">
+              <span v-for="(c, i) in recommendedCells" :key="i" class="theme-rec-box" :class="{ imposed: c.imposed }">
+                {{ c.letter }}
+              </span>
+            </div>
+            <span class="theme-rec-side">
+              <span class="theme-rec-slot">{{ slotLabel }}</span>
+              <span v-if="imposedInfo" class="theme-rec-imposed">
+                {{ imposedInfo.letter }} {{ $t("theme.imposedBy") }} <b>{{ imposedInfo.word }}</b>
+              </span>
             </span>
-          </div>
-          <span class="theme-rec-side">
-            <span class="theme-rec-slot">{{ slotLabel }}</span>
-            <span v-if="imposedInfo" class="theme-rec-imposed">
-              {{ imposedInfo.letter }} {{ $t("theme.imposedBy") }} <b>{{ imposedInfo.word }}</b>
+          </section>
+          <p class="theme-rec-note">{{ $t("theme.mostConstrained") }}</p>
+        </template>
+
+        <section v-if="candidates.length" class="theme-cands" :aria-label="$t('fill.candidates')"
+          @keydown="onCandKeydown">
+          <button
+            v-for="(c, i) in candidates"
+            :key="c.word"
+            type="button"
+            class="theme-cand"
+            :class="{ active: i === candidateIndex }"
+            @click="place(c)"
+            @mouseenter="preview(c)"
+            @focus="preview(c)"
+            @mouseleave="clearPreview"
+            @blur="clearPreview"
+          >
+            <span class="theme-cand-top">
+              <span class="theme-cand-word">{{ displayWord(c.word) }}</span>
+              <span class="theme-cand-suites">{{ $t("theme.suites", { n: c.possibilities }, c.possibilities) }}</span>
             </span>
-          </span>
+            <span class="theme-cand-sub">{{ relevanceLabel(c) }}</span>
+          </button>
+          <p v-if="offThemeWords.length" class="theme-offtheme">
+            {{ $t("theme.offTheme") }}
+            <button type="button" class="link-btn" @click="focusOffTheme">{{ offThemeWords.join(", ") }}</button>
+          </p>
         </section>
-        <p class="theme-rec-note">{{ $t("theme.mostConstrained") }}</p>
-      </template>
 
-      <section v-if="candidates.length" class="theme-cands" :aria-label="$t('fill.candidates')"
-        @keydown="onCandKeydown">
-        <button
-          v-for="(c, i) in candidates"
-          :key="c.word"
-          type="button"
-          class="theme-cand"
-          :class="{ active: i === candidateIndex }"
-          @click="place(c)"
-          @mouseenter="preview(c)"
-          @focus="preview(c)"
-          @mouseleave="clearPreview"
-          @blur="clearPreview"
-        >
-          <span class="theme-cand-top">
-            <span class="theme-cand-word">{{ c.word }}</span>
-            <span class="theme-cand-suites">{{ $t("theme.suites", { n: c.possibilities }, c.possibilities) }}</span>
-          </span>
-          <span class="theme-cand-sub">{{ relevanceLabel(c) }}</span>
-        </button>
-        <p v-if="offThemeWords.length" class="theme-offtheme">
-          {{ $t("theme.offTheme") }}
-          <button type="button" class="link-btn" @click="focusOffTheme">{{ offThemeWords.join(", ") }}</button>
+        <!-- Every word of the slot blocks the grid: the solver looks for a way out. -->
+        <template v-else-if="stepResult?.stuck && recommendedSlot">
+          <div class="callout callout--error" role="alert">
+            <h3>{{ $t("theme.stuckTitle", { slot: slotLabel }) }}</h3>
+            <p class="step-note">{{ $t("theme.stuckText") }}</p>
+          </div>
+          <UnblockSolutions :grid="grid" :search-key="stuckKey" @update="onUnblocked" />
+        </template>
+
+        <p v-else-if="stepResult?.themeExhausted" class="theme-exhausted">
+          {{ $t("theme.themeExhausted") }}
         </p>
-      </section>
 
-      <p v-else-if="stepResult?.themeExhausted" class="theme-exhausted">
-        {{ $t("theme.themeExhausted") }}
-      </p>
+        <p v-if="placeError" class="theme-deadend">{{ $t("theme.placeDeadEnd") }}</p>
+        <!-- Bounded search was cut before a verdict: NOT a dead end. -->
+        <p v-else-if="placeUnknown" class="theme-unverified">{{ $t("theme.placeUnverified") }}</p>
 
-      <p v-if="placeError" class="theme-deadend">{{ $t("theme.placeDeadEnd") }}</p>
-      <!-- Bounded search was cut before a verdict: NOT a dead end. -->
-      <p v-else-if="placeUnknown" class="theme-unverified">{{ $t("theme.placeUnverified") }}</p>
-
-      <div class="theme-spacer"></div>
-      <div v-if="recommendedSlot" class="theme-actions">
-        <button v-if="activeCandidate" type="button" class="mf-btn mf-btn--primary theme-cta" @click="place(activeCandidate)">
-          {{ $t("theme.place") }} <span class="theme-cur">{{ activeCandidate.word }}</span>
+        <div class="theme-spacer"></div>
+        <div v-if="recommendedSlot" class="theme-actions">
+          <button v-if="activeCandidate" type="button" class="mf-btn mf-btn--primary theme-cta" @click="place(activeCandidate)">
+            {{ $t("theme.place") }} <span class="theme-cur">{{ activeCandidate.word }}</span>
+          </button>
+          <button type="button" class="mf-btn" @click="pass">{{ $t("theme.pass") }}</button>
+        </div>
+        <button v-else-if="stepResult" type="button" class="mf-btn mf-btn--primary theme-cta" @click="go('complete')">
+          {{ $t("theme.completeN", { n: slotsRemaining }) }}
         </button>
-        <button type="button" class="mf-btn" @click="pass">{{ $t("theme.pass") }}</button>
-      </div>
-      <button v-else-if="stepResult" type="button" class="mf-btn mf-btn--primary theme-cta" @click="go('complete')">
-        {{ $t("theme.completeN", { n: slotsRemaining }) }}
-      </button>
+      </template>
     </template>
 
     <!-- ── 3. Compléter ─────────────────────────────────────────────────── -->
@@ -146,7 +158,7 @@
               <rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="currentColor" />
               <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" stroke="currentColor" stroke-width="1.4" fill="none" />
             </svg>
-            {{ w }}
+            {{ displayWord(w) }}
           </span>
         </div>
       </section>
@@ -206,14 +218,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { useI18n } from "vue-i18n";
 import { Grid, Cell, Direction, Vec } from "grid";
 import { workerController } from "../../worker";
 import { postEvent } from "../../js/telemetry";
+import { displayWord } from "../../js/wordDisplay";
 import { gridSlots } from "../../js/gridProgress";
 import { crossingBounds } from "../../js/slots";
 import { deepenPresentation } from "../../worker/utils/deepen";
+import UnblockSolutions from "../steps/UnblockSolutions.vue";
 import type {
   StepCandidate,
   StepResult,
@@ -259,7 +273,13 @@ const stepResult = ref<StepResult | null>(null);
 const candidateIndex = ref(0);
 const skipped = ref<number[]>([]);
 const placementLog = ref<
-  { start: Vec; direction: Direction; word: string; prev: { x: number; y: number; prev: string }[]; locked: boolean }[]
+  {
+    start: Vec;
+    direction: Direction;
+    word: string;
+    prev: { x: number; y: number; prev: string; wall: boolean }[];
+    locked: boolean;
+  }[]
 >([]);
 const deepening = ref(false);
 const deepenProgress = ref<DeepenProgress | null>(null);
@@ -279,7 +299,19 @@ const frenchCommon = ref(true);
 
 const theme = computed(() => themeWords.value.join(" "));
 const recommendedSlot = computed(() => stepResult.value?.slot ?? null);
-const candidates = computed<StepCandidate[]>(() => stepResult.value?.candidates ?? []);
+/** Restarts the unblock search when another stuck slot is recommended. */
+const stuckKey = computed(() => {
+  const slot = recommendedSlot.value;
+  return slot ? `${slot.start.x},${slot.start.y},${slot.direction}` : "";
+});
+/**
+ * The worker's candidates (already free of the words it proved would block),
+ * minus any word a click's own search refused for this list.
+ */
+const refused = ref<Set<string>>(new Set());
+const candidates = computed<StepCandidate[]>(() =>
+  (stepResult.value?.candidates ?? []).filter((c) => !refused.value.has(c.word))
+);
 const activeCandidate = computed<StepCandidate | null>(
   () => candidates.value[candidateIndex.value] ?? null
 );
@@ -346,7 +378,7 @@ const examples = computed(() => {
   return words.slice(0, 7);
 });
 const offThemeWords = computed(() =>
-  candidates.value.filter((c) => c.relevance === 0 && c.safe).map((c) => c.word).slice(0, 5)
+  candidates.value.filter((c) => c.relevance === 0).map((c) => c.word).slice(0, 5)
 );
 const lockNote = computed(() => {
   if (!placedThemeWords.value.length) return t("theme.lockedNone");
@@ -395,7 +427,7 @@ function relevanceLabel(c: StepCandidate): string {
     c.relevance > 0.5 ? t("theme.relevanceHigh")
       : c.relevance > 0 ? t("theme.relevanceMid")
         : t("theme.relevanceNone");
-  const extra = c.relevance > 0 && c.safe ? t("theme.suitePlus") : c.relevance > 0 ? t("theme.suiteNone") : "";
+  const extra = c.relevance > 0 ? t("theme.suitePlus") : "";
   return extra ? `${base} · ${extra}` : base;
 }
 
@@ -433,6 +465,23 @@ function onCandKeydown(evt: KeyboardEvent) {
   }
 }
 
+/** A fix from the solver was applied: save, then ask for the next placement. */
+function onUnblocked() {
+  emit("place");
+  skipped.value = [];
+  requestNext();
+}
+
+// A hidden word may have been the selected one: keep the selection in range
+// and the grid preview on what is actually selected.
+watch(
+  () => candidates.value.length,
+  (n) => {
+    if (candidateIndex.value >= n) candidateIndex.value = 0;
+    if (themeStep.value === "suggestions" && !placing.value) previewActive();
+  }
+);
+
 function requestNext() {
   loading.value = true;
   placeError.value = false;
@@ -445,6 +494,7 @@ function onNextResult(result: StepResult) {
   loading.value = false;
   stepResult.value = result;
   candidateIndex.value = 0;
+  refused.value = new Set();
   emit("analysis", { heat: result.heat, deadSlots: result.deadSlots });
   emit("recommend", result.slot ? result.slot.cells : []);
   if (themeStep.value === "suggestions") previewActive();
@@ -485,6 +535,8 @@ function onPlaceResult(result: PlaceResult) {
     requestNext();
     return;
   }
+  // A proven dead end is not offered again for this slot.
+  if (result.status === "unsolved" && p) refused.value = new Set([...refused.value, p.word]);
   placeError.value = result.status === "unsolved";
   placeUnknown.value = result.status === "unknown";
   clearPreview();
@@ -498,15 +550,19 @@ function pass() {
 }
 
 function focusOffTheme() {
-  const idx = candidates.value.findIndex((c) => c.relevance === 0 && c.safe);
+  const idx = candidates.value.findIndex((c) => c.relevance === 0);
   if (idx >= 0) candidateIndex.value = idx;
 }
 
 function commitWord(word: string, start: Vec, direction: Direction, locked: boolean) {
   const bounds = props.grid.getBounds(start, direction);
   if (bounds.length < 2) return;
-  const prev = bounds.cells.map((c) => ({ x: c.x, y: c.y, prev: c.text }));
-  props.grid.setWord(word, start, direction);
+  // The walls of the direction are part of what the placement changed (a
+  // composed answer writes them), so undo has to restore them too.
+  const wall = direction === "horizontal" ? "spaceH" : "spaceV";
+  const prev = bounds.cells.map((c) => ({ x: c.x, y: c.y, prev: c.text, wall: c[wall] }));
+  // A composed answer keeps its spaces so the grid draws the word wall.
+  props.grid.setWord(workerController.spaced(word), start, direction);
   placementLog.value.push({ start, direction, word, prev, locked });
 }
 
@@ -514,7 +570,11 @@ function undo() {
   const idx = placementLog.value.map((p) => p.locked).lastIndexOf(false);
   if (idx < 0) return;
   const [p] = placementLog.value.splice(idx, 1);
-  for (const { x, y, prev } of p.prev) props.grid.setText({ x, y }, prev);
+  const wall = p.direction === "horizontal" ? "spaceH" : "spaceV";
+  for (const { x, y, prev, wall: wasWall } of p.prev) {
+    props.grid.setText({ x, y }, prev);
+    props.grid.getCell({ x, y })[wall] = wasWall;
+  }
   emit("place");
   requestNext();
 }

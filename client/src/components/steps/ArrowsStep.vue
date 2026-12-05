@@ -40,11 +40,11 @@
   <div v-if="missing.length" class="callout callout--warn">
     <div class="missing-head">
       <h3>
-        <MentionLink :targets="missingMentions">{{ $t("arrows.missing", { n: missing.length }, missing.length) }}</MentionLink>
+        <MentionLink :targets="missingMentions" :go-to="missingFeeders[0]">{{ $t("arrows.missing", { n: missing.length }, missing.length) }}</MentionLink>
       </h3>
       <span class="step-meta">
         <template v-for="(m, i) in missing.slice(0, MAX_LISTED)" :key="i">
-          <MentionLink :targets="[missingMentions[i]]">{{ cellName(m.bounds.start) }} {{ m.dir === "vertical" ? "↓" : "→" }}</MentionLink>{{ i < Math.min(missing.length, MAX_LISTED) - 1 ? " · " : "" }}
+          <MentionLink :targets="[missingMentions[i]]" :go-to="missingFeeders[i]">{{ cellName(m.bounds.start) }} {{ m.dir === "vertical" ? "↓" : "→" }}</MentionLink>{{ i < Math.min(missing.length, MAX_LISTED) - 1 ? " · " : "" }}
         </template>{{ missing.length > MAX_LISTED ? " …" : "" }}
       </span>
     </div>
@@ -71,7 +71,7 @@ import { Grid, nullCell } from "grid";
 import type { ArrowDir, Bounds, Cell, Direction } from "grid";
 import type { Step } from "../../types";
 import type { GridProgress } from "../../js/gridProgress";
-import { applyArrows, exitsOf, fedSlot, proposeArrows, slotsWithoutArrow, type Exit } from "../../js/arrows";
+import { applyArrows, exitsOf, fedSlot, feederCell, proposeArrows, slotsWithoutArrow, type Exit } from "../../js/arrows";
 import { cellName, slotIndex } from "../../js/slots";
 import MentionLink from "./MentionLink.vue";
 import { cellMention, slotMention, useMentions } from "../../js/mentions";
@@ -123,6 +123,13 @@ const missing = computed(() => {
   return slotsWithoutArrow(props.grid);
 });
 const missingMentions = computed(() => missing.value.map((m) => slotMention(m.bounds, m.dir)));
+/** Clicking a word without arrow selects the definition cell that can feed it, to set the arrow right away. */
+const missingFeeders = computed(() =>
+  missing.value.map((m) => {
+    const cell = feederCell(props.grid, m.bounds, m.dir);
+    return cell ? cellMention(cell, m.dir) : undefined;
+  }),
+);
 const proposals = computed(() => {
   props.version;
   return proposeArrows(props.grid);

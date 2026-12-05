@@ -22,6 +22,9 @@
 
   --mf-error: #820933;
   --mf-error-soft: #F7DDE5;
+  --mf-blocked: #8E1240;
+  --mf-blocked-soft: #FCEBF1;
+  --mf-blocked-dot: #F2B8CC;
   --mf-ok: #1F7A3A;
   --mf-ok-dot: #A3F7B5;
   --mf-info: #2B4F86;
@@ -226,7 +229,7 @@ kbd,
 }
 
 .mf-hbtn--accent:hover {
-  background: #FFD9AD;
+  background: #C4FBD0;
   color: var(--mf-ink);
 }
 
@@ -359,6 +362,12 @@ button.mf-hstatus {
 .mf-badge--ok {
   background: var(--mf-ok-soft);
   color: var(--mf-ok);
+}
+
+.mf-badge--blocked {
+  background: var(--mf-blocked-soft);
+  color: var(--mf-blocked);
+  border: 1px solid var(--mf-blocked);
 }
 
 .mf-badge--accent {

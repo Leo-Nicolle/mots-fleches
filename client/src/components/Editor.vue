@@ -58,7 +58,7 @@
     </template>
 
     <template #aside>
-      <FillStep v-if="step === 'fill'" ref="fillRef" v-model:fill-mode="fillMode" v-model:method="method"
+      <FillStep v-if="step === 'fill'" v-model:fill-mode="fillMode" v-model:method="method"
         v-model:ordering="ordering" v-model:dir="dir" :grid="grid" :focus="focus" :analysis="analysis"
         :search-result="searchResult" :loading="isLoadingSuggestions" :progress="progress"
         @hover="(w) => (w ? onHover(w) : onMouseOut())" @place="onClick" @focus="focusCell"
@@ -69,7 +69,7 @@
       <DefinitionsStep v-else-if="step === 'definitions'" :grid="grid" :focus="focus" :dir="dir" :style="style"
         :progress="progress" :version="version" @update="onGridUpdate" @focus="focusCell" />
       <CheckStep v-else-if="step === 'check'" :grid="grid" :validity="validity" :analysis="analysis"
-        :version="version" @go="onCheckGo" @solve="solveFromCheck" @definition="makeDefinition"
+        :version="version" @go="onCheckGo" @definition="makeDefinition"
         @update="onGridUpdate" />
       <ExportStep v-else :grid="grid" :style="style" :problems="problemCount" @go="setStep"
         @preview="(p) => (exportPreview = p)" />
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watchEffect, onMounted, computed, watch, unref, defineModel, nextTick } from "vue";
+import { ref, watchEffect, onMounted, computed, watch, unref, defineModel } from "vue";
 import type { CollabStatus, RemoteUser } from '../js/useCollab';
 import throttle from "lodash.throttle";
 import {
@@ -151,7 +151,6 @@ const refreshingRun = ref(false);
 const refreshingSearch = ref(false);
 const validity = ref<GridValidity>();
 const version = ref(0);
-const fillRef = ref<InstanceType<typeof FillStep> | null>(null);
 const exportPreview = ref<{ style: GridStyle | SolutionStyle; options: ExportOptions }>();
 const back = ref<{ to: string; text: string }>({ to: "/grids", text: t("list.myGrids") });
 
@@ -332,7 +331,9 @@ function onClick(value: string) {
   const cells = grid.value.getBounds(focus.value, dir.value).cells;
   if (!cells || !cells.length) return;
   grid.value.suggest([], [], []);
-  grid.value.setWord(value, cells[0], dir.value);
+  // A composed answer is written with the spaces that fold away, so the grid
+  // draws the word wall between its parts (`workerController.spaced`).
+  grid.value.setWord(workerController.spaced(value), cells[0], dir.value);
   postEvent("suggestion-click");
   onGridUpdate();
 }
@@ -351,12 +352,6 @@ function makeDefinition(cell: Cell) {
 function onCheckGo(s: Step, cell?: Cell, d?: Direction) {
   if (cell) focusCell(cell, d);
   setStep(s);
-}
-async function solveFromCheck() {
-  setStep("fill");
-  await nextTick();
-  await nextTick();
-  fillRef.value?.completeAll();
 }
 function onGridFocus(cell: Cell) {
   focus.value = cell;

@@ -1,5 +1,6 @@
 import { Bounds, CellBest, Direction, Grid } from "grid";
 import { getCellProbas } from "./heatmap";
+import { dico } from "./dico";
 
 function getSpotsByLength(spots: DBounds[]) {
   return spots.reduce((acc, spot) => {
@@ -146,7 +147,7 @@ function placeRandomWord2(
     .slice(0, Math.max(4, bestSpots.length / 4))
     .map(({ spot, word, index }) => {
       const grid2 = Grid.unserialize(grid.serialize());
-      grid2.setWord(word, spot!.start, spot!.direction);
+      grid2.setWord(dico.spaced(word), spot!.start, spot!.direction);
 
       const stwords = words.slice();
       stwords.splice(index!, 1);
@@ -179,7 +180,7 @@ function placeRandomWord(
   if (!bestSpots.length) return false;
   const { score, spot, word, index } = bestSpots[Math.floor(Math.random() * bestSpots.length / 4) | 0];
   spotsByLength.set(word.length, spotsByLength.get(word.length)!.filter(s => s !== spot));
-  grid.setWord(word, spot!.start, spot!.direction);
+  grid.setWord(dico.spaced(word), spot!.start, spot!.direction);
   words.splice(index!, 1);
   return true;
 }
@@ -202,7 +203,7 @@ function placeBestWord(
   }, { score: 0, });
   if (!spot || index === undefined || !score) return false;
   spotsByLength.set(word.length, spotsByLength.get(word.length)!.filter(s => s !== spot));
-  grid.setWord(word, spot.start, spot.direction);
+  grid.setWord(dico.spaced(word), spot.start, spot.direction);
   words.splice(index, 1);
   return true;
 }
@@ -259,7 +260,7 @@ function fillupGrid(grid: Grid){
     incomplete
     .map(({ws, start, vertical}) => {
       const cp =Grid.unserialize(grid.serialize());
-      cp.setWord(ws[Math.floor(Math.random() * ws.length)], start, vertical? 'vertical': 'horizontal');
+      cp.setWord(dico.spaced(ws[Math.floor(Math.random() * ws.length)]), start, vertical? 'vertical': 'horizontal');
       const { cellProbas } = getCellProbas(cp);
       if (cellProbas.flat().filter(c => c.validH ||c.validV).some(c => c.total === 0)) return null;
       const score = getScore(cellProbas);

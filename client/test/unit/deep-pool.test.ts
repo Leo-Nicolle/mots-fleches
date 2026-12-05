@@ -33,14 +33,34 @@ function deepResult() {
   };
 }
 
+function solvedResult() {
+  return {
+    status: "solved",
+    placements: [],
+    deadSlots: [],
+    blockedCells: [],
+    reason: null,
+    proof: null,
+    nodes: 1,
+    bounds: { maxCandidates: 40, maxNodes: 20_000, truncated: false },
+    tier: { index: 0, maxCandidates: 40 },
+  };
+}
+
 /** Answers one protocol request the way the real worker would. */
 function answer(request: Record<string, any>) {
   switch (request.type) {
     case "split-plan":
-      return { id: request.id, ok: true, result: { rootSlotId: 0, words: ["CAT"], omitted: 0 } };
+      return {
+        id: request.id,
+        ok: true,
+        result: { rootSlotId: 0, words: FakeWorker.planWords, omitted: 0 },
+      };
     case "split-run": {
       const [start, end] = request.range as [number, number];
-      const results = Array.from({ length: end - start }, () => deepResult());
+      const results = Array.from({ length: end - start }, (_, i) =>
+        FakeWorker.solvedFirst && start + i === 0 ? solvedResult() : deepResult()
+      );
       return { id: request.id, ok: true, result: results };
     }
     case "split-merge":
@@ -78,10 +98,16 @@ class FakeWorker {
   static instances: FakeWorker[] = [];
   /** When true, protocol requests are queued instead of answered (in-flight). */
   static holdRequests = false;
+  /** Root-domain words the fake plan reports (one job per word). */
+  static planWords: string[] = ["CAT"];
+  /** When true, the first job's search resolves and the rest dead-end. */
+  static solvedFirst = false;
 
   static reset() {
     FakeWorker.instances = [];
     FakeWorker.holdRequests = false;
+    FakeWorker.planWords = ["CAT"];
+    FakeWorker.solvedFirst = false;
   }
 
   readonly requests: Record<string, any>[] = [];
@@ -147,6 +173,9 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // Remove the core-count override some tests install (jsdom's own value, if
+  // any, lives on the prototype and reappears).
+  delete (navigator as unknown as Record<string, unknown>).hardwareConcurrency;
 });
 
 describe("poolSize", () => {
@@ -241,6 +270,24 @@ describe("clock budgets", () => {
     expect(runs[runs.length - 1].options.timeBudgetMs).toBe(Infinity);
     pool.destroy();
     optedOut.destroy();
+  });
+
+  it("merges only the prefix up to the first solved job, across shards", async () => {
+    // 8 cores ⇒ 4 workers, so a 3-job plan really is sharded into 3 requests;
+    // the solved job is in the first shard and the two dead ones follow it.
+    Object.defineProperty(navigator, "hardwareConcurrency", { value: 8, configurable: true });
+    FakeWorker.planWords = ["AAA", "BBB", "CCC"];
+    FakeWorker.solvedFirst = true;
+    const pool = fakePool();
+    await pool.proveUnfillable(grid);
+    expect(pool.size).toBe(4);
+    expect(requestsOfType("split-run")).toHaveLength(3);
+    // One fill settles the question (the sequential reference stops there too),
+    // so the merged verdict must carry that prefix only — never the tail.
+    const merge = requestsOfType("split-merge")[0];
+    expect(merge.results).toHaveLength(1);
+    expect(merge.results[0].status).toBe("solved");
+    pool.destroy();
   });
 
   it("keeps the node budgets as the deterministic bound alongside the clock", async () => {

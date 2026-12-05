@@ -36,7 +36,69 @@ function lionWolfVectors(): ThemeVectors {
   return { dim, words, index, matrix };
 }
 
+/** Vectors where every word is as relevant as the query word THEME. */
+function everyWordOnTheme(words: string[]): ThemeVectors {
+  const all = ["THEME", ...words];
+  const dim = 2;
+  const matrix = new Int8Array(all.length * dim);
+  all.forEach((_, i) => (matrix[i * dim] = 127));
+  return { dim, words: all, index: new Map(all.map((w, i) => [w, i])), matrix };
+}
+
 describe("nextPlacement (step API)", () => {
+  it("never offers a word that would block the grid", () => {
+    // Found by search: in this 3×3 grid the top row's AC-3 domain still holds
+    // ACC, BCB and CCB, but placing any of them empties another slot.
+    const grid = new Grid(3, 3);
+    const dict = new DictionaryIndex(["ABA", "ABB", "ACA", "ACC", "BAB", "BAC", "BCB", "CCB"]);
+    const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
+
+    expect(res.slot!.id).toBe(0);
+    const words = res.candidates.map((c) => c.word);
+    expect(words).not.toContain("ACC");
+    expect(words).not.toContain("BCB");
+    expect(words).not.toContain("CCB");
+    expect(words.length).toBeGreaterThan(0);
+    expect(res.candidates.every((c) => c.possibilities > 0)).toBe(true);
+    expect(res.stuck).toBe(false);
+  });
+
+  it("drops a theme word that only a real search shows would block the grid", () => {
+    // Found by search: AC-3 accepts BABB in the top row (it scores > 0), but a
+    // complete search proves no fill exists once it is placed.
+    const words = ["AAAB", "AABA", "ABAB", "ABBA", "BABB", "BBAA"];
+    const grid = new Grid(4, 4);
+    const dict = new DictionaryIndex(words);
+    const json = JSON.stringify(grid.serialize());
+    const vectors = everyWordOnTheme(words);
+
+    const unchecked = nextPlacement(dict, vectors, "THEME", json, 50, [], 0);
+    expect(unchecked.slot!.id).toBe(0);
+    expect(unchecked.candidates.map((c) => c.word)).toContain("BABB");
+
+    const res = nextPlacement(dict, vectors, "THEME", json, 50);
+    const kept = res.candidates.map((c) => c.word);
+    expect(kept).not.toContain("BABB");
+    expect(kept).toEqual(unchecked.candidates.map((c) => c.word).filter((w) => w !== "BABB"));
+    expect(res.stuck).toBe(false);
+  });
+
+  it("flags the slot as stuck when every word of it blocks the grid", () => {
+    // Found by search: AC-3 sees no dead slot, yet each word of the
+    // recommended slot dead-ends the grid once placed.
+    const grid = new Grid(3, 4);
+    const dict = new DictionaryIndex([
+      "AABC", "ABBA", "BAAC", "BABA", "BABB", "BACA", "BBAC",
+      "BBB", "BBCC", "BCC", "CABA", "CBA", "CBC", "CCBB",
+    ]);
+    const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
+
+    expect(res.hasDeadEnd).toBe(false);
+    expect(res.slot).not.toBeNull();
+    expect(res.candidates).toEqual([]);
+    expect(res.stuck).toBe(true);
+  });
+
   it("returns the most-constrained slot (MRV) with ranked candidates", () => {
     const grid = bridgeGrid();
     const dict = new DictionaryIndex(WORDS);
@@ -53,7 +115,8 @@ describe("nextPlacement (step API)", () => {
     // O→O bridge word (more support) comes before the O→A one.
     expect(res.candidates.length).toBeGreaterThanOrEqual(2);
     expect(res.candidates[0].word).toBe("OOO");
-    expect(res.candidates.every((c) => c.safe)).toBe(true);
+    expect(res.candidates.every((c) => c.possibilities > 0)).toBe(true);
+    expect(res.stuck).toBe(false);
   });
 
   it("respects skipped slots and falls through to the next most constrained", () => {

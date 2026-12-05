@@ -6,6 +6,8 @@
     </div>
   </div>
 
+  <FillNoticeBar />
+
   <div class="segmented" role="group" :aria-label="$t('fill.modeLabel')">
     <button type="button" :aria-pressed="fillMode === 'heatmap'" @click="emit('update:fillMode', 'heatmap')">
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
@@ -60,7 +62,8 @@
 
   <!-- Colonne bloquée -->
   <BlockedSlot v-else-if="blocked" :grid="grid" :blocked="blocked" :analysis="analysis"
-    @solve="completeAll" @focus="(c, d) => emit('focus', c, d)" @definition="(c) => emit('definition', c)" />
+    @focus="(c, d) => emit('focus', c, d)" @definition="(c) => emit('definition', c)"
+    @update="emit('update')" />
 
   <!-- À la main -->
   <template v-else>
@@ -117,7 +120,7 @@
         <div v-for="w in shown" :key="w" class="word-line">
           <button type="button" class="word-row" @mouseenter="emit('hover', w)"
             @focus="emit('hover', w)" @blur="emit('hover', '')" @click="emit('place', w)">
-            <span class="word-row-word">{{ w }}</span>
+            <span class="word-row-word">{{ displayWord(w) }}</span>
           </button>
           <MentionLink v-if="placedWords.has(fold(w))" class="word-row-meta word-row-dup"
             :targets="[placedWords.get(fold(w))!.mention]" @mouseenter="emit('hover', '')">
@@ -138,11 +141,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import { displayWord } from "../../js/wordDisplay";
 import { useI18n } from "vue-i18n";
 import { Grid, nullCell } from "grid";
 import type { Bounds, Cell, Direction } from "grid";
 import Theme from "../sidebars/Theme.vue";
 import BlockedSlot from "./BlockedSlot.vue";
+import FillNoticeBar from "./FillNoticeBar.vue";
 import MentionLink from "./MentionLink.vue";
 import { slotMention, useMentions, type Mention } from "../../js/mentions";
 import type { Method, Ordering, Step } from "../../types";

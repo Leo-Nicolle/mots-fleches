@@ -6,6 +6,8 @@ import type { SplitRootVerdict, UnblockSolution } from "auto-fill";
 import { api } from "../api";
 import { copyCellProbas } from "./utils/heatmap";
 import { DeepPool, type DeepDictionary } from "./deep-pool";
+import { buildDisplayForms, buildSpacedForms, mergeWords, normalizeWord } from "./utils/normalize";
+import { setDisplayForms } from "../js/wordDisplay";
 import type { DeepRequestOptions } from "./deep-protocol";
 import type {
   ThemeResult,
@@ -27,7 +29,7 @@ export type Events = {
   "locale-changed": undefined;
   "start-locale-change": undefined;
   "searchword-result": string[];
-  "searchdefinition-result": { title: string; text: string }[];
+  "searchdefinition-result": { title: string; text: string; note?: string }[];
   "setuserdefinition-done": undefined;
   "check-result": GridValidity;
   "theme-result": ThemeResult;
@@ -63,6 +65,18 @@ class WorkerController extends EventEmitter<Events> {
   private deepPool: DeepPool | null = null;
   /** Last dictionary handed to the workers, replayed to a lazily created pool. */
   private dictionary: DeepDictionary | null = null;
+  /**
+   * Composed answers (`À CONTRE-LUMIÈRE`) by folded key → their spaced form.
+   * Only the main thread needs it: the workers that place words (suggestion's
+   * auto-fill) have their own `Dico`, which builds the same map.
+   */
+  private spacedForms = new Map<string, string>();
+  /**
+   * The faithful spelling to show for a word (`ETE` → `ÉTÉ`), registered with
+   * `js/wordDisplay` so suggestion lists can render it. The workers keep
+   * returning folds; only the rendered text changes.
+   */
+  private displayForms = new Map<string, string>();
 
   /* setting data */
   /* sending the buffer (copy) to worker */
@@ -481,7 +495,7 @@ class WorkerController extends EventEmitter<Events> {
       })
       .then(
         (data) =>
-          new Promise<{ words: string[]; definitions: string }>(
+          new Promise<{ words: string[]; definitions: string; morphalouMap: string }>(
             (resolve, reject) => {
               fflate.unzip(new Uint8Array(data), (err, decompressed) => {
                 if (err) {
@@ -495,6 +509,9 @@ class WorkerController extends EventEmitter<Events> {
                   definitions: new TextDecoder()
                     .decode(decompressed["definitions.txt"])
                     .trim(),
+                  morphalouMap: decompressed["morphalou-map.txt"]
+                    ? new TextDecoder().decode(decompressed["morphalou-map.txt"]).trim()
+                    : "",
                 });
               });
             }
@@ -559,7 +576,7 @@ class WorkerController extends EventEmitter<Events> {
       api.db.getWords() as Promise<string[]>,
       api.db.getBannedWords() as Promise<string[]>,
     ])
-      .then(([{ words, definitions }, userWords, bannedWords]) => {
+      .then(([{ words, definitions, morphalouMap }, userWords, bannedWords]) => {
       for (let i = 0; i < userWords.length; i++) {
         words.push(userWords[i]);
       }
@@ -567,6 +584,9 @@ class WorkerController extends EventEmitter<Events> {
       // always-on workers. A pool that has not been created yet reads this on
       // creation, so a session that never asks for a proof never pays for it.
       this.dictionary = { words, bannedWords };
+      this.spacedForms = buildSpacedForms(words);
+      this.displayForms = buildDisplayForms(words);
+      setDisplayForms(this.displayForms);
       this.deepPool?.setDictionary(this.dictionary);
       return Promise.all([
         this.promisifiedCall(
@@ -589,6 +609,7 @@ class WorkerController extends EventEmitter<Events> {
         this.promisifiedCall(
           {
             definitions,
+            morphalouMap,
           },
           this.definitionWorkerId,
           "loaded"
@@ -624,6 +645,127 @@ class WorkerController extends EventEmitter<Events> {
         this.emit("locale-changed");
       });
     return this.loadingPromise;
+  }
+
+  /**
+   * Add user words to the live dictionary and replay it to every worker.
+   *
+   * The worker-side `DictionaryIndex` is immutable, so "adding a word" is a full
+   * rebuild: the whole word list is posted again to the search, suggestion and
+   * theme workers (each answers `{ type: "loaded" }` once its index is rebuilt,
+   * **measured 1.8-4.4 s (median 3.4 s) per worker** to normalise + index the
+   * 460 464 fr-fr words, plus ~0.25 s to clone the list for each `postMessage`;
+   * the rebuilds run in parallel, so the wall clock is roughly one of them) and to
+   * the deep pool through {@link DeepPool.setDictionary}, which reloads existing
+   * workers and replays lazily created ones. That cost is why this is a
+   * user-initiated action and not something the editor does while typing.
+   *
+   * Runs *after* the current {@link loadingPromise}, so it can never interleave
+   * with `setLocale` and leave a worker holding a dictionary that never existed;
+   * it re-reads {@link dictionary} once it starts for the same reason. The theme
+   * worker clears its `analyzeHand` cache in its `loaded` handler, which is
+   * required: that cache is keyed on the grid only.
+   *
+   * Emits `start-locale-change` before a rebuild and points {@link loadingPromise}
+   * at it, so every worker request queues behind the new index.
+   *
+   * Emits `locale-changed` when everything acked and when nothing was new, which
+   * is the signal `Editor.vue` uses to re-run the analysis, the validity check
+   * and the simplified search — so a blocked slot it was showing gets rejudged
+   * against the extended dictionary.
+   *
+   * @param words - words in any form; they are normalised and deduped.
+   * @returns the normalised words that were actually new — an empty array means
+   *   "already known" (the caller can say so and the analysis still re-runs).
+   */
+  addWords(words: string[]): Promise<string[]> {
+    const result = this.loadingPromise.then(() => {
+      const dictionary = this.dictionary;
+      if (!dictionary) {
+        throw new Error("[worker] dictionary not loaded");
+      }
+      const added = mergeWords(dictionary.words, words);
+      if (added.length === 0) {
+        // Nothing to rebuild, but the caller asked for a fresh verdict.
+        this.emit("locale-changed");
+        return added;
+      }
+      dictionary.words.push(...added);
+      // From the raw words, not the folded `added`: `mergeWords` strips the
+      // composed-answer spaces, and those are what the wall is drawn from.
+      for (const [key, form] of buildSpacedForms(words)) {
+        if (!this.spacedForms.has(key)) this.spacedForms.set(key, form);
+      }
+      for (const [key, form] of buildDisplayForms(words)) {
+        if (this.displayForms.has(key)) continue;
+        this.displayForms.set(key, form);
+      }
+      setDisplayForms(this.displayForms);
+      // Same signal as a locale switch: the editor marks its analysis as
+      // refreshing and buttons that need the workers disable themselves until
+      // `locale-changed`.
+      this.emit("start-locale-change");
+      return this._replayDictionary(dictionary)
+        .then(() => added)
+        .finally(() => {
+          // Fired on failure too, so nothing waits forever on a reload that
+          // will never finish.
+          this.emit("locale-changed");
+        });
+    });
+    // Every request (`analyze`, `search`, `checkGrid`, deep…) chains on
+    // `loadingPromise`: pointing it at the rebuild makes them wait for the new
+    // index instead of answering from the old one. It never rejects, so one
+    // failed reload does not break every later request.
+    this.loadingPromise = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result.catch((err) => {
+      // Never leave the caller hanging and never fake a success: the word is
+      // not in the dictionary, and the UI says so.
+      console.error("[worker] addWords failed:", err);
+      throw err instanceof Error ? err : new Error(String(err));
+    });
+  }
+
+  /**
+   * The form to write into the grid for a dictionary word: the folded word with
+   * the spaces of a composed answer kept (`ALABONNEFRANQUETTE` →
+   * `A LA BONNE FRANQUETTE`), so `Grid.setWord` draws a word wall between the
+   * parts.
+   *
+   * Placement paths (`Editor.onClick`, `Theme.commitWord`, the auto-fill
+   * worker) call this before writing; anything else (search results, analysis,
+   * the `WordList`) keeps using the folded word, which is what the grid stores.
+   *
+   * @param word a folded dictionary word
+   * @returns the spaced form, or `word` unchanged when it is not composed
+   */
+  spaced(word: string): string {
+    return this.spacedForms.get(word) ?? word;
+  }
+
+  /**
+   * Re-feed the current dictionary to every worker that indexes one, and wait
+   * for their acks. The definition worker has no dictionary, so it is skipped.
+   */
+  private _replayDictionary(dictionary: DeepDictionary): Promise<void> {
+    const { words, bannedWords } = dictionary;
+    return Promise.all([
+      this.promisifiedCall({ words, bannedWords }, this.searchWorkerId, "loaded"),
+      this.promisifiedCall(
+        { words, flags: this.flagsBuffer, bannedWords },
+        this.suggestionWorkerId,
+        "loaded"
+      ),
+      this.promisifiedCall({ words, bannedWords }, this.themeWorkerId, "loaded"),
+    ]).then(() => {
+      // Reloads an existing pool, or feeds the dictionary a lazily created one
+      // will read. AC-3 domains in the panel come from these workers, so the
+      // reload is what makes a proposal see the new word.
+      this.deepPool?.setDictionary(dictionary);
+    });
   }
 }
 

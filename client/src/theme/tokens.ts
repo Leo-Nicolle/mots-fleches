@@ -31,6 +31,10 @@ export const colors = {
   errorHover: "#9E1E43",
   errorSoft: "#F7DDE5",
 
+  blocked: "#8E1240",
+  blockedSoft: "#FCEBF1",
+  blockedDot: "#F2B8CC",
+
   ok: "#1F7A3A",
   okDot: "#A3F7B5",
 

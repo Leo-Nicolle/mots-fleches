@@ -42,27 +42,32 @@
     </template>
   </div>
 
-  <section class="step-section">
-    <h3>{{ $t("fill.waysOut") }}</h3>
-    <div class="option-list">
-      <button type="button" class="option" @click="emit('solve')">
-        <span class="option-title">{{ $t("fill.letSolver") }}</span>
-        <span class="option-desc">{{ $t("fill.letSolverDesc") }}</span>
+  <UnblockSolutions :grid="grid" :search-key="searchKey" @update="emit('update')">
+    <template #default="{ hasProposals, busy }">
+      <!-- Only when the slot is fully typed: the letters form a word the
+           dictionary does not have, so adding it is the way out. -->
+      <button v-if="missingWord" type="button" class="option" :disabled="busy || adding" @click="addToDictionary">
+        <span class="option-title">{{ $t("fill.addToDictionary", { word: missingWord }) }}</span>
+        <span class="option-desc">{{ $t("fill.addToDictionaryDesc", { word: missingWord }) }}</span>
       </button>
-      <button v-if="crossing" type="button" class="option" v-on="hoverOn([crossing!.mention])" @click="emit('focus', crossing.cell, crossing.dir)">
-        <span class="option-title">{{ $t("fill.changeWord") }}</span>
-        <span class="option-desc">{{ $t("fill.changeWordDesc", { word: crossing.word }) }}</span>
-      </button>
-      <button v-if="definitionCell" type="button" class="option" v-on="hoverOn([cellMention(definitionCell!)])" @click="emit('definition', definitionCell)">
-        <span class="option-title">{{ $t("fill.putDefinition", { cell: cellName(definitionCell) }) }}</span>
-        <span class="option-desc">{{ $t("fill.putDefinitionDesc") }}</span>
-      </button>
-    </div>
-  </section>
+
+      <!-- Nothing verified to offer: fall back to fixing it by hand. -->
+      <template v-if="!hasProposals">
+        <button v-if="crossing" type="button" class="option" v-on="hoverOn([crossing!.mention])" @click="emit('focus', crossing.cell, crossing.dir)">
+          <span class="option-title">{{ $t("fill.changeWord") }}</span>
+          <span class="option-desc">{{ $t("fill.changeWordDesc", { word: crossing.word }) }}</span>
+        </button>
+        <button v-if="definitionCell" type="button" class="option" :disabled="busy" v-on="hoverOn([cellMention(definitionCell!)])" @click="emit('definition', definitionCell)">
+          <span class="option-title">{{ $t("fill.putDefinition", { cell: cellName(definitionCell) }) }}</span>
+          <span class="option-desc">{{ $t("fill.putDefinitionDesc") }}</span>
+        </button>
+      </template>
+    </template>
+  </UnblockSolutions>
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { Grid } from "grid";
 import type { Cell, Direction } from "grid";
@@ -70,7 +75,13 @@ import type { BlockedSlot } from "../../js/slots";
 import { cellName, crossingBounds, playableLetters, slotIndex, slotPattern } from "../../js/slots";
 import type { HandAnalysis } from "../../worker/utils/hand";
 import MentionLink from "./MentionLink.vue";
+import UnblockSolutions from "./UnblockSolutions.vue";
 import { cellMention, slotMention, useMentions, type Mention } from "../../js/mentions";
+import { api } from "../../api";
+import { workerController } from "../../worker";
+import { postEvent } from "../../js/telemetry";
+import { normalizeWord } from "../../worker/utils/normalize";
+import { setFillNotice } from "../../js/fillNotice";
 import "./steps.css";
 
 const props = defineProps<{
@@ -79,9 +90,10 @@ const props = defineProps<{
   analysis: HandAnalysis | null;
 }>();
 const emit = defineEmits<{
-  (event: "solve"): void;
   (event: "focus", cell: Cell, dir: Direction): void;
   (event: "definition", cell: Cell): void;
+  /** A proposal was applied to the grid: save, sync and re-analyse. */
+  (event: "update"): void;
 }>();
 const { t } = useI18n();
 const { hoverOn } = useMentions();
@@ -169,6 +181,63 @@ const crossing = computed(() => {
   const d = Grid.perpendicular(dir.value);
   return { cell: b.cells[0], dir: d, word: slotPattern(b), mention: slotMention(b, d) };
 });
+
+/**
+ * The word of a fully typed blocked slot — the one the dictionary is missing.
+ *
+ * Only offered when every square of the slot holds a letter (no `*` in the
+ * pattern) and the slot is a word at all: then the block *is* "this word does not
+ * exist", and adding it is a real way out. `null` hides the option.
+ */
+const missingWord = computed<string | null>(() => {
+  const cells = bounds.value.cells;
+  if (cells.length < 2) return null;
+  if (cells.some((cell) => !cell.text)) return null;
+  const word = normalizeWord(cells.map((cell) => cell.text).join(""));
+  return word.length >= 2 ? word : null;
+});
+
+const adding = ref(false);
+
+/**
+ * Add the slot's word to the user dictionary and re-run the analysis.
+ *
+ * `WorkerController.addWords` rebuilds every worker's index (a few seconds),
+ * makes every worker request wait for it, then emits `locale-changed`, which
+ * is what makes `Editor` recompute the analysis — so the callout disappears
+ * once the new dictionary says the word exists. That usually unmounts this
+ * component, so progress and outcome go to the aside's notice (`fillNotice`),
+ * not to local state. A failure is reported, never turned into a verdict.
+ */
+async function addToDictionary() {
+  const word = missingWord.value;
+  if (!word || adding.value) return;
+  adding.value = true;
+  setFillNotice({ kind: "progress", text: t("fill.notice.adding", { word }) });
+  try {
+    postEvent("create-word");
+    await api.db.pushWord(word);
+    const added = await workerController.addWords([word]);
+    setFillNotice({
+      kind: "success",
+      text: added.length
+        ? t("fill.addToDictionaryDone", { word })
+        : t("fill.addToDictionaryKnown", { word }),
+    });
+  } catch (err) {
+    setFillNotice({
+      kind: "error",
+      text: t("fill.addToDictionaryError", {
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    });
+  } finally {
+    adding.value = false;
+  }
+}
+
+/** Restarts the solver's search when another blocked slot is shown. */
+const searchKey = computed(() => `${bounds.value.start.x},${bounds.value.start.y},${dir.value}`);
 
 /** Where a clue cell would cut the slot: the blamed square, or the middle when the slot is too long. */
 const definitionCell = computed<Cell | undefined>(() => {

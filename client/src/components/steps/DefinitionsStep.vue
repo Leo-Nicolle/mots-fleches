@@ -545,7 +545,7 @@ function toggleAutoWrap() {
 
 .def-clue--empty {
   text-transform: none;
-  color: var(--mf-on-accent);
+  color: var(--mf-blocked);
   font-style: italic;
 }
 </style>

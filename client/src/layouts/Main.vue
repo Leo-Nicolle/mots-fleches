@@ -3,7 +3,7 @@
     <header class="header">
       <span class="left">
         <router-link class="menutitle" to="/" aria-label="MotsFlex">
-          <img class="menuicon" src="/icon.svg" alt="" />
+          <span class="menuicon" aria-hidden="true"><img src="/icon.svg" alt="" width="26" height="26" /></span>
           <span v-if="screenSize !== 'phone'">MotsFlex</span>
         </router-link>
         <nav v-if="screenSize !== 'phone'" class="header-nav" :aria-label="$t('nav.main')">
@@ -294,9 +294,9 @@ function onScroll(e: Event) {
   gap: 8px;
   color: var(--mf-paper);
   text-decoration: none;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -.01em;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -.02em;
   padding: 2px;
 }
 
@@ -305,7 +305,20 @@ function onScroll(e: Event) {
 }
 
 .menuicon {
-  width: 28px;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--mf-paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.menuicon img {
+  display: block;
+  width: 26px;
+  height: 26px;
 }
 
 .header-breadcrumb {

@@ -1,5 +1,5 @@
 <template>
-  <button type="button" class="mention-link" v-on="hoverOn(targets)" @click.stop="go(targets[0], step)">
+  <button type="button" class="mention-link" v-on="hoverOn(targets)" @click.stop="go(goTo ?? targets[0], step)">
     <slot />
   </button>
 </template>
@@ -11,6 +11,8 @@ import { useMentions, type Mention } from "../../js/mentions";
 /** A word or cell named in the aside: hover outlines it, click moves the cursor there. */
 defineProps<{
   targets: Mention[];
+  /** where a click puts the cursor, when not on the first target */
+  goTo?: Mention;
   /** step to open along with the cursor move */
   step?: Step;
 }>();

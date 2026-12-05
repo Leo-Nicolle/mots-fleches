@@ -48,31 +48,51 @@ export function slotsWithoutArrow(grid: Grid) {
  * For each word without arrow, the arrow to add when exactly one free exit
  * of a neighbouring definition cell can feed it.
  */
+/**
+ * Neighbouring definition cells that could feed a word: the one before it
+ * along its direction (straight arrow) first, then the one on the other side
+ * (bent arrow).
+ */
+function feederOptions(bounds: Bounds, dir: Direction): { cell: Vec; arrow: ArrowDir; side: "right" | "bottom" }[] {
+  const s = bounds.start;
+  return dir === "horizontal"
+    ? [
+      { cell: { x: s.x - 1, y: s.y }, arrow: "right", side: "right" },
+      { cell: { x: s.x, y: s.y - 1 }, arrow: "downright", side: "bottom" },
+    ]
+    : [
+      { cell: { x: s.x, y: s.y - 1 }, arrow: "down", side: "bottom" },
+      { cell: { x: s.x - 1, y: s.y }, arrow: "rightdown", side: "right" },
+    ];
+}
+
+function freeExits(grid: Grid, at: Vec, side: "right" | "bottom") {
+  const cell = grid.cells[at.y][at.x];
+  return exitsOf(cell).filter((e) => e.side === side && (cell.arrows?.[e.index] ?? "none") === "none");
+}
+
+/**
+ * The definition cell to edit to give a word its arrow: a neighbour with a
+ * free exit towards it if any, else any neighbouring definition cell.
+ */
+export function feederCell(grid: Grid, bounds: Bounds, dir: Direction): Vec | null {
+  const defs = feederOptions(bounds, dir).filter((o) => grid.isValid(o.cell) && grid.isDefinition(o.cell));
+  const free = defs.find((o) => freeExits(grid, o.cell, o.side).length > 0);
+  return (free ?? defs[0])?.cell ?? null;
+}
+
 export function proposeArrows(grid: Grid): { cell: Vec; index: number; arrow: ArrowDir }[] {
   const proposals: { cell: Vec; index: number; arrow: ArrowDir }[] = [];
   const taken = new Set<string>();
   for (const { bounds, dir } of slotsWithoutArrow(grid)) {
-    const s = bounds.start;
-    const options: { cell: Vec; arrow: ArrowDir; side: "right" | "bottom" }[] =
-      dir === "horizontal"
-        ? [
-          { cell: { x: s.x - 1, y: s.y }, arrow: "right", side: "right" },
-          { cell: { x: s.x, y: s.y - 1 }, arrow: "downright", side: "bottom" },
-        ]
-        : [
-          { cell: { x: s.x, y: s.y - 1 }, arrow: "down", side: "bottom" },
-          { cell: { x: s.x - 1, y: s.y }, arrow: "rightdown", side: "right" },
-        ];
-    const free = options
+    const free = feederOptions(bounds, dir)
       .filter((o) => grid.isValid(o.cell) && grid.isDefinition(o.cell))
-      .flatMap((o) => {
-        const cell = grid.cells[o.cell.y][o.cell.x];
-        return exitsOf(cell)
-          .filter((e) => e.side === o.side)
-          .filter((e) => (cell.arrows?.[e.index] ?? "none") === "none" && !taken.has(`${o.cell.x}-${o.cell.y}-${e.index}`))
+      .flatMap((o) =>
+        freeExits(grid, o.cell, o.side)
+          .filter((e) => !taken.has(`${o.cell.x}-${o.cell.y}-${e.index}`))
           .slice(0, 1)
-          .map((e) => ({ cell: o.cell, index: e.index, arrow: o.arrow }));
-      });
+          .map((e) => ({ cell: o.cell, index: e.index, arrow: o.arrow })),
+      );
     if (free.length !== 1) continue;
     taken.add(`${free[0].cell.x}-${free[0].cell.y}-${free[0].index}`);
     proposals.push(free[0]);

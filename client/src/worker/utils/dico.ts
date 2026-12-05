@@ -1,5 +1,5 @@
-import MiniSearch from "minisearch";
 import { StringBS } from "./string-bs";
+import { buildSpacedForms, normalizeWord } from "./normalize";
 
 export const ACode = "A".charCodeAt(0);
 export const ZCode = "Z".charCodeAt(0);
@@ -22,12 +22,20 @@ export class Dico {
   public sorted: number[];
   public definitions: string[] = [];
   public stringBS: StringBS;
+  /**
+   * Composed answers (`À LA BONNE FRANQUETTE`) by folded key → their spaced form
+   * (`A LA BONNE FRANQUETTE`). The fold drops those spaces, so the grid would
+   * otherwise write the answer solid; `spaced` gives the placement paths the
+   * form that draws the word wall. See `buildSpacedForms`.
+   */
+  public spacedForms: Map<string, string> = new Map();
 
   constructor() {
     this.words = [];
     this.sorted = [];
     this.stringBS = new StringBS(this.words, this.sorted);
     this.wordsMap = new Map();
+    this.spacedForms = new Map();
   }
 
   /**
@@ -38,15 +46,11 @@ export class Dico {
     const bannedMap = new Set(bannedWords);
     this.words = [];
     this.wordsMap = new Map();
+    // The word list arrives faithful (`dico.txt`: accents, composed-word
+    // spaces); only the key is folded.
+    this.spacedForms = buildSpacedForms(rawWords);
     rawWords
-      .map((w) =>
-        w
-          .trim()
-          .normalize("NFD")
-          .replace(/[\u0300-\u036f]/g, "")
-          .replace(/ ?'?-?/g, "")
-          .toUpperCase()
-      )
+      .map(normalizeWord)
       // .sort((a, b) => Math.abs(b.length - 10) - Math.abs(a.length - 10))
       .forEach((word) => {
         if (this.wordsMap.has(word) || bannedMap.has(word)) return;
@@ -144,6 +148,19 @@ export class Dico {
    */
   getWords() {
     return this.words;
+  }
+
+  /**
+   * The form to hand to `Grid.setWord` for a dictionary word: the folded word,
+   * with the spaces of a composed answer kept so the grid draws a word wall
+   * between the parts.
+   *
+   * @param word a folded dictionary word (`ALABONNEFRANQUETTE`)
+   * @returns the spaced form (`A LA BONNE FRANQUETTE`), or the word unchanged
+   *   when it is not composed
+   */
+  spaced(word: string): string {
+    return this.spacedForms.get(normalizeWord(word)) ?? word;
   }
 
 }

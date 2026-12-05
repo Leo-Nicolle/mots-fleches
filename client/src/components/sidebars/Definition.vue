@@ -4,8 +4,11 @@
       {{ $t(`errors.${error}`) }}
     </div>
     <n-button v-else-if="busy" class="loading" :loading="true"></n-button>
-    <div v-else v-for="{ title, user, dico } in results" :key="title">
-      <h3>{{ title }}</h3>
+    <div v-else v-for="{ title, user, dico, note } in results" :key="title + (note || '')">
+      <h3>
+        {{ title }}
+        <span v-if="note" class="def-note">{{ note }}</span>
+      </h3>
       <ul v-if="user && user.length" class="user-defs">
         <li v-for="text in user" :key="text" @click="onSetDefinition($event, text)">{{ text }}</li>
       </ul>
@@ -44,7 +47,7 @@ const emit = defineEmits<{
   /** the cell text changed */
   (event: "update"): void;
 }>();
-const results = ref<{ title: string; user: string[]; dico: string[]; }[]>([]);
+const results = ref<{ title: string; user: string[]; dico: string[]; note?: string }[]>([]);
 const busy = ref(false);
 const error = ref('');
 /**
@@ -144,11 +147,11 @@ props.focus.arrows[1], props.focus.arrows[2], props.dir, props.letters?.join('|'
 // the worker event's typing lists the results as separate arguments, but
 // they come as one array
 function onResult(...args: unknown[]) {
-  const data = args[0] as { title: string; text: string }[];
+  const data = args[0] as { title: string; text: string; note?: string }[];
   const id = inFlight.shift();
   if (id !== latest) return;
   busy.value = false;
-  results.value = data.map(({ title, text }) => {
+  results.value = data.map(({ title, text, note }) => {
     const texts = text.toLowerCase().split('\n');
     let isUser = false;
     const [user, dico] = texts.reduce((acc, text) => {
@@ -165,7 +168,7 @@ function onResult(...args: unknown[]) {
       return acc;
     }, [[], []] as [string[], string[]]);
     return {
-      title, user, dico
+      title, user, dico, note
     };
 
   });
@@ -197,6 +200,13 @@ onMounted(() => {
 
 .definition h3 {
   margin: 0;
+}
+
+.definition .def-note {
+  font-weight: 400;
+  font-size: 0.85em;
+  color: var(--mf-ink-2);
+  margin-left: 4px;
 }
 
 .definition ul {

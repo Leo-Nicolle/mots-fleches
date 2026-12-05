@@ -115,10 +115,13 @@
                 <span class="l-alert__title">{{ $t("landing.solver.alertTitle") }}</span>
                 <span class="l-alert__text">{{ $t("landing.solver.alertText") }}</span>
               </div>
-              <div class="l-fakebtns">
-                <span class="l-fakebtn l-fakebtn--primary">{{ $t("landing.solver.fix1") }}</span>
-                <span class="l-fakebtn">{{ $t("landing.solver.fix2") }}</span>
-                <span class="l-fakebtn">{{ $t("landing.solver.fix3") }}</span>
+              <div class="l-fixes">
+                <span class="l-fixes__label">{{ $t("landing.solver.fixesLabel") }}</span>
+                <div class="l-fakebtns">
+                  <span class="l-fakebtn l-fakebtn--primary">{{ $t("landing.solver.fix1") }}</span>
+                  <span class="l-fakebtn">{{ $t("landing.solver.fix2", { w: "OVAIRES" }) }}</span>
+                  <span class="l-fakebtn">{{ $t("landing.solver.fix3") }}</span>
+                </div>
               </div>
             </div>
           </div>
@@ -1005,6 +1008,17 @@ const stepList = ["fill", "arrows", "definitions", "check", "export"] as const;
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.l-fixes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.l-fixes__label {
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
 }
 
 .l-fakebtn {
