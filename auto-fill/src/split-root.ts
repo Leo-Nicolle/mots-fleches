@@ -1,5 +1,5 @@
 import { AC3Solver } from "./ac3-solver";
-import type { GridCell, WordSlot } from "./ac3-solver";
+import type { Direction, GridCell, WordSlot } from "./ac3-solver";
 import { DeepFiller } from "./deep-filler";
 import type { DeepOptions, DeepResult } from "./deep-filler";
 import type { DictionaryIndex } from "./dictionary-index";
@@ -73,7 +73,23 @@ export interface SplitRootPlan {
 
 export interface SplitRootVerdict {
   status: "solved" | "unsolved";
-  /** The fill, when some job found one (plan order: the first solved job). */
+  /**
+   * A **complete fill of the input grid** — the grid passed to
+   * {@link proveUnfillable} / {@link mergeSplitRoot} — when there is one:
+   *
+   * - a `"split"` where a job solved: that job's placements **prepended with the
+   *   root Slot's placement** (`plan.rootSlot`). A job's placements fill the
+   *   *job* grid, which already has the root word written in, so they would never
+   *   mention the root Slot; the root comes first because it was committed
+   *   first. Together they cover every fillable square of the input grid.
+   * - a `"complete"` plan: the fill the grid already had.
+   * - otherwise `[]` (unsolved, or solved without a recorded `rootSlot`, e.g. a
+   *   hand-built plan).
+   *
+   * Note this differs in meaning from `UnblockSolution.placements`, which is a
+   * complete fill of the **edited** grid, where slot ids are recomputed after
+   * the definition flips.
+   */
   placements: Placement[];
   /**
    * True only when the grid is **proven unsolvable**: every planned root word
@@ -99,6 +115,14 @@ export interface SplitRootVerdict {
   proof: "absolute" | "relative" | null;
   /** Placement commits summed over every job result. */
   nodes: number;
+  /**
+   * Which job produced the fill, when `status` is `"solved"` and the plan is a
+   * split: `winningJobIndex` indexes `plan.jobs`, `winningWord` is its
+   * root-Domain word. `undefined` for unsolved verdicts, for plans without a
+   * `rootSlot`, and for `kind: "complete"` plans (no job ran at all).
+   */
+  winningJobIndex?: number;
+  winningWord?: string;
   /**
    * Per-job verdicts, in plan order. `reason` is the job's own reason (`null`
    * for a job that found a fill) and `proven` says whether that job's subtree is
@@ -280,8 +304,13 @@ function rootPlacement(
  *
  * The verdict, in precedence order:
  *
- * - any `solved` job ⇒ `status: "solved"` with the first solved job's
- *   placements (plan order), `proven: false`, `reason: null`, `proof: null`;
+ * - any `solved` job ⇒ `status: "solved"`, `proven: false`, `reason: null`,
+ *   `proof: null`, with the **input grid's** fill as evidence: the first solved
+ *   job's placements (plan order) prepended by the root Slot's placement from
+ *   `plan.rootSlot`, plus `winningJobIndex`/`winningWord` naming that job. A job
+ *   grid already holds the root word, so its placements alone would look like
+ *   they fill the wrong grid; the prefix makes the evidence checkable against
+ *   the grid the caller passed in;
  * - a `budget` job, a missing result, a dropped root word (`plan.omitted > 0`)
  *   or an empty plan ⇒ `status: "unsolved"`, `reason: "budget"` (inconclusive),
  *   `proven: false`, `proof: null` — never "unsolvable";
@@ -439,7 +468,17 @@ export function mergeSplitRoot(
  * Grids AC-3 can already decide cost nothing here: a `"dead"` plan
  * (`status: "unsolved"`, `proven: true`, `reason: "dead-end"`,
  * `proof: "absolute"`) and a `"complete"` plan (`status: "solved"` with the
- * grid's existing fill) run **no jobs** at all.
+ * grid's existing fill) run **no jobs** at all. A split stops at the first job
+ * that solves, because one fill settles the question.
+ *
+ * **There is deliberately no default `maxJobs`.** A complete split must cover
+ * the whole root Domain or the verdict cannot be `proven`, so capping silently
+ * would turn "unsolvable" into "don't know" without saying so. The price is
+ * real: a wide root Domain (a 5-letter Slot on the real dictionary has ~9 000
+ * candidates) materialises one grid copy and one complete search **per root
+ * word**. Interactive callers must therefore cap `maxJobs` explicitly and
+ * accept `omitted > 0` ⇒ `proven: false` (report "couldn't decide", never
+ * "unsolvable").
  *
  * **Scope.** `proven: true` means "no fill exists": every root-Domain word was
  * searched to a complete, un-truncated verdict. `proof: "relative"` weakens
@@ -458,9 +497,14 @@ export function proveUnfillable(
     maxJobs: options.maxJobs,
   });
   const filler = new DeepFiller(dict);
-  const results = plan.jobs.map((job) =>
-    filler.search(job.cells, job.rawSlots, options)
-  );
+  const results: DeepResult[] = [];
+  for (const job of plan.jobs) {
+    const result = filler.search(job.cells, job.rawSlots, options);
+    results.push(result);
+    // One fill settles the question: the merge only ever uses the first solved
+    // job (plan order), so every later job would be paid for and discarded.
+    if (result.status === "solved") break;
+  }
   return mergeSplitRoot(plan, results);
 }
 
