@@ -26,6 +26,88 @@ export function isSplited(cell: Cell) {
   return cell.text.includes("\n\n");
 }
 
+/** whether an arrow is set (calls for a clue) */
+function isActive(arrow: ArrowDir | undefined) {
+  return !!arrow && arrow !== 'none';
+}
+
+/**
+ * Which paragraph of a definition cell's text (paragraphs are separated by
+ * "\n\n", see isSplited) holds the clue of the arrow at `arrowIndex`.
+ * Arrows are indexed like arrowPositions: 0 is the (top) right exit, 1 the
+ * bottom-right exit (only drawn on a split cell), 2 the bottom exit.
+ * The first set arrow (in that order) has the top paragraph, the others the
+ * bottom one; a cell with a single clue only uses the top paragraph.
+ * @param arrows the cell's arrows
+ * @param arrowIndex index of the arrow in `arrows`
+ */
+export function clueParagraphIndex(arrows: ArrowDir[], arrowIndex: number): 0 | 1 {
+  const first = [0, 1, 2].find((i) => isActive(arrows[i]));
+  return first === undefined || arrowIndex <= first ? 0 : 1;
+}
+
+/** Whether the cell's arrows call for two clues (top and bottom paragraphs). */
+export function hasTwoClues(arrows: ArrowDir[]): boolean {
+  return [0, 1, 2].filter((i) => isActive(arrows[i])).length >= 2;
+}
+
+/**
+ * The text a definition cell must hold: normalized, and split (with the
+ * "\n\n" right after the top clue) whenever the cell has two clues, even
+ * while the bottom clue is still empty ("top\n\n").
+ * A cell with one clue keeps the split only if its text already has one
+ * (it is how a second right-hand exit is made available).
+ */
+export function coherentDefinitionText(text: string, arrows: ArrowDir[]): string {
+  const normalized = normalizeDefinitionText(text);
+  if (hasTwoClues(arrows) && !normalized.includes("\n\n")) return `${normalized}\n\n`;
+  return normalized;
+}
+
+/**
+ * The text of a definition cell after its arrows change from `before` to
+ * `after`: every clue keeps its own text (also when it moves between the top
+ * and bottom paragraphs), the text of a removed arrow is erased, and a new
+ * arrow starts empty, or takes text that belonged to no clue (e.g. text
+ * written before the arrows). Changing an arrow's type on the same exit
+ * (straight / bent) keeps its text.
+ */
+export function remapDefinitionText(text: string, before: ArrowDir[], after: ArrowDir[]): string {
+  const paragraphs = (text || '').split("\n\n");
+  const old = [paragraphs[0] ?? '', paragraphs.slice(1).join("\n")];
+  const hadSplit = paragraphs.length > 1;
+  const oldClues = [0, 1, 2].filter((i) => isActive(before[i]));
+  const used = new Set(oldClues.map((i) => clueParagraphIndex(before, i)));
+  // paragraphs no clue owned, in order
+  const free = [0, 1].filter((p) => !used.has(p as 0 | 1) && (p === 0 || hadSplit)).map((p) => old[p]);
+  // surviving clues first, so a new clue never takes a paragraph from one
+  const newClues = [0, 1, 2].filter((i) => isActive(after[i]))
+    .sort((a, b) => +!isActive(before[a]) - +!isActive(before[b]));
+  const out = ['', ''];
+  const filled = [false, false];
+  // an old paragraph goes to one place only (two clues could share it)
+  const taken = new Set<number>();
+  for (const i of newClues) {
+    const p = clueParagraphIndex(after, i);
+    let t = '';
+    if (isActive(before[i])) {
+      const q = clueParagraphIndex(before, i);
+      if (!taken.has(q)) { taken.add(q); t = old[q]; }
+    } else if (!filled[p]) {
+      t = free.shift() ?? '';
+    }
+    // two clues in one paragraph (a cell with three arrows): keep both texts
+    out[p] = filled[p] && out[p] && t ? `${out[p]}\n${t}` : (out[p] || t);
+    filled[p] = true;
+  }
+  // text no clue owns any more stays in the free paragraphs
+  const rest = free.filter((t) => t);
+  if (!filled[0] && rest.length) { out[0] = rest.shift()!; filled[0] = true; }
+  if (!filled[1] && rest.length) { out[1] = rest.join("\n"); filled[1] = true; }
+  const res = filled[1] ? `${out[0]}\n\n${out[1]}` : out[0];
+  return coherentDefinitionText(res, after);
+}
+
 /**
  * Normalizes a definition cell's raw text so the single-split invariant
  * always holds: collapses runs of 3+ consecutive newlines (accidental
@@ -84,6 +166,10 @@ export class Grid {
    * Might be removed soon with books
    */
   public styleId: string;
+  /**
+   * Whether the editor flagged the grid as blocked (no word fits a slot).
+   */
+  public blocked: boolean;
 
   /**
    * Grid constructor
@@ -97,6 +183,7 @@ export class Grid {
     this.comment = '';
     this.title = '';
     this.styleId = 'default';
+    this.blocked = false;
     this.id = id || uuid();
     this.created = Date.now();
     this.cells = new Array(rows)
@@ -173,6 +260,23 @@ export class Grid {
   }
 
   /**
+   * Makes every definition cell's text coherent with its arrows (see
+   * coherentDefinitionText), e.g. for grids saved before the rule existed.
+   * @returns the number of cells changed
+   */
+  coherentDefinitions(): number {
+    let changed = 0;
+    for (const cell of this.cells.flat()) {
+      if (!cell.definition) continue;
+      const text = coherentDefinitionText(cell.text || '', cell.arrows || []);
+      if (text !== cell.text) {
+        cell.text = text;
+        changed++;
+      }
+    }
+    return changed;
+  }
+  /**
    * Set the text to the cell at the given coordinates
    * @param coordinates 
    * @param value text to set 
@@ -180,7 +284,7 @@ export class Grid {
   setText({ x, y }: Vec, value: string) {
     const cell = this.cells[y][x];
     if (cell.definition) {
-      cell.text = normalizeDefinitionText(value);
+      cell.text = coherentDefinitionText(value, cell.arrows || []);
     } else {
       cell.text = value.slice(-1);
     }
@@ -211,7 +315,11 @@ export class Grid {
     if (!cell.arrows) {
       cell.arrows = ['none', 'none', 'none'];
     }
+    const before = [...cell.arrows];
     cell.arrows[index] = direction;
+    if (cell.definition) {
+      cell.text = remapDefinitionText(cell.text || '', before, cell.arrows);
+    }
   }
 
   /**
@@ -390,7 +498,8 @@ export class Grid {
       comment: this.comment,
       created: this.created,
       title: this.title,
-      styleId: this.styleId
+      styleId: this.styleId,
+      blocked: this.blocked
     };
     return gridState;
   }
@@ -406,7 +515,7 @@ export class Grid {
     } else {
       state = s;
     }
-    const { comment, title, id, cells, created, styleId } = state;
+    const { comment, title, id, cells, created, styleId, blocked } = state;
     // Recover from corrupted rows/cols by falling back to the cells dimensions.
     const rows =
       typeof state.rows === "number" && Number.isFinite(state.rows) && state.rows > 0
@@ -432,6 +541,7 @@ export class Grid {
     res.comment = comment;
     res.created = created;
     res.styleId = styleId;
+    res.blocked = !!blocked;
     return res;
   }
 
@@ -441,6 +551,7 @@ export class Grid {
     this.comment = grid.comment;
     this.title = grid.title;
     this.styleId = grid.styleId;
+    this.blocked = grid.blocked;
     this.id = grid.id;
     this.created = grid.created;
     this.cells = grid.cells.map(row => row.map(cell => ({ ...cell })));
@@ -540,7 +651,7 @@ export class Grid {
             const arrowIndex = cell.arrows.findIndex(a => a === arrow);
             if (arrowIndex < 0) return false;
             const lines = cell.text.split('\n\n');
-            const lineIndex = arrowIndex === 2 ? 1 : 0;
+            const lineIndex = clueParagraphIndex(cell.arrows, arrowIndex);
             return !lines[lineIndex] || !lines[lineIndex].length
               || lines[lineIndex].match(/^\s+$/);
           })) {

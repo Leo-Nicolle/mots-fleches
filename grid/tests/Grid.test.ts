@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { Grid, nullCell, isSplited } from '../src/Grid';
+import { Grid, nullCell, isSplited, clueParagraphIndex, coherentDefinitionText, remapDefinitionText, hasTwoClues } from '../src/Grid';
 import type { Cell } from '../src/types';
 
 describe('Grid construction', () => {
@@ -302,5 +302,171 @@ describe('isSplited', () => {
     expect(isSplited(cell)).toBe(true);
     cell.text = 'a\nb';
     expect(isSplited(cell)).toBe(false);
+  });
+});
+
+describe('clueParagraphIndex', () => {
+  it('maps the top-right exit to the top paragraph and the bottom-right one to the bottom', () => {
+    expect(clueParagraphIndex(['right', 'rightdown', 'none'], 0)).toBe(0);
+    expect(clueParagraphIndex(['right', 'rightdown', 'none'], 1)).toBe(1);
+  });
+
+  it('puts the bottom exit in the bottom paragraph only when another clue comes first', () => {
+    expect(clueParagraphIndex(['right', 'none', 'down'], 2)).toBe(1);
+    expect(clueParagraphIndex(['none', 'none', 'down'], 2)).toBe(0);
+    expect(clueParagraphIndex(['none', 'rightdown', 'down'], 2)).toBe(1);
+    expect(clueParagraphIndex([], 2)).toBe(0);
+  });
+
+  it('gives a lone clue the top paragraph', () => {
+    expect(clueParagraphIndex(['none', 'rightdown', 'none'], 1)).toBe(0);
+  });
+});
+
+describe('coherentDefinitionText', () => {
+  it('keeps the split of a two-clue cell while the bottom clue is empty', () => {
+    expect(coherentDefinitionText('capitale', ['right', 'none', 'down'])).toBe('capitale\n\n');
+    expect(coherentDefinitionText('capitale\n\n', ['right', 'none', 'down'])).toBe('capitale\n\n');
+    expect(coherentDefinitionText('capitale\n\nfleuve', ['right', 'none', 'down'])).toBe('capitale\n\nfleuve');
+  });
+
+  it('adds no split to a one-clue cell', () => {
+    expect(coherentDefinitionText('capitale', ['right', 'none', 'none'])).toBe('capitale');
+    expect(hasTwoClues(['right', 'none', 'none'])).toBe(false);
+  });
+
+  it('fixes a whole grid with coherentDefinitions', () => {
+    const g = new Grid(2, 2);
+    g.setDefinition({ x: 0, y: 0 }, true);
+    g.cells[0][0].arrows = ['right', 'none', 'down'];
+    g.cells[0][0].text = 'capitale';
+    expect(g.coherentDefinitions()).toBe(1);
+    expect(g.cells[0][0].text).toBe('capitale\n\n');
+    expect(g.coherentDefinitions()).toBe(0);
+  });
+
+  it('is applied by Grid.setText', () => {
+    const g = new Grid(2, 2);
+    g.setDefinition({ x: 0, y: 0 }, true);
+    g.cells[0][0].arrows = ['right', 'none', 'down'];
+    g.setText({ x: 0, y: 0 }, 'capitale');
+    expect(g.cells[0][0].text).toBe('capitale\n\n');
+  });
+});
+
+describe('remapDefinitionText', () => {
+  const set = (on: number[]): Cell['arrows'] =>
+    [0, 1, 2].map((i) => (on.includes(i) ? (i === 2 ? 'down' : 'right') : 'none')) as Cell['arrows'];
+  const subsets = [[], [0], [1], [2], [0, 1], [0, 2], [1, 2], [0, 1, 2]];
+  /** text of each clue, by arrow index (clues sharing a paragraph share a text) */
+  function textOf(on: number[]) {
+    const arrows = set(on);
+    const paragraphs = ['', ''];
+    const byArrow: Record<number, string> = {};
+    for (const i of on) {
+      const p = clueParagraphIndex(arrows, i);
+      paragraphs[p] = paragraphs[p] || `clue${i}`;
+      byArrow[i] = paragraphs[p];
+    }
+    const text = hasTwoClues(arrows) ? `${paragraphs[0]}\n\n${paragraphs[1]}` : paragraphs[0];
+    return { arrows, text, byArrow };
+  }
+
+  for (const before of subsets) {
+    for (const after of subsets) {
+      // only one exit changes at a time
+      const changed = [0, 1, 2].filter((i) => before.includes(i) !== after.includes(i));
+      if (changed.length !== 1) continue;
+      it(`keeps each surviving clue's text: [${before}] -> [${after}]`, () => {
+        const b = textOf(before);
+        const a = set(after);
+        const res = remapDefinitionText(b.text, b.arrows, a);
+        const paragraphs = res.split('\n\n');
+        expect(paragraphs.length).toBe(hasTwoClues(a) ? 2 : 1);
+        if (after.length === 3 || before.length === 3) {
+          // two clues share a paragraph: checked one by one below
+          return;
+        }
+        for (const i of after) {
+          const p = clueParagraphIndex(a, i);
+          const expected = before.includes(i) ? b.byArrow[i] : '';
+          expect(paragraphs[p]).toBe(expected);
+        }
+        // the removed clue's own text is gone (unless another clue shares it)
+        for (const i of before.filter((i) => !after.includes(i))) {
+          if (!after.some((j) => before.includes(j) && b.byArrow[j] === b.byArrow[i])) {
+            expect(res).not.toContain(b.byArrow[i]);
+          }
+        }
+      });
+    }
+  }
+
+  it('never loses or duplicates text with three clues in two paragraphs', () => {
+    const three: Cell['arrows'] = ['right', 'rightdown', 'down'];
+    // adding a third clue: it shares the bottom paragraph
+    expect(remapDefinitionText('a\n\nb', ['right', 'none', 'down'], three)).toBe('a\n\nb');
+    expect(remapDefinitionText('a\n\nb', ['right', 'rightdown', 'none'], three)).toBe('a\n\nb');
+    // [1, 2] -> [0, 1, 2]: arrow 1 moves down next to arrow 2, both texts stay
+    expect(remapDefinitionText('a\n\nb', ['none', 'rightdown', 'down'], three)).toBe('\n\na\nb');
+    // removing one of three: the shared bottom text goes to one clue only
+    expect(remapDefinitionText('a\n\nb', three, ['none', 'rightdown', 'down'])).toBe('b\n\n');
+    expect(remapDefinitionText('a\n\nb', three, ['right', 'none', 'down'])).toBe('a\n\nb');
+    expect(remapDefinitionText('a\n\nb', three, ['right', 'rightdown', 'none'])).toBe('a\n\nb');
+  });
+
+  it('keeps the text when an arrow only changes type on the same exit', () => {
+    expect(remapDefinitionText('capitale\n\nfleuve', ['right', 'none', 'down'], ['right', 'none', 'downright']))
+      .toBe('capitale\n\nfleuve');
+    expect(remapDefinitionText('capitale', ['right', 'none', 'none'], ['rightdown', 'none', 'none'])).toBe('capitale');
+  });
+
+  it('gives text written before any arrow to the first clue', () => {
+    expect(remapDefinitionText('capitale', ['none', 'none', 'none'], ['right', 'none', 'none'])).toBe('capitale');
+  });
+
+  it('gives a prepared second paragraph to the new second clue', () => {
+    expect(remapDefinitionText('capitale\n\nfleuve', ['right', 'none', 'none'], ['right', 'none', 'down']))
+      .toBe('capitale\n\nfleuve');
+  });
+
+  it('is applied by Grid.setArrow', () => {
+    const g = new Grid(2, 2);
+    g.setDefinition({ x: 0, y: 0 }, true);
+    g.setArrow({ x: 0, y: 0 }, 0, 'right');
+    g.setText({ x: 0, y: 0 }, 'capitale');
+    g.setArrow({ x: 0, y: 0 }, 2, 'down');
+    expect(g.cells[0][0].text).toBe('capitale\n\n');
+    g.setText({ x: 0, y: 0 }, 'capitale\n\nfleuve');
+    g.setArrow({ x: 0, y: 0 }, 0, 'none');
+    expect(g.cells[0][0].text).toBe('fleuve');
+  });
+});
+
+describe('check: definition text', () => {
+  // D A B
+  // C . .
+  // E . .   words: AB (row 0), CE (col 0), the rest is not checked here
+  function cornerGrid(arrows: Cell['arrows'], text: string) {
+    const g = new Grid(3, 3);
+    g.setDefinition({ x: 0, y: 0 }, true);
+    g.setWord('AB', { x: 1, y: 0 }, 'horizontal');
+    g.setWord('CE', { x: 0, y: 1 }, 'vertical');
+    g.cells[0][0].arrows = arrows;
+    g.cells[0][0].text = text;
+    return g.check(new Map([['AB', 1], ['CE', 1]]));
+  }
+
+  it('accepts a single bottom clue written in the only paragraph', () => {
+    const v = cornerGrid(['none', 'none', 'down'], 'fleuve');
+    expect(Object.values(v.vertical).map((p) => p.problem)).not.toContain('nodef');
+  });
+
+  it('flags the bottom clue of a two-clue cell when the bottom paragraph is missing', () => {
+    const v = cornerGrid(['right', 'none', 'down'], 'capitale');
+    expect(Object.values(v.vertical).map((p) => p.problem)).toContain('nodef');
+    expect(Object.values(v.horizontal).map((p) => p.problem)).not.toContain('nodef');
+    const ok = cornerGrid(['right', 'none', 'down'], 'capitale\n\nfleuve');
+    expect(Object.values(ok.vertical).map((p) => p.problem)).not.toContain('nodef');
   });
 });

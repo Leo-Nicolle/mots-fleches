@@ -426,6 +426,8 @@ export type GridState = {
   styleId: string;
   title: string;
   cells: Cell[][];
+  /** Whether the editor flagged the grid as blocked (no word fits a slot). */
+  blocked?: boolean;
 };
 
 export type WordAndPosition = {

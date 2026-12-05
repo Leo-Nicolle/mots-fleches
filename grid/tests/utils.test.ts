@@ -17,6 +17,7 @@ import {
   getOffsetY,
   arrowPositions,
   splitPosition,
+  splitLayout,
   duplicate,
   newStyle,
   getWords,
@@ -153,5 +154,31 @@ describe('getWords / getAllWords / getDefinitions', () => {
     g.setWord('CAT', { x: 0, y: 0 }, 'horizontal');
     const defs = getDefinitions(g);
     expect(defs.size).toBe(0);
+  });
+});
+
+describe('split layout', () => {
+  it('puts the split below the top lines for 2 + 1 and 1 + 2 lines', () => {
+    expect(splitPosition(defCell('a\nb\n\nc'))).toBeCloseTo(2 / 3);
+    expect(splitPosition(defCell('a\n\nb\nc'))).toBeCloseTo(1 / 3);
+    expect(arrowPositions(defCell('a\nb\n\nc')).map((p) => p.y)).toEqual([1 / 3, 5 / 6, 1]);
+  });
+
+  it('keeps the split after the last top line when the top has more lines than the table covers', () => {
+    // 4 + 1 used to match the 3 + 1 case: split at 3/4, over the 4th top line
+    expect(splitPosition(defCell('a\nb\nc\nd\n\ne'))).toBe(1);
+    // layouts the table got right by chance keep their position
+    expect(splitPosition(defCell('a\nb\nc\n\nd\ne'))).toBe(0.75);
+    expect(splitPosition(defCell('a\nb\n\nc\nd\ne'))).toBe(0.5);
+  });
+
+  it('counts an empty half as one line', () => {
+    expect(splitPosition(defCell('a\n\n'))).toBe(0.5);
+    expect(arrowPositions(defCell('a\nb\n\n')).map((p) => p.y)).toEqual([1 / 3, 5 / 6, 1]);
+  });
+
+  it('leaves cells without a split alone', () => {
+    expect(splitLayout('a\nb')).toBeNull();
+    expect(splitPosition(defCell('a\nb'))).toBe(0);
   });
 });
