@@ -3,7 +3,7 @@
     :back="back" :info="stepInfo" :collab-status="collabStatus" :remote-users="remoteUsers" :collab-line="collabLine"
     :save-text="saveText" @scroll="onScroll">
     <template #title-actions>
-      <GridModal v-model:grid="grid" @open="focus = nullCell" />
+      <GridModal v-model:grid="grid" dark @open="focus = nullCell" />
     </template>
 
     <template #main>
@@ -20,9 +20,9 @@
                 texts: true,
                 highlight: true,
               }"></SVGGrid>
-            <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :cellProbas="cellProbas" :zoom="zoom"
+            <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :analysis="analysis" :blocked="dead" :zoom="zoom"
               :mode="highlightMode" :offset="offset" :dir="dir" :theme-heat="themeHeat"
-              :recommended-slot="recommendedSlot" @update="onGridUpdate" />
+              :recommended-slot="recommendedSlot" :mentions="mentions" @update="onGridUpdate" />
             <CollabCursors v-if="remoteUsers && remoteUsers.length" :style="style" :zoom="zoom"
               :remote-users="remoteUsers" />
             <GridInput :class="{ 'grid-input--idle': Grid.equal(focus, nullCell) }" :grid="grid" :dir="dir" :style="style" :cell="focus" :offset="offset" :zoom="zoom"
@@ -59,16 +59,16 @@
 
     <template #aside>
       <FillStep v-if="step === 'fill'" ref="fillRef" v-model:fill-mode="fillMode" v-model:method="method"
-        v-model:ordering="ordering" v-model:dir="dir" :grid="grid" :focus="focus" :cell-probas="cellProbas"
+        v-model:ordering="ordering" v-model:dir="dir" :grid="grid" :focus="focus" :analysis="analysis"
         :search-result="searchResult" :loading="isLoadingSuggestions" :progress="progress"
         @hover="(w) => (w ? onHover(w) : onMouseOut())" @place="onClick" @focus="focusCell"
         @definition="makeDefinition" @go="setStep" @update="onGridUpdate" @analysis="onThemeAnalysis"
         @recommend="onRecommend" />
       <ArrowsStep v-else-if="step === 'arrows'" :grid="grid" :focus="focus" :progress="progress" :version="version"
         @update="onGridUpdate" @go="setStep" />
-      <DefinitionsStep v-else-if="step === 'definitions'" :grid="grid" :focus="focus" :style="style"
+      <DefinitionsStep v-else-if="step === 'definitions'" :grid="grid" :focus="focus" :dir="dir" :style="style"
         :progress="progress" :version="version" @update="onGridUpdate" @focus="focusCell" />
-      <CheckStep v-else-if="step === 'check'" :grid="grid" :validity="validity" :cell-probas="cellProbas"
+      <CheckStep v-else-if="step === 'check'" :grid="grid" :validity="validity" :analysis="analysis"
         :version="version" @go="onCheckGo" @solve="solveFromCheck" @definition="makeDefinition"
         @update="onGridUpdate" />
       <ExportStep v-else :grid="grid" :style="style" :problems="problemCount" @go="setStep"
@@ -87,7 +87,6 @@ import {
   Direction,
   nullCell,
   GridStyle,
-  CellProba,
   GridValidity,
   ProblemBound,
   SolutionStyle,
@@ -110,9 +109,11 @@ import { useRoute, useRouter } from "vue-router";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
 import { matches } from "../js/shortcuts";
-import { computeProgress, rememberBlocked, resumeStep } from "../js/gridProgress";
-import { cellName, deadSlots } from "../js/slots";
+import { computeProgress, resumeStep } from "../js/gridProgress";
+import { blockedSlots, cellName } from "../js/slots";
+import type { HandAnalysis } from "../worker/utils/hand";
 import { heatColors } from "../theme/heat";
+import { provideMentions, type Mention } from "../js/mentions";
 /**
  * Component to edit a grid, one step at a time:
  * Remplir › Flèches › Définitions › Vérifier › Exporter
@@ -139,8 +140,10 @@ const method = ref<Method>("accurate");
 const ordering = ref<Ordering>("best");
 const orderings = ref<Ordering[]>(["best", "alpha", "inverse-alpha", "random"]);
 const zoom = ref(1);
-const fillMode = ref<"heatmap" | "theme">("heatmap");
-const cellProbas = ref<CellProba[][]>([]);
+// "Partir d’un thème" on the grids page opens the new grid with ?fill=theme.
+const fillMode = ref<"heatmap" | "theme">(route.query.fill === "theme" ? "theme" : "heatmap");
+/** AC-3 analysis of the grid: heatmap, blocked slots and ranked words. */
+const analysis = ref<HandAnalysis | null>(null);
 const themeHeat = ref<{ x: number; y: number; domain: number }[]>([]);
 const recommendedSlot = ref<{ x: number; y: number }[]>([]);
 const searchResult = ref<string[]>([]);
@@ -166,13 +169,28 @@ const highlightMode = computed<Mode>(() =>
 );
 watch(step, (s) => postEvent("editor-step", { props: { step: s } }));
 
+// ── Mentions: words / cells named in the aside ───────────────────────────
+const mentions = ref<Mention[]>([]);
+watch(step, () => (mentions.value = []));
+provideMentions({
+  hover: (m) => (mentions.value = m),
+  go(m, s) {
+    mentions.value = [];
+    if (s) setStep(s);
+    const cell = grid.value.cells[m.y]?.[m.x];
+    if (!cell) return;
+    if (m.focusDir) dir.value = m.focusDir;
+    focus.value = cell;
+  },
+});
+
 const progress = computed(() => {
   version.value;
   return computeProgress(grid.value);
 });
 const dead = computed(() => {
   version.value;
-  return deadSlots(grid.value, cellProbas.value);
+  return blockedSlots(grid.value, analysis.value);
 });
 const problemCount = computed(() => {
   const v = validity.value;
@@ -180,7 +198,12 @@ const problemCount = computed(() => {
   return n + dead.value.length;
 });
 watch(dead, (d) => {
-  if (cellProbas.value.length) rememberBlocked(grid.value.id, d.length > 0);
+  if (!analysis.value) return;
+  const blocked = d.length > 0;
+  if (grid.value.blocked !== blocked) {
+    grid.value.blocked = blocked;
+    onGridUpdate();
+  }
 });
 
 const stepInfo = computed<Partial<Record<Step, StepInfo>>>(() => {
@@ -191,7 +214,7 @@ const stepInfo = computed<Partial<Record<Step, StepInfo>>>(() => {
       badge: dead.value.length ? t("editor.impossible", { n: dead.value.length }, dead.value.length) : undefined,
     },
     arrows: { count: t("editor.count.arrows", { done: p.arrows, total: p.totalSlots }) },
-    definitions: { count: t("editor.count.definitions", { done: p.definitions, total: p.totalSlots }) },
+    definitions: { count: t("editor.count.definitions", { done: p.definitions, total: p.clueSlots }) },
     check: validity.value
       ? problemCount.value
         ? { count: t("editor.count.points", { n: problemCount.value }, problemCount.value), tone: "error" }
@@ -221,8 +244,8 @@ const checkLegend = ["unknown", "incomplete", "noarrow", "nodef"] as const;
 /** Same colours as the `.problem.*` overlays in GridHighlight.vue. */
 const problemColors: Record<string, string> = {
   unknown: "rgba(130, 9, 51, .42)",
-  incomplete: "rgba(255, 207, 153, .75)",
-  noarrow: "rgba(159, 208, 240, .75)",
+  incomplete: "rgba(130, 9, 51, .16)",
+  noarrow: "rgba(150, 186, 240, .7)",
   nodef: "rgba(47, 156, 149, .28)",
 };
 
@@ -230,10 +253,11 @@ const throttledCheckGrid = throttle(
   () => workerController.checkGrid(grid.value),
   500
 );
-function refreshCellProba() {
+function refreshAnalysis() {
   refreshingRun.value = true;
-  workerController.run(grid.value);
+  throttledAnalyze();
 }
+const throttledAnalyze = throttle(() => workerController.analyze(grid.value, focus.value, dir.value), 80);
 function refreshSimpleSearch() {
   refreshingSearch.value = true;
   workerController.search(grid.value, focus.value, dir.value);
@@ -241,7 +265,7 @@ function refreshSimpleSearch() {
 const throttledRefresSimpleSearch = throttle(refreshSimpleSearch, 60);
 function onGridUpdate() {
   version.value++;
-  refreshCellProba();
+  refreshAnalysis();
   throttledCheckGrid();
   emit("update");
 }
@@ -257,13 +281,15 @@ watch(focus, (cell) => {
     emit("focus-change", cell.x, cell.y);
   }
 });
+// Ranked words follow the edited slot; the worker keeps its solver per grid.
+watch([() => focus.value.x, () => focus.value.y, dir], () => throttledAnalyze());
 function onScroll(_e: Event) { }
 watchEffect(() => {
   grid.value.highlight(grid.value.getBounds(focus.value, dir.value).cells);
 });
 watch(method, () => {
   if (method.value === "accurate") {
-    return refreshCellProba();
+    return refreshAnalysis();
   }
   throttledRefresSimpleSearch();
 });
@@ -281,7 +307,7 @@ function backFromHistory() {
 
 onMounted(() => {
   workerController.checkGrid(grid.value);
-  refreshCellProba();
+  refreshAnalysis();
   backFromHistory();
   if (!route.params.step) {
     router.replace({ params: { ...route.params, step: resumeStep(progress.value) }, query: route.query });
@@ -369,13 +395,10 @@ function onKeyUp(evt: KeyboardEvent) {
   // @ts-ignore
   evt.canceled = consumed;
 }
-workerController.on("run-result", (data) => {
-  cellProbas.value = data;
+workerController.on("analyze-result", (data) => {
+  analysis.value = data;
   refreshingRun.value = false;
   version.value++;
-});
-workerController.on("bail-result", () => {
-  cellProbas.value = [];
 });
 workerController.on("search-result", (data) => {
   refreshingSearch.value = false;
@@ -383,7 +406,7 @@ workerController.on("search-result", (data) => {
 });
 
 workerController.on("locale-changed", () => {
-  refreshCellProba();
+  refreshAnalysis();
   throttledRefresSimpleSearch();
   throttledCheckGrid();
 });
@@ -524,7 +547,7 @@ const isLoadingSuggestions = computed(() => {
   width: 14px;
   height: 14px;
   border-radius: 3px;
-  border: 1px solid rgba(43, 11, 23, .18);
+  border: 1px solid rgba(14, 47, 49, .18);
   box-sizing: border-box;
 }
 
@@ -590,7 +613,7 @@ text.highlighted {
 }
 
 .text.highlighted>rect {
-  fill: rgba(159, 208, 240, .45);
+  fill: rgba(150, 186, 240, .7);
 }
 
 .superpose {

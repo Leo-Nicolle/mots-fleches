@@ -1,36 +1,50 @@
 <template>
-  <Layout :title="$t('login.title')" :alert="alert">
+  <Layout :title="showForgotPassword ? $t('forgot.title') : $t('login.title')" :alert="alert">
     <template #default>
+      <p class="auth-subtitle">{{ showForgotPassword ? $t("forgot.subtitle") : $t("login.subtitle") }}</p>
+
       <n-form-item :label="$t('login.email')" path="login">
-        <n-input role="login" type="text" placeholder="name@mail.com" v-model:value="email" />
+        <n-input role="login" type="text" placeholder="nom@exemple.fr" v-model:value="email" />
       </n-form-item>
-      <n-form-item v-if="!showForgotPassword" :label="$t('login.password')" path="password">
-        <n-input role="password" type="password" placeholder="password" v-model:value="password"></n-input>
-      </n-form-item>
-      <span v-if="!showForgotPassword" class="forgot-password" @click="onForgotPassword">
-        {{ $t("login.forgotPassword") }}
-      </span>
+
+      <template v-if="!showForgotPassword">
+        <n-form-item path="password">
+          <template #label>
+            <span class="auth-label-row">
+              {{ $t("login.password") }}
+              <button type="button" class="auth-link" @click="onForgotPassword">{{ $t("login.forgot") }}</button>
+            </span>
+          </template>
+          <n-input role="password" type="password" placeholder="" v-model:value="password"></n-input>
+        </n-form-item>
+      </template>
       <div v-if="showForgotPassword" ref="turnstileRef"></div>
     </template>
+
     <template #footer>
       <template v-if="!showForgotPassword">
-        <n-button class="login-btn" type="primary" @click="emailLogin">{{
-          $t("login.login")
-          }}</n-button>
-        <n-button class="login-btn" type="info" @click="createAccount">{{
-          $t("login.register")
-          }}</n-button>
-        <n-button class="login-btn" type="primary" @click="localMode">{{
-          $t("login.localMode")
-          }}</n-button>
+        <button type="button" class="mf-btn mf-btn--primary auth-primary login-btn" @click="emailLogin">
+          {{ $t("buttons.login") }}
+        </button>
+        <p class="auth-alt">
+          {{ $t("login.noAccount") }}
+          <button type="button" class="auth-link" @click="createAccount">{{ $t("login.createAccount") }}</button>
+        </p>
+        <div class="auth-divider" aria-hidden="true">
+          <span></span>{{ $t("login.or") }}<span></span>
+        </div>
+        <div class="auth-local">
+          <button type="button" class="mf-btn" @click="localMode">{{ $t("login.localMode") }}</button>
+          <span class="auth-local-hint">{{ $t("login.localModeHint") }}</span>
+        </div>
       </template>
       <template v-else>
-        <n-button class="login-btn" type="info" @click="showForgotPassword = false">{{
-          $t("register.cancel")
-          }}</n-button>
-        <n-button class="login-btn" type="primary" :disabled="!canSendResetLink" @click="sendResetLink">{{
-          $t("login.sendResetLink")
-          }}</n-button>
+        <button type="button" class="mf-btn mf-btn--primary auth-primary" :disabled="!canSendResetLink" @click="sendResetLink">
+          {{ $t("forgot.send") }}
+        </button>
+        <p class="auth-alt">
+          <button type="button" class="auth-link" @click="showForgotPassword = false">{{ $t("forgot.back") }}</button>
+        </p>
       </template>
     </template>
   </Layout>
@@ -132,16 +146,3 @@ async function localMode() {
   redirect();
 }
 </script>
-
-<style>
-.forgot-password {
-  color: #888;
-  font-style: italic;
-  cursor: pointer;
-}
-
-.forgot-password:hover {
-  color: #000;
-  text-decoration: underline;
-}
-</style>

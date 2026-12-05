@@ -16,6 +16,11 @@ const SEO: Record<string, Seo> = {
     title: DEFAULT_TITLE,
     description: DEFAULT_DESCRIPTION,
   },
+  help: {
+    title: "Manuel d'utilisation — MotsFlex",
+    description:
+      "Comment utiliser MotsFlex : les cinq étapes d'une grille de mots fléchés, les raccourcis clavier, les suggestions, le remplissage par thème et l'export PDF.",
+  },
   changelog: {
     title: "Journal des modifications — MotsFlex",
     description:

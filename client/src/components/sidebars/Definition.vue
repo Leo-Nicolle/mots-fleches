@@ -17,22 +17,58 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, watch, watchEffect } from "vue";
+import { ref, onMounted, onBeforeUnmount, watch } from "vue";
 import { workerController } from "../../worker";
 
 import throttle from "lodash.throttle";
 import { Cell, Grid, Direction, GridStyle, Vec } from "grid";
-import { layoutDefinitionText } from "../../js/definitionLayout";
+import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
+import { appendToParagraph } from "../../js/definitionText";
 const props = defineProps<{
   grid: Grid;
   focus: Cell;
   dir: Direction;
   style: GridStyle;
+  /**
+   * Paragraph of the cell text (0 = top clue, 1 = bottom clue) a picked
+   * suggestion goes to. Without it, the suggestion is added to the whole text.
+   */
+  paragraph?: number;
+  /**
+   * Letters of the one word to search ('' for an empty cell). Without it,
+   * every word the cell's arrows point to in `dir` is searched.
+   */
+  letters?: string[];
 }>();
-const results = ref<{ title: string; texts: string[]; }[]>([]);
+const emit = defineEmits<{
+  /** the cell text changed */
+  (event: "update"): void;
+}>();
+const results = ref<{ title: string; user: string[]; dico: string[]; }[]>([]);
 const busy = ref(false);
 const error = ref('');
+/**
+ * The worker answers searches in order: `inFlight` holds the ids of the
+ * searches not answered yet, and only the answer to the latest one is shown,
+ * so a slow earlier answer can't replace newer results when switching fast.
+ */
+let lastId = 0;
+let latest = 0;
+const inFlight: number[] = [];
+function search(words: string[]) {
+  latest = ++lastId;
+  inFlight.push(latest);
+  workerController.searchDefinition(words);
+}
 function refreshGetDefinitions() {
+  latest = 0; // until a new search is sent, no answer is current
+  if (props.letters) {
+    if (!props.letters.length || props.letters.some((l) => !l)) {
+      return error.value = 'incomplete-word';
+    }
+    error.value = '';
+    return search([props.letters.join('')]);
+  }
   const arrows = props.focus.arrows;
   const vecs: Vec[] = [];
   if (props.dir === 'horizontal') {
@@ -82,7 +118,7 @@ function refreshGetDefinitions() {
     .map(c => c.text)
     .join(''));
 
-  workerController.searchDefinition(words);
+  search(words);
 }
 const throttledSearch = throttle(refreshGetDefinitions, 200);
 
@@ -90,14 +126,27 @@ function onSetDefinition(event: MouseEvent, text: string) {
   event.preventDefault();
   event.stopPropagation();
   const t = props.focus.text;
-  const combined = `${t}${t.length ? '\n' : ''}${text}`;
+  const combined = props.paragraph === undefined
+    ? `${t}${t.length ? '\n' : ''}${text}`
+    : appendToParagraph(t, props.paragraph, text);
   props.grid.setText(props.focus, layoutDefinitionText(combined, props.style));
+  emit("update");
+  const cell = props.focus;
+  relayoutWhenFontReady(cell, props.style, (t) => {
+    props.grid.setText(cell, t);
+    emit("update");
+  });
 }
 watch(() => [props.focus.x, props.focus.y, props.focus.arrows[0],
-props.focus.arrows[1], props.focus.arrows[2], props.dir], () => {
+props.focus.arrows[1], props.focus.arrows[2], props.dir, props.letters?.join('|')], () => {
   throttledSearch();
 });
-workerController.on("searchdefinition-result", (data) => {
+// the worker event's typing lists the results as separate arguments, but
+// they come as one array
+function onResult(...args: unknown[]) {
+  const data = args[0] as { title: string; text: string }[];
+  const id = inFlight.shift();
+  if (id !== latest) return;
   busy.value = false;
   results.value = data.map(({ title, text }) => {
     const texts = text.toLowerCase().split('\n');
@@ -123,7 +172,9 @@ workerController.on("searchdefinition-result", (data) => {
   if (!results.value.length) {
     error.value = 'no-definition';
   }
-});
+}
+workerController.on("searchdefinition-result", onResult);
+onBeforeUnmount(() => workerController.off("searchdefinition-result", onResult));
 
 onMounted(() => {
   throttledSearch();
@@ -141,7 +192,6 @@ onMounted(() => {
   gap: 5px;
   display: flex;
   flex-direction: column;
-  max-height: min(900px, calc(100vh - 200px));
   width: 100%;
 }
 

@@ -207,7 +207,7 @@ function stepLink(s: Step) {
 
 .editor-collab-line {
   font-size: 12px;
-  color: rgba(251, 245, 238, .7);
+  color: rgba(243, 247, 246, .7);
   white-space: nowrap;
 }
 

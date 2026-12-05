@@ -24,7 +24,7 @@ const style = ref<GridStyle>();
 const route = useRoute();
 const isCollab = ref(false);
 const collab = useCollab(route.params.id as string, grid, () => {
-  if (grid.value) workerController.run(toRaw(grid.value));
+  if (grid.value) workerController.analyze(toRaw(grid.value));
 });
 
 function onGridUpdate() {
@@ -38,6 +38,8 @@ function fetch() {
   return api
     .getGrid(route.params.id as string)
     .then((g) => {
+      // clue text must follow the arrows (split kept while the bottom clue is empty)
+      g?.coherentDefinitions();
       grid.value = g!;
       return api.getStyle(route.params.style as string || 'default');
     })

@@ -1,36 +1,45 @@
 <template>
-  <Layout v-if="styles.length || solutions.length || activeGroupId !== null"
-    :title="$t('nav.styles')" :subtitle="$t('list.stylesSubtitle')" :create-label="$t('buttons.newStyle')" :eltList="elements" :onCreate="activeGroupId === null ? createStyle : undefined"
+  <Layout
+    :title="$t('nav.styles')" :subtitle="$t('list.stylesSubtitle')" :create-label="$t('buttons.newStyle')"
+    :eltList="elements" :onCreate="activeGroupId === null ? createStyle : undefined"
     :onDelete="onDelete" :has-create-button="activeGroupId === null" :has-delete-button="activeGroupId === null"
-    :getLink="getLink" @select="(s) => (selected = s)">
+    :getLink="getLink" :labelOf="(s) => s.name" @select="(s) => (selected = s)">
     <template #filters>
-      <div class="mf-chips" role="group">
-        <button type="button" class="mf-chip" :aria-pressed="mode === 'style'" @click="mode = 'style'">{{ $t('nav.styles') }}</button>
-        <button type="button" class="mf-chip" :aria-pressed="mode === 'solution'" @click="mode = 'solution'">{{ $t('nav.solutions') }}</button>
+      <div class="mf-chips" role="group" :aria-label="$t('list.filter')">
+        <button v-for="f in filters" :key="f" type="button" class="mf-chip" :aria-pressed="mode === f" @click="mode = f">
+          {{ $t(`styles.filters.${f}`) }}
+        </button>
       </div>
     </template>
-    <template v-slot:left-panel>
+    <template v-if="api.mode === 'remote' && myGroups.length > 0" #toolbar>
       <GroupFilter
-        v-if="api.mode === 'remote' && myGroups.length > 0"
         v-model="activeGroupId"
         :groups="myGroups"
         :resource-label="$t('nav.styles')"
       />
     </template>
     <template v-slot:card-title="{ elt }">
-      <StyleModal v-model="(elt as GridStyle)" />
-      <h2>{{ elt.name ? elt.name : $t("buttons.newStyle") }}</h2>
+      <h2><RouterLink :to="getLink(elt)">{{ elt.name ? elt.name : $t("buttons.newStyle") }}</RouterLink></h2>
+      <StyleModal v-if="activeGroupId === null" v-model="(elt as GridStyle)" :usage="usageOf(elt)" />
     </template>
-    <template #card-body="{ i }">
+    <template #card-meta="{ elt }">
+      <div class="card-line">
+        <span class="mf-badge" :class="isSolutionStyle(elt) ? 'mf-badge--info' : ''">
+          {{ isSolutionStyle(elt) ? $t("styles.solutionPage") : $t("styles.gridPage") }}
+        </span>
+        <span>{{ usageOf(elt) }}</span>
+      </div>
+    </template>
+    <template #card-body="{ elt }">
       <div class="preview">
-        <span v-if="thumbnails[i]" v-html="thumbnails[i]"></span>
-        <img v-else src="/placeholder.png" />
+        <span v-if="thumbnails[allStyles.indexOf(elt)]" v-html="thumbnails[allStyles.indexOf(elt)]"></span>
+        <img v-else src="/placeholder.png" alt="" />
       </div>
     </template>
   </Layout>
   <Teleport to="#outside">
     <div>
-      <StyleThumbnail v-if="elements" :styles="elements" v-model="thumbnails" />
+      <StyleThumbnail v-if="allStyles.length" :styles="allStyles" v-model="thumbnails" />
     </div>
   </Teleport>
 </template>
@@ -46,7 +55,10 @@ import GroupFilter from "../components/GroupFilter.vue";
 import { api } from "../api";
 import { v4 as uuid } from "uuid";
 import { postEvent } from "../js/telemetry";
-import type { GroupSummary } from "database";
+import type { Book, GroupSummary } from "database";
+import { RouterLink } from "vue-router";
+import { useI18n } from "vue-i18n";
+import { styleUsage } from "../js/styleUsage";
 /**
  * View to display all styles in a grid layout
  */
@@ -58,13 +70,22 @@ const myGroups = ref<GroupSummary[]>([]);
 const activeGroupId = ref<number | null>(null);
 const selected = ref<GridStyle[]>([]);
 const thumbnails = ref<string[]>([]);
-const mode = ref<'style' | 'solution'>('style');
+const filters = ['all', 'style', 'solution'] as const;
+const mode = ref<(typeof filters)[number]>('all');
+const allStyles = computed<(GridStyle | SolutionStyle)[]>(() =>
+  activeGroupId.value !== null
+    ? [...groupStyles.value, ...groupSolutions.value]
+    : [...styles.value, ...solutions.value]
+);
 const elements = computed(() => {
-  if (activeGroupId.value !== null) {
-    return mode.value === 'style' ? groupStyles.value : groupSolutions.value;
-  }
-  return mode.value === 'style' ? styles.value : solutions.value;
+  if (mode.value === 'all') return allStyles.value;
+  return allStyles.value.filter((s) => isSolutionStyle(s) === (mode.value === 'solution'));
 });
+const books = ref<Book[]>([]);
+const { t } = useI18n();
+function usageOf(style: GridStyle | SolutionStyle) {
+  return styleUsage(style.id, books.value, t);
+}
 
 async function fetchMyGroups() {
   if (api.mode !== "remote") return;
@@ -119,7 +140,7 @@ function fetch() {
     });
 }
 function onDelete() {
-  postEvent(mode.value === 'solution' ? 'delete-solution-style' : 'delete-style');
+  postEvent(selected.value.some((s) => isSolutionStyle(s)) ? 'delete-solution-style' : 'delete-style');
   return api.deleteStyles(selected.value.map((style) => style.id)).then(() => fetch());
 }
 function getLink(style: GridStyle | SolutionStyle) {
@@ -131,42 +152,29 @@ function getLink(style: GridStyle | SolutionStyle) {
 }
 
 function createStyle() {
-  postEvent(mode.value === 'solution' ? 'create-solution-style' : 'create-style');
-  const newStyle = structuredClone(mode.value === 'style'
-    ? defaultStyles
-    : defaultSolutionStyle);
+  const solution = mode.value === 'solution';
+  postEvent(solution ? 'create-solution-style' : 'create-style');
+  const newStyle = structuredClone(solution ? defaultSolutionStyle : defaultStyles);
   newStyle.id = uuid();
-  newStyle.name = mode.value === 'style' ? 'New Style' : 'New Solution Style';
+  newStyle.name = solution ? t('styles.newSolutionName') : t('styles.newName');
   return api.db.pushStyle(newStyle).then(() => fetch());
 }
 onMounted(async () => {
   await fetchMyGroups();
   fetch();
+  api.db.getBooks().then((bs) => (books.value = bs)).catch(() => undefined);
 });
 </script>
 
 <style scoped>
-.card-body {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  align-content: space-around;
-  justify-content: space-around;
-}
-
 .preview {
   width: 170px;
-  height: 170px;
+  height: 150px;
   max-width: 170px;
-  max-height: 170px;
+  max-height: 150px;
   overflow: hidden;
-}
-
-.card-body>pre {
-  padding: 0;
-  margin: 0;
-  overflow: hidden;
-  max-height: 275px;
-  max-width: 295px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 </style>

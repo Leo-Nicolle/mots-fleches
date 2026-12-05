@@ -15,19 +15,19 @@ export const themeOverrides: GlobalThemeOverrides = {
     primaryColorSuppl: colors.primaryHover,
 
     infoColor: colors.info,
-    infoColorHover: "#24709F",
-    infoColorPressed: "#164A6D",
-    infoColorSuppl: "#24709F",
+    infoColorHover: "#355E9E",
+    infoColorPressed: "#223F6B",
+    infoColorSuppl: "#355E9E",
 
     successColor: colors.ok,
     successColorHover: "#279448",
     successColorPressed: "#18622E",
     successColorSuppl: "#279448",
 
-    warningColor: colors.onAccent,
-    warningColorHover: "#9A5310",
-    warningColorPressed: "#653508",
-    warningColorSuppl: "#9A5310",
+    warningColor: "#8E1240",
+    warningColorHover: "#A3164C",
+    warningColorPressed: "#6E0E32",
+    warningColorSuppl: "#A3164C",
 
     errorColor: colors.error,
     errorColorHover: colors.errorHover,
@@ -48,8 +48,8 @@ export const themeOverrides: GlobalThemeOverrides = {
     tableColor: colors.surface,
     inputColor: colors.surface,
     actionColor: colors.paper,
-    hoverColor: "rgba(43,11,23,.06)",
-    pressedColor: "rgba(43,11,23,.10)",
+    hoverColor: "rgba(14,47,49,.06)",
+    pressedColor: "rgba(14,47,49,.10)",
 
     borderColor: colors.lineStrong,
     dividerColor: colors.line,
@@ -84,9 +84,9 @@ export const themeOverrides: GlobalThemeOverrides = {
     colorChecked: colors.primary,
   },
   Breadcrumb: {
-    itemTextColor: "rgba(251,245,238,.7)",
+    itemTextColor: "rgba(243,247,246,.7)",
     itemTextColorHover: colors.paper,
     itemTextColorActive: colors.paper,
-    separatorColor: "rgba(251,245,238,.5)",
+    separatorColor: "rgba(243,247,246,.5)",
   },
 };

@@ -1,98 +1,69 @@
 <template>
-  <n-button v-if="mode === 'icon'" circle @click="show">
-    <n-icon>
+  <button v-if="mode === 'icon'" type="button" class="mf-icon-btn"
+    :aria-label="$t('bookOptions.openFor', { title: book?.title || $t('buttons.newBook') })" @click="show">
+    <n-icon size="18">
       <SettingsOutline />
     </n-icon>
-  </n-button>
-  <n-button v-else round @click="show">
-    {{ $t("forms.options") }}
-  </n-button>
-  <n-modal v-if="book" class="bookmodal" v-model:show="visible" preset="dialog" title="Book" :show-icon="false">
-    <template #header>
-      <div>{{ $t("modals.bookTitle") }}</div>
+  </button>
+  <button v-else type="button" class="mf-btn mf-btn--lg book-rename" @click="show">
+    <n-icon size="17">
+      <PencilOutline />
+    </n-icon>
+    {{ $t("bookOptions.rename") }}
+  </button>
+  <MfDialog v-if="book" v-model:show="visible" :title="$t('bookOptions.title')">
+    <form id="book-form" class="book-form" @submit.prevent="save">
+      <div class="mf-field">
+        <label class="mf-label" for="bk-title">{{ $t("forms.title") }}</label>
+        <input id="bk-title" v-model="draft.title" class="mf-input" type="text" :placeholder="$t('buttons.newBook')" />
+      </div>
+      <div class="mf-field">
+        <label class="mf-label" for="bk-comment">{{ $t("forms.comment") }}</label>
+        <textarea id="bk-comment" v-model="draft.comment" class="mf-textarea" rows="3"
+          :placeholder="$t('gridOptions.commentPlaceholder')"></textarea>
+      </div>
+      <div v-if="api.mode === 'remote' && myGroups.length > 0" class="mf-field">
+        <label class="mf-label" for="bk-group">{{ $t("groups.share") }}</label>
+        <select id="bk-group" class="mf-select" :value="sharedGroupId ?? ''" :disabled="sharingLoading"
+          @change="(e) => onShareChange((e.target as HTMLSelectElement).value ? Number((e.target as HTMLSelectElement).value) : null)">
+          <option value="">{{ $t("groups.notShared") }}</option>
+          <option v-for="g in myGroups" :key="g.id" :value="g.id">{{ g.name }}</option>
+        </select>
+      </div>
+    </form>
+    <template #footer>
+      <button type="button" class="mf-btn" @click="visible = false">{{ $t("buttons.cancel") }}</button>
+      <button type="submit" form="book-form" class="mf-btn mf-btn--primary">{{ $t("bookOptions.save") }}</button>
     </template>
-    <div class="modalbody">
-      <n-form label-placement="top">
-        <n-form-item :label="$t('forms.title')" path="book.title">
-          <n-input v-model:value="book.title" />
-        </n-form-item>
-        <n-form-item :label="$t('forms.styles')" path="book.styles">
-          <n-select v-model:value="book.style" :options="styles" :loading="loading" :defaultValue="book.style"
-            filterable />
-        </n-form-item>
-        <n-form-item :label="$t('forms.solutionStyles')" path="book.solutionStyle">
-          <n-select v-model:value="book.solutionStyle" :options="solutionStyles" :loading="loading"
-            :defaultValue="book.solutionStyle" filterable />
-        </n-form-item>
-        <n-form-item :label="$t('forms.comment')" path="book.comment">
-          <n-input type="textarea" v-model:value="book.comment" placeholder="comment" :autosize="{
-            minRows: 3,
-            maxRows: 10
-          }" />
-        </n-form-item>
-        <n-form-item v-if="api.mode === 'remote' && myGroups.length > 0" :label="$t('groups.share')">
-          <n-select
-            :value="sharedGroupId"
-            :options="groupOptions"
-            :loading="sharingLoading"
-            clearable
-            :placeholder="$t('groups.notShared')"
-            @update:value="onShareChange"
-          />
-        </n-form-item>
-      </n-form>
-    </div>
-    <template #action>
-      <n-button type="primary" @click="save()">Ok</n-button>
-    </template>
-  </n-modal>
+  </MfDialog>
 </template>
 
 <script setup lang="ts">
 import { Book } from 'database';
 import type { GroupSummary } from 'database';
-import { SettingsOutline } from '@vicons/ionicons5';
+import { SettingsOutline, PencilOutline } from '@vicons/ionicons5';
 import { api } from '../../api';
-import { isSolutionStyle } from "grid";
-import { ref, toRaw, computed } from "vue";
-import { SelectOption } from 'naive-ui';
+import { ref, toRaw } from "vue";
+import MfDialog from "./MfDialog.vue";
+
+/**
+ * Title, comment and sharing of a book. Its styles are set on the book page.
+ */
 const book = defineModel({
   type: Object as () => Book,
   default: null
 });
-const props = withDefaults(defineProps<{
-  mode: 'icon' | 'text';
+withDefaults(defineProps<{
+  mode?: 'icon' | 'text';
 }>(), {
   mode: 'text'
 });
-const styles = ref<any[]>([]);
-const solutionStyles = ref<any[]>([]);
 const emit = defineEmits(['update']);
 const visible = ref(false);
-const loading = ref(false);
+const draft = ref({ title: "", comment: "" });
 const myGroups = ref<GroupSummary[]>([]);
 const sharedGroupId = ref<number | null>(null);
 const sharingLoading = ref(false);
-const groupOptions = computed(() => myGroups.value.map((g) => ({ label: g.name, value: g.id })));
-
-function fetch() {
-  loading.value = true;
-  const styleOptions: SelectOption[] = [];
-  const solutionOptions: SelectOption[] = [];
-  return api.db.getStyles().then((data) => {
-    data.forEach(style => {
-      const { id: value, name: label } = style;
-      if (isSolutionStyle(style)) {
-        solutionOptions.push({ value, label });
-      } else {
-        styleOptions.push({ value, label });
-      }
-    });
-    styles.value = styleOptions;
-    solutionStyles.value = solutionOptions;
-    loading.value = false;
-  });
-}
 
 async function loadSharing() {
   if (api.mode !== 'remote' || !book.value) return;
@@ -126,15 +97,16 @@ async function onShareChange(groupId: number | null) {
 }
 
 function show() {
-  return fetch()
-    .then(() => {
-      loadSharing();
-      visible.value = true;
-    });
+  if (!book.value) return;
+  draft.value = { title: book.value.title, comment: book.value.comment };
+  loadSharing();
+  visible.value = true;
 }
 
 function save() {
   if (!book.value) return;
+  book.value.title = draft.value.title;
+  book.value.comment = draft.value.comment;
   api.db.pushBook(toRaw(book.value)).then(() => {
     visible.value = false;
     emit('update');
@@ -142,45 +114,10 @@ function save() {
 }
 </script>
 
-<style>
-.n-dialog.n-modal.bookmodal {
-  width: unset;
-}
-
-.modalbody {
+<style scoped>
+.book-form {
   display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100%;
-  width: 100%;
-}
-
-/* make modalbody min width 400px on small screens */
-@media (max-width: 400px) {
-  .modalbody {
-    min-width: 400px;
-  }
-}
-
-/* make modalbody min width 600px on big screens */
-@media (min-width: 600px) {
-  .modalbody {
-    min-width: 600px;
-  }
-}
-
-.modalbody>form {
-  min-width: 100%;
-}
-
-.exporter {
-  max-width: 400px;
-  max-height: 400px;
-  overflow: hidden;
-}
-
-
-.rightpanel>.scroll {
-  max-height: 400px;
+  flex-direction: column;
+  gap: 18px;
 }
 </style>

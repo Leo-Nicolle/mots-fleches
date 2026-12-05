@@ -20,7 +20,8 @@
 
   <!-- Par thème -->
   <Theme v-if="fillMode === 'theme'" ref="themeRef" :grid="grid" :focus="focus" :dir="dir"
-    @place="emit('update')" @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)" />
+    @place="emit('update')" @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)"
+    @finish-manual="emit('update:fillMode', 'heatmap')" />
 
   <!-- Grille vide -->
   <template v-else-if="progress.letters === 0 && !hasFocus">
@@ -33,7 +34,8 @@
         <span class="option-title">{{ $t("fill.startTheme") }}</span>
         <span class="option-desc">{{ $t("fill.startThemeDesc") }}</span>
       </button>
-      <button v-if="longest" type="button" class="option" @click="emit('focus', longest.bounds.cells[0], longest.dir)">
+      <button v-if="longest" type="button" class="option" v-on="hoverOn([slotMention(longest.bounds, longest.dir)])"
+        @click="emit('focus', longest.bounds.cells[0], longest.dir)">
         <span class="option-title">{{ $t("fill.startLongest", { slot: slotLabel(longest.bounds, longest.dir) }) }}</span>
         <span class="option-desc">{{ $t("fill.startLongestDesc", { n: longest.bounds.length }) }}</span>
       </button>
@@ -57,11 +59,16 @@
   <p v-else-if="!bounds" class="step-empty">{{ $t("fill.pickCell") }}</p>
 
   <!-- Colonne bloquée -->
-  <BlockedSlot v-else-if="blocked" :grid="grid" :bounds="bounds" :dir="dir" :cell-probas="cellProbas"
+  <BlockedSlot v-else-if="blocked" :grid="grid" :blocked="blocked" :analysis="analysis"
     @solve="completeAll" @focus="(c, d) => emit('focus', c, d)" @definition="(c) => emit('definition', c)" />
 
   <!-- À la main -->
   <template v-else>
+    <button v-if="otherBlocked" type="button" class="callout callout--error blocked-elsewhere"
+      v-on="hoverOn([slotMention(otherBlocked!.bounds, otherBlocked!.dir)])" @click="emit('focus', otherBlocked.bounds.cells[0], otherBlocked.dir)">
+      <span class="step-title">{{ $t("fill.blockedElsewhere", { slot: slotLabel(otherBlocked.bounds, otherBlocked.dir) }) }}</span>
+      <span class="step-note">{{ $t("fill.blockedElsewhereHint") }}</span>
+    </button>
     <section class="step-section" :aria-label="$t('fill.currentWord')">
       <div class="step-row">
         <span class="step-title">{{ slotLabel(bounds, dir) }}</span>
@@ -77,7 +84,7 @@
         <span aria-hidden="true" class="imposed-swatch"></span>
         <span>
           <template v-for="(w, i) in imposers" :key="i">
-            {{ $t("fill.imposedBy", { letter: w.letter }) }} <b>{{ w.word }}</b>{{ i < imposers.length - 1 ? ", " : "" }}
+            {{ $t("fill.imposedBy", { letter: w.letter }) }} <MentionLink :targets="[w.mention]"><b>{{ w.word }}</b></MentionLink>{{ i < imposers.length - 1 ? ", " : "" }}
           </template>
         </span>
       </p>
@@ -101,16 +108,22 @@
 
     <section class="step-section candidates" :aria-label="$t('fill.candidates')">
       <div class="step-row">
-        <span class="step-title">{{ $t("fill.possibleWords", { n: candidates.length }, candidates.length) }}</span>
+        <span class="step-title">{{ $t("fill.possibleWords", { n: candidateTotal }, candidateTotal) }}</span>
         <span class="step-note">{{ $t("fill.hoverPreview") }}</span>
       </div>
       <p v-if="loading" class="step-empty">{{ $t("fill.searching") }}</p>
       <p v-else-if="!candidates.length" class="step-empty">{{ $t("fill.noCandidates") }}</p>
       <div v-else class="word-list" @mouseleave="emit('hover', '')">
-        <button v-for="w in shown" :key="w" type="button" class="word-row" @mouseenter="emit('hover', w)"
-          @focus="emit('hover', w)" @blur="emit('hover', '')" @click="emit('place', w)">
-          <span class="word-row-word">{{ w }}</span>
-        </button>
+        <div v-for="w in shown" :key="w" class="word-line">
+          <button type="button" class="word-row" @mouseenter="emit('hover', w)"
+            @focus="emit('hover', w)" @blur="emit('hover', '')" @click="emit('place', w)">
+            <span class="word-row-word">{{ w }}</span>
+          </button>
+          <MentionLink v-if="placedWords.has(fold(w))" class="word-row-meta word-row-dup"
+            :targets="[placedWords.get(fold(w))!.mention]" @mouseenter="emit('hover', '')">
+            {{ $t("fill.alreadyInGrid", { where: placedWords.get(fold(w))!.label }) }}
+          </MentionLink>
+        </div>
       </div>
       <button v-if="candidates.length > shown.length" type="button" class="link-btn" @click="limit += PAGE">
         {{ $t("fill.seeMore", { n: candidates.length - shown.length }) }}
@@ -127,13 +140,16 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Grid, nullCell } from "grid";
-import type { Bounds, Cell, CellProba, Direction } from "grid";
+import type { Bounds, Cell, Direction } from "grid";
 import Theme from "../sidebars/Theme.vue";
 import BlockedSlot from "./BlockedSlot.vue";
+import MentionLink from "./MentionLink.vue";
+import { slotMention, useMentions, type Mention } from "../../js/mentions";
 import type { Method, Ordering, Step } from "../../types";
 import type { GridProgress } from "../../js/gridProgress";
 import { gridSlots } from "../../js/gridProgress";
-import { cellName, crossingBounds, deadCells, slotIndex } from "../../js/slots";
+import { blockedSlotAt, blockedSlots, cellName, crossingBounds, slotIndex } from "../../js/slots";
+import type { HandAnalysis } from "../../worker/utils/hand";
 import "./steps.css";
 
 const PAGE = 8;
@@ -144,7 +160,7 @@ const props = defineProps<{
   fillMode: "heatmap" | "theme";
   method: Method;
   ordering: Ordering;
-  cellProbas: CellProba[][];
+  analysis: HandAnalysis | null;
   searchResult: string[];
   loading: boolean;
   progress: GridProgress;
@@ -164,6 +180,7 @@ const emit = defineEmits<{
   (event: "recommend", value: { x: number; y: number }[]): void;
 }>();
 const { t } = useI18n();
+const { hoverOn } = useMentions();
 const themeRef = ref<InstanceType<typeof Theme> | null>(null);
 const limit = ref(PAGE);
 
@@ -173,7 +190,10 @@ const bounds = computed<Bounds | null>(() => {
   const b = props.grid.getBounds(props.focus, props.dir);
   return b && b.length >= 2 ? b : null;
 });
-const blocked = computed(() => !!bounds.value && deadCells(props.cellProbas, bounds.value).length > 0);
+const allBlocked = computed(() => blockedSlots(props.grid, props.analysis));
+const blocked = computed(() => blockedSlotAt(allBlocked.value, bounds.value, props.dir));
+/** A blocked slot elsewhere in the grid, to point at from the normal panel. */
+const otherBlocked = computed(() => (blocked.value ? null : allBlocked.value[0] ?? null));
 
 function slotLabel(b: Bounds, dir: Direction) {
   return t(dir === "vertical" ? "fill.column" : "fill.row", { n: slotIndex(b, dir) });
@@ -193,9 +213,13 @@ const imposers = computed(() => {
     .map((c) => {
       const b = completeCrossing(c);
       if (!b) return null;
-      return { letter: c.text, word: b.cells.map((x) => x.text).join("") };
+      return {
+        letter: c.text,
+        word: b.cells.map((x) => x.text).join(""),
+        mention: slotMention(b, Grid.perpendicular(props.dir)),
+      };
     })
-    .filter((x): x is { letter: string; word: string } => !!x)
+    .filter((x): x is { letter: string; word: string; mention: Mention } => !!x)
     .slice(0, 3);
 });
 
@@ -204,14 +228,16 @@ const longest = computed(() =>
 );
 
 const candidates = computed<string[]>(() => {
-  const p = props.focus;
   let words: string[];
   if (props.method === "simple") {
     words = [...props.searchResult];
   } else {
-    // bestWordsH/V are added by the worker on top of CellProba.
-    const cp = props.cellProbas?.[p.y]?.[p.x] as (CellProba & { bestWordsH?: string[]; bestWordsV?: string[] }) | undefined;
-    words = cp ? [...((props.dir === "horizontal" ? cp.bestWordsH : cp.bestWordsV) || [])] : [];
+    // AC-3 ranked words, only once the worker answered for this very slot.
+    const s = props.analysis?.suggestions;
+    const b = bounds.value;
+    const slot = s && props.analysis!.slots[s.slotId];
+    const same = !!slot && !!b && slot.direction === props.dir && Grid.equal(slot.start, b.start);
+    words = same ? [...s!.words] : [];
   }
   if (props.ordering === "alpha") words.sort((a, b) => a.localeCompare(b));
   else if (props.ordering === "inverse-alpha") words.sort((a, b) => b.localeCompare(a));
@@ -219,6 +245,28 @@ const candidates = computed<string[]>(() => {
   return words;
 });
 const shown = computed(() => candidates.value.slice(0, limit.value));
+
+function fold(w: string) {
+  return w.normalize("NFD").replace(/\p{M}/gu, "").replace(/[^\p{L}]/gu, "").toLowerCase();
+}
+/** Complete words already in the grid (outside the focused slot), folded → location. */
+const placedWords = computed(() => {
+  const out = new Map<string, { label: string; mention: Mention }>();
+  const b = bounds.value;
+  for (const { bounds: sb, dir } of gridSlots(props.grid)) {
+    if (b && dir === props.dir && Grid.equal(sb.start, b.start)) continue;
+    if (!sb.cells.every((c) => c.text)) continue;
+    const word = fold(sb.cells.map((c) => c.text).join(""));
+    if (!out.has(word)) out.set(word, { label: slotLabel(sb, dir), mention: slotMention(sb, dir) });
+  }
+  return out;
+});
+/** AC-3 ranks a capped list; the count shown is the whole domain. */
+const candidateTotal = computed(() =>
+  props.method === "accurate" && candidates.value.length
+    ? Math.max(candidates.value.length, props.analysis?.suggestions?.total ?? 0)
+    : candidates.value.length
+);
 watch(() => [props.focus.x, props.focus.y, props.dir], () => (limit.value = PAGE));
 
 const orderings = computed<Ordering[]>(() =>
@@ -255,6 +303,36 @@ defineExpose({ completeAll });
 }
 
 .candidates {
+  gap: 4px;
+}
+
+.word-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.word-line .word-row {
+  flex: 1;
+}
+
+.word-line .word-row-dup {
+  flex: 0 1 auto;
+  padding: 4px 8px 4px 0;
+}
+
+.word-row-dup {
+  color: var(--mf-error);
+  font-style: italic;
+}
+
+.blocked-elsewhere {
+  font: inherit;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
 </style>

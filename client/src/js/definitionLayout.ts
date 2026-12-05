@@ -1,4 +1,5 @@
 import { cellWidth, GridStyle, normalizeDefinitionText } from "grid";
+import type { Cell } from "grid";
 import { definitionFontSize } from "../components/svg-renderer/utils";
 import preferences from "./preferences";
 
@@ -59,6 +60,46 @@ export function wrapParagraph(paragraph: string, ctx: CanvasRenderingContext2D, 
   return lines.join("\n");
 }
 
+/** CSS font of a definition cell's text, as drawn by Grid.vue */
+export function definitionFont(style: GridStyle, fontSizePx: number): string {
+  const family = style.definition.family;
+  // a single family name is quoted (digits or symbols would break the shorthand)
+  const fam = /[,"']/.test(family) ? family : `"${family}"`;
+  return `${style.definition.weight} ${fontSizePx}px ${fam}`;
+}
+
+/**
+ * Whether the definition font is loaded for `text`. Until it is, the canvas
+ * measures with a fallback font, which is narrower than Roboto (e.g.
+ * "capitale de": 58px instead of 67px at 13.5px), so lines that overflow the
+ * cell would look like they fit.
+ */
+export function isDefinitionFontReady(style: GridStyle, text: string, zoom = 1): boolean {
+  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+  if (!fonts || typeof fonts.check !== "function") return true;
+  return fonts.check(definitionFont(style, definitionFontSize(style, zoom)), text || "a");
+}
+
+/**
+ * Call after writing a definition cell's text with layoutDefinitionText: if
+ * the font wasn't loaded yet, lays the cell's text out again once it is and
+ * hands the result to `apply` (only when it changed).
+ */
+export function relayoutWhenFontReady(
+  cell: Cell,
+  style: GridStyle,
+  apply: (text: string) => void,
+  zoom = 1
+): Promise<void> {
+  if (!preferences.get("editing.autoLayoutDefinitions")) return Promise.resolve();
+  if (isDefinitionFontReady(style, cell.text, zoom)) return Promise.resolve();
+  const font = definitionFont(style, definitionFontSize(style, zoom));
+  return document.fonts.load(font, cell.text || "a").then(() => {
+    const text = layoutDefinitionText(cell.text, style, zoom);
+    if (text !== cell.text) apply(text);
+  });
+}
+
 /**
  * Recomputes line wrapping for a definition cell's text so it fits the
  * cell's width, without touching the user's own line breaks: the existing
@@ -73,8 +114,9 @@ export function autoLayoutDefinitionText(
   zoom: number
 ): string {
   const ctx = getMeasureCtx();
-  ctx.font = `${style.definition.weight} ${fontSizePx}px ${style.definition.family}`;
-  const maxWidth = cellWidth(style) * zoom;
+  ctx.font = definitionFont(style, fontSizePx);
+  // the grid lines are drawn over the cell edges: keep the text inside them
+  const maxWidth = (cellWidth(style) - style.grid.borderSize) * zoom;
   return text
     .split("\n\n")
     .map((half) => half.split("\n").map((p) => wrapParagraph(p, ctx, maxWidth)).join("\n"))

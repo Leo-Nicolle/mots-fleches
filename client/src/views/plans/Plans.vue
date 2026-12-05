@@ -1,8 +1,7 @@
 <template>
   <div class="container">
-    <h1>
-      {{ $t("plans.title") }}
-    </h1>
+    <h1>{{ $t("plans.title") }}</h1>
+    <p class="plans-subtitle">{{ $t("plans.subtitle") }}</p>
     <div class="billing-toggle">
       <n-button :type="!isYearly ? 'primary' : 'default'" @click="isYearly = false" size="large">
         {{ $t("plans.billing.monthly") }}
@@ -17,14 +16,17 @@
       <!-- Free Plan -->
       <n-card class="plan-card" :bordered="selectedPlan === 'free'" @click="selectPlan('free')">
         <template #header>
-          <h2>Free</h2>
+          <div class="plan-head">
+            <h2>{{ $t("plans.freeTitle") }}</h2>
+            <span class="plan-badge">{{ $t("plans.current") }}</span>
+          </div>
         </template>
 
-        <p class="price">Free</p>
+        <p class="price">{{ $t("plans.freePrice") }}</p>
 
         <ul class="features">
-          <li>No server capabilities</li>
-          <li>Everything is saved locally</li>
+          <li>{{ $t("plans.freeLocal") }}</li>
+          <li>{{ $t("plans.freeNoServer") }}</li>
         </ul>
 
         <template #footer>
@@ -41,21 +43,13 @@
           <h2>{{ plan.name }}</h2>
         </template>
 
-        <p class="price">{{ formatPrice(plan.price, plan.currency) }}</p>
+        <p class="price">{{ formatPrice(plan.price, plan.currency) }} <span class="per">{{ $t("plans.perMonth") }}</span></p>
 
         <ul class="features">
-          <li>
-            {{ $t("plans.limits.grids") }}: {{ plan.limits.grids }}
-          </li>
-          <li>
-            {{ $t("plans.limits.custom_words") }}: {{ plan.limits.custom_words }}
-          </li>
-          <li>
-            {{ $t("plans.limits.word_lists") }}: {{ plan.limits.word_lists }}
-          </li>
-          <li>
-            {{ $t("plans.limits.max_list_size") }}: {{ plan.limits.max_list_size }}
-          </li>
+          <li>{{ plan.limits.grids }} {{ $t("plans.limits.grids") }}</li>
+          <li>{{ plan.limits.custom_words }} {{ $t("plans.limits.custom_words") }}</li>
+          <li>{{ plan.limits.word_lists }} {{ $t("plans.limits.word_lists") }}</li>
+          <li>{{ plan.limits.max_list_size }} {{ $t("plans.limits.max_list_size") }}</li>
         </ul>
 
         <template #footer>
@@ -149,6 +143,37 @@ const confirmPlan = (plan: Plan) => {
 
 h2 {
   margin-bottom: 0;
+}
+
+.plans-subtitle {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: var(--mf-ink-2);
+}
+
+.plan-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.plan-badge {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line-strong);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+}
+
+.per {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--mf-ink-2);
 }
 
 

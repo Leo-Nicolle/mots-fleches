@@ -3,15 +3,33 @@
     <template v-slot:body>
       <div class="groups-container">
         <div class="groups-header">
-          <h1>{{ $t("groups.title") }}</h1>
-          <n-button type="primary" @click="showCreateModal = true">{{ $t("groups.create") }}</n-button>
+          <div>
+            <h1>{{ $t("groups.title") }}</h1>
+            <p class="groups-subtitle">{{ $t("groups.subtitle") }}</p>
+          </div>
+          <n-button v-if="!isLocal" type="primary" @click="showCreateModal = true">{{ $t("groups.create") }}</n-button>
         </div>
 
+        <!-- Not logged in -->
+        <section v-if="isLocal" class="groups-login">
+          <span class="groups-avatars" aria-hidden="true">
+            <span class="groups-avatar" style="background: var(--mf-accent); color: var(--mf-ink)">LN</span>
+            <span class="groups-avatar" style="background: var(--mf-magenta); color: #fff">MC</span>
+            <span class="groups-avatar groups-avatar--add">+</span>
+          </span>
+          <h2>{{ $t("groups.requiresAccount") }}</h2>
+          <p>{{ $t("groups.requiresAccountDesc") }}</p>
+          <div class="groups-login-actions">
+            <router-link to="/login" class="mf-btn mf-btn--primary">{{ $t("buttons.login") }}</router-link>
+            <router-link to="/register" class="mf-btn">{{ $t("login.createAccount") }}</router-link>
+          </div>
+        </section>
+
         <!-- Groups list -->
-        <div v-if="groups.length === 0" class="empty-state">
+        <div v-if="!isLocal && groups.length === 0" class="empty-state">
           <p>{{ $t("groups.empty") }}</p>
         </div>
-        <div v-else class="groups-list">
+        <div v-else-if="!isLocal" class="groups-list">
           <div
             v-for="group in groups"
             :key="group.id"
@@ -31,7 +49,7 @@
         </div>
 
         <!-- Group detail panel -->
-        <div v-if="selectedGroup" class="group-detail">
+        <div v-if="!isLocal && selectedGroup" class="group-detail">
           <div class="group-detail-header">
             <h2>{{ selectedGroup.name }}</h2>
             <div class="group-detail-actions">
@@ -166,6 +184,8 @@ import type { GroupSummary, GroupDetail } from "database";
 
 const { t } = useI18n();
 
+const isLocal = computed(() => api.mode !== "remote");
+
 const groups = ref<GroupSummary[]>([]);
 const selectedGroup = ref<GroupSummary | null>(null);
 const groupDetail = ref<GroupDetail | null>(null);
@@ -290,6 +310,7 @@ const updateMemberRole = async (userId: number, role: string) => {
 };
 
 onMounted(async () => {
+  if (api.mode !== "remote") return;
   const { data } = await api.remote.fetcher.get("/me");
   currentUserId.value = data.id;
   await fetchGroups();
@@ -314,6 +335,73 @@ onMounted(async () => {
 
 .groups-header h1 {
   margin: 0;
+}
+
+.groups-subtitle {
+  margin: 6px 0 0;
+  font-size: 15px;
+  color: var(--mf-ink-2);
+}
+
+.groups-login {
+  border: 1.5px dashed var(--mf-line-strong);
+  border-radius: 16px;
+  padding: 56px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  text-align: center;
+  background: rgba(255, 255, 255, .55);
+}
+
+.groups-login h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.groups-login p {
+  margin: 0;
+  max-width: 520px;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--mf-ink-2);
+}
+
+.groups-avatars {
+  display: flex;
+}
+
+.groups-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px var(--mf-paper);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  margin-left: -10px;
+}
+
+.groups-avatar:first-child {
+  margin-left: 0;
+}
+
+.groups-avatar--add {
+  background: var(--mf-surface);
+  border: 1.5px dashed var(--mf-line-strong);
+  box-sizing: border-box;
+  color: var(--mf-ink-2);
+}
+
+.groups-login-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 6px;
 }
 
 .empty-state {

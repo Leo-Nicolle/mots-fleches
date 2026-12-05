@@ -103,6 +103,7 @@ const mainLinks = [
   { to: "/grids", label: "nav.grids" },
   { to: "/books", label: "nav.books" },
   { to: "/styles", label: "nav.styles" },
+  { to: "/words", label: "nav.words" },
 ];
 function isActive(to: string) {
   if (to === "/grids") return route.path === "/grids" || route.path.startsWith("/grid/");
@@ -163,50 +164,6 @@ function getNavChildren() {
         h(
           RouterLink,
           {
-            to: "/books",
-          },
-          { default: () => i18n.global.t("nav.books") }
-        ),
-      key: "go-to-books",
-    },
-    {
-      label: () =>
-        h(
-          RouterLink,
-          {
-            to: "/grids",
-          },
-          { default: () => i18n.global.t("nav.grids") }
-        ),
-      key: "go-to-grids",
-    },
-    {
-      label: () =>
-        h(
-          RouterLink,
-          {
-            to: "/styles",
-          },
-          { default: () => i18n.global.t("nav.styles") }
-        ),
-      key: "go-to-styles",
-    },
-    {
-      label: () =>
-        h(
-          RouterLink,
-          {
-            to: "/words",
-          },
-          { default: () => i18n.global.t("nav.words") }
-        ),
-      key: "go-to-words",
-    },
-    {
-      label: () =>
-        h(
-          RouterLink,
-          {
             to: "/fonts",
           },
           { default: () => i18n.global.t("nav.fonts") }
@@ -218,11 +175,11 @@ function getNavChildren() {
         h(
           RouterLink,
           {
-            to: "/",
+            to: "/help",
           },
-          { default: () => i18n.global.t("nav.about") }
+          { default: () => i18n.global.t("nav.manual") }
         ),
-      key: "go-to-about",
+      key: "go-to-help",
     },
     {
       label: () =>

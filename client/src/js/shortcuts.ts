@@ -1,6 +1,8 @@
 export type ShortcutId =
   | "toggleDefinition"
   | "exitDefinition"
+  | "nextDefinition"
+  | "prevDefinition"
   | "verticalSplit"
   | "horizontalSplit"
   | "switchMethod"
@@ -20,6 +22,10 @@ export function matches(evt: KeyboardEvent, id: ShortcutId): boolean {
       return key === "Escape";
     case "exitDefinition":
       return ctrl && key === "Enter";
+    case "nextDefinition":
+      return ctrl && !evt.shiftKey && key === "Enter";
+    case "prevDefinition":
+      return ctrl && evt.shiftKey && key === "Enter";
     case "verticalSplit":
       return key === "|";
     case "horizontalSplit":

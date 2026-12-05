@@ -87,7 +87,7 @@ class API {
         return Promise.all(newGrids.map((g) => this.db.pushGrid(g)));
       })
       .then((grids) => {
-        this.db.getBook(bookId).then((book) => {
+        return this.db.getBook(bookId).then((book) => {
           if (!book) {
             // TODO: cleanup the grids
             return Promise.reject("Book not found");
@@ -116,7 +116,7 @@ class API {
   }
 
   reuseGrids(grids: string[], targetBook: string) {
-    this.db.getBook(targetBook).then((book) => {
+    return this.db.getBook(targetBook).then((book) => {
       if (!book) return Promise.reject("Book not found");
       const targetSet = new Set(book.grids);
       grids
@@ -124,6 +124,22 @@ class API {
         .forEach((id) => book.grids.push(id));
       return this.db.pushBook(book);
     });
+  }
+
+  /** Creates an empty book with the default styles. Resolves with it. */
+  createBook(title: string) {
+    const now = Date.now();
+    const book: Book = {
+      id: uuid(),
+      created: now,
+      updated: now,
+      grids: [],
+      solutionStyle: "solution",
+      style: "default",
+      title,
+      comment: "",
+    };
+    return this.db.pushBook(book).then(() => book);
   }
 
   pushGridToBook(bookId: string, gridId: string) {

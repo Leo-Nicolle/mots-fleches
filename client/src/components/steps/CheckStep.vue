@@ -19,24 +19,32 @@
           <span class="tag tag--error">{{ $t("check.blocking") }}</span>
         </div>
       </div>
-      <BlockedSlot v-if="i === 0" :grid="grid" :bounds="d.bounds" :dir="d.dir" :cell-probas="cellProbas"
+      <BlockedSlot v-if="i === 0" :grid="grid" :blocked="d" :analysis="analysis"
         @solve="emit('solve')" @focus="(c, dir) => goTo('fill', c, dir)" @definition="(c) => emit('definition', c)" />
-      <button v-else type="button" class="issue" @click="goTo('fill', d.bounds.cells[0], d.dir)">
+      <button v-else type="button" class="issue" v-on="hoverOn([slotMention(d.bounds, d.dir)])"
+        @click="goTo('fill', d.bounds.cells[0], d.dir)">
         <span class="issue-title">{{ $t("check.impossible", { slot: slotLabel(d.bounds, d.dir) }) }}</span>
         <span class="tag tag--error">{{ $t("check.blocking") }}</span>
       </button>
     </template>
 
     <section v-if="groups.length" class="step-section">
-      <button v-for="g in groups" :key="g.problem" type="button" class="issue" @click="goTo(g.step, g.first.cell, g.first.dir)">
-        <span class="issue-title">{{ $t(`check.problems.${g.problem}`, { n: g.items.length }, g.items.length) }}</span>
-        <span class="step-meta">{{ g.items.slice(0, 3).map((x) => x.label).join(" · ") }}{{ g.items.length > 3 ? " …" : "" }}</span>
-      </button>
+      <div v-for="g in groups" :key="g.problem" class="issue">
+        <MentionLink class="issue-title" :targets="g.items.flatMap((x) => x.mentions)" :step="g.step">
+          {{ $t(`check.problems.${g.problem}`, { n: g.items.length }, g.items.length) }}
+        </MentionLink>
+        <span class="step-meta">
+          <template v-for="(x, i) in g.items.slice(0, MAX_LISTED)" :key="x.label">
+            <MentionLink :targets="x.mentions" :step="g.step">{{ x.label }}</MentionLink>{{ i < Math.min(g.items.length, MAX_LISTED) - 1 ? " · " : "" }}
+          </template>{{ g.items.length > MAX_LISTED ? ` +${g.items.length - MAX_LISTED}` : "" }}
+        </span>
+      </div>
     </section>
     <section v-if="unknownWords.length" class="step-section">
       <h3>{{ $t("check.unknownTitle") }}</h3>
       <div class="toggle-chips">
-        <button v-for="w in unknownWords" :key="w" type="button" class="toggle-chip" @click="addWord(w)">
+        <button v-for="w in unknownWords" :key="w" type="button" class="toggle-chip" v-on="hoverOn(unknownMentions(w))"
+          @click="addWord(w)">
           + {{ w }}
         </button>
       </div>
@@ -56,17 +64,21 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { Grid } from "grid";
-import type { Bounds, Cell, CellProba, Direction, GridValidity } from "grid";
+import type { Bounds, Cell, Direction, GridValidity } from "grid";
 import BlockedSlot from "./BlockedSlot.vue";
 import type { Step } from "../../types";
-import { cellName, deadSlots, slotIndex, slotPattern } from "../../js/slots";
+import { blockedSlots, cellName, slotIndex, slotPattern } from "../../js/slots";
+import type { HandAnalysis } from "../../worker/utils/hand";
 import { api } from "../../api";
+import MentionLink from "./MentionLink.vue";
+import { cellMention, slotMention, useMentions, type Mention } from "../../js/mentions";
+import { slotFeeds } from "../../js/gridProgress";
 import "./steps.css";
 
 const props = defineProps<{
   grid: Grid;
   validity?: GridValidity;
-  cellProbas: CellProba[][];
+  analysis: HandAnalysis | null;
   version: number;
 }>();
 const emit = defineEmits<{
@@ -76,6 +88,8 @@ const emit = defineEmits<{
   (event: "update"): void;
 }>();
 const { t } = useI18n();
+const { hoverOn } = useMentions();
+const MAX_LISTED = 8;
 
 function slotLabel(b: Bounds, dir: Direction) {
   return t(dir === "vertical" ? "fill.column" : "fill.row", { n: slotIndex(b, dir) });
@@ -83,7 +97,7 @@ function slotLabel(b: Bounds, dir: Direction) {
 
 const dead = computed(() => {
   props.version;
-  return deadSlots(props.grid, props.cellProbas);
+  return blockedSlots(props.grid, props.analysis);
 });
 
 const STEP_OF: Record<string, Step> = {
@@ -103,6 +117,7 @@ const issues = computed(() => {
       dir,
       cell: props.grid.cells[b.start.y][b.start.x],
       word: slotPattern(props.grid.getBounds(b.start, dir)),
+      mentions: mentionsOf(b.problem, props.grid.getBounds(b.start, dir), dir),
       label: `${cellName(b.start)} ${dir === "vertical" ? "↓" : "→"}`,
     }))
   );
@@ -116,6 +131,15 @@ const groups = computed(() =>
 const unknownWords = computed(() => [
   ...new Set(issues.value.filter((i) => i.problem === "unknown").map((i) => i.word)),
 ]);
+/** The word; for a missing definition, first the definition cell(s) feeding it. */
+function mentionsOf(problem: string, bounds: Bounds, dir: Direction): Mention[] {
+  const word = slotMention(bounds, dir);
+  if (problem !== "nodef") return [word];
+  return [...slotFeeds(props.grid, bounds, dir).map((f) => cellMention(f, dir)), word];
+}
+function unknownMentions(word: string) {
+  return issues.value.filter((i) => i.problem === "unknown" && i.word === word).flatMap((i) => i.mentions);
+}
 const total = computed(() => issues.value.length + dead.value.length);
 
 function goTo(step: Step, cell?: Cell, dir?: Direction) {
@@ -149,6 +173,16 @@ function addWord(word: string) {
 .issue-title {
   font-size: 14px;
   font-weight: 600;
+  text-align: left;
+}
+
+div.issue {
+  cursor: default;
+  box-sizing: border-box;
+}
+
+div.issue .issue-title {
+  align-self: flex-start;
 }
 
 .tag {

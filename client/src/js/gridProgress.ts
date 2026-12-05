@@ -1,4 +1,6 @@
+import { clueParagraphIndex } from "grid";
 import type { ArrowDir, Bounds, Direction, Grid } from "grid";
+import { getParagraph } from "./definitionText";
 import type { Step } from "../types";
 
 /**
@@ -16,6 +18,8 @@ export type GridProgress = {
   missingArrows: number;
   /** slots fed by more than one arrow */
   extraArrows: number;
+  /** slots fed by exactly one arrow (the ones that have a clue to write) */
+  clueSlots: number;
   /** slots whose definition text is written */
   definitions: number;
   /** slots (words of 2 letters or more) */
@@ -42,6 +46,8 @@ export type SlotFeed = {
   y: number;
   /** index of the arrow in `cell.arrows` */
   arrowIndex: number;
+  /** paragraph of the cell text holding this clue (0 = top, 1 = bottom) */
+  line: 0 | 1;
   /** definition text for this slot ('' when not written) */
   text: string;
 };
@@ -55,9 +61,9 @@ export function slotFeeds(grid: Grid, bounds: Bounds, dir: Direction): SlotFeed[
     const cell = grid.cells[pos.y][pos.x];
     cell.arrows.forEach((a, arrowIndex) => {
       if (a !== arrow) return;
-      const lines = (cell.text || "").split("\n\n");
-      const text = lines[arrowIndex === 2 ? 1 : 0] ?? "";
-      feeds.push({ x: pos.x, y: pos.y, arrowIndex, text: text.trim() });
+      const line = clueParagraphIndex(cell.arrows, arrowIndex);
+      const text = getParagraph(cell.text || "", line);
+      feeds.push({ x: pos.x, y: pos.y, arrowIndex, line, text: text.trim() });
     });
   }
   return feeds;
@@ -86,13 +92,17 @@ export function computeProgress(grid: Grid): GridProgress {
   let arrows = 0;
   let missingArrows = 0;
   let extraArrows = 0;
+  let clueSlots = 0;
   let definitions = 0;
   const slots = gridSlots(grid);
   for (const { bounds, dir } of slots) {
     const feeds = slotFeeds(grid, bounds, dir);
     if (feeds.length === 0) missingArrows++;
     else if (feeds.length > 1) extraArrows++;
-    else arrows++;
+    else {
+      arrows++;
+      clueSlots++;
+    }
     if (feeds.length === 1 && feeds[0].text.length) definitions++;
   }
   return {
@@ -101,6 +111,7 @@ export function computeProgress(grid: Grid): GridProgress {
     arrows,
     missingArrows,
     extraArrows,
+    clueSlots,
     definitions,
     totalSlots: slots.length,
   };
@@ -119,7 +130,7 @@ export function resumeStep(p: GridProgress): Step {
  * where no word fits), stored with `rememberBlocked`.
  */
 export function gridStatus(grid: Grid, p: GridProgress = computeProgress(grid)): GridStatus {
-  if (isRememberedBlocked(grid.id)) return "blocked";
+  if (grid.blocked || isRememberedBlocked(grid.id)) return "blocked";
   if (
     p.totalSlots > 0 &&
     p.letters === p.totalLetters &&

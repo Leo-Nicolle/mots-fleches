@@ -9,6 +9,7 @@ import {
   deepenGrid,
   type ThemeVectors,
 } from "../utils/theme";
+import { analyzeHand, resetHand } from "../utils/hand";
 
 // Bump this token to force a new hashed chunk filename (evicts clients that
 // immutable-cached this worker before the COEP headers were fixed).
@@ -23,16 +24,21 @@ onmessage = function (e) {
     return postMessage({ type: "loaded" });
   }
   if (e.data && e.data.words) {
-    const seen = new Set<string>();
+    const seen = new Set<string>(((e.data.bannedWords as string[]) || []).map(normalizeWord));
     const normalized = (e.data.words as string[]).map(normalizeWord).filter((w) => {
       if (seen.has(w)) return false;
       seen.add(w);
       return true;
     });
     dict = new DictionaryIndex(normalized);
+    resetHand();
     return postMessage({ type: "loaded" });
   }
   const { type, data } = e.data;
+  if (type === "analyze") {
+    const { grid, focus, dir } = JSON.parse(data);
+    postMessage({ type: "analyze-result", data: analyzeHand(dict, grid, focus ?? null, dir ?? null) });
+  }
   if (type === "resolve") {
     const { theme, grid, topN } = JSON.parse(data);
     postMessage({ type: "theme-result", data: resolveTheme(dict, vectors, theme, grid, topN ?? 50) });
@@ -61,7 +67,13 @@ onmessage = function (e) {
   if (type === "deepen") {
     const { grid, theme, topN, budget } = JSON.parse(data);
     if (!dict) {
-      return postMessage({ type: "deepen-result", data: { status: "unsolved", placements: [], deadSlots: [], quality: 0 } });
+      // No dictionary: the ladder never ran, so `reason` is `"budget"`
+      // (inconclusive) — never a dead end, which would claim the grid cannot
+      // be finished.
+      return postMessage({
+        type: "deepen-result",
+        data: { status: "unsolved", placements: [], deadSlots: [], quality: 0, reason: "budget" },
+      });
     }
     postMessage({
       type: "deepen-result",

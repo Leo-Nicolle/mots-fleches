@@ -1,18 +1,31 @@
 <template>
-  <Layout :left-panel-width="0">
+  <Layout :breadcrumbs="[{ text: $t('profile.title') }]" :left-panel-width="0">
     <template v-slot:body>
-      <div class="profile-container">
-        <h1>{{ $t("profile.title") }}</h1>
+      <main class="profile">
+        <div class="profile-head">
+          <div>
+            <h1>{{ $t("profile.title") }}</h1>
+            <p>{{ $t("profile.subtitle") }}</p>
+          </div>
+          <router-link to="/logout" class="mf-btn">{{ $t("profile.logout") }}</router-link>
+        </div>
 
-        <!-- Email Section -->
-        <section class="profile-section">
-          <h2>{{ $t("profile.email") }}</h2>
-          <p>{{ user.email }}</p>
+        <section class="profile-card">
+          <div class="profile-card-side">
+            <h2>{{ $t("profile.email") }}</h2>
+            <p>{{ $t("profile.emailDesc") }}</p>
+          </div>
+          <div class="profile-email">
+            <span>{{ user.email }}</span>
+            <span class="profile-confirmed">{{ $t("profile.confirmed") }}</span>
+          </div>
         </section>
 
-        <!-- Pseudo Section -->
-        <section class="profile-section">
-          <h2>{{ $t("profile.pseudo") }}</h2>
+        <section class="profile-card">
+          <div class="profile-card-side">
+            <h2>{{ $t("profile.pseudo") }}</h2>
+            <p>{{ $t("profile.pseudoDesc") }}</p>
+          </div>
           <n-form @submit.prevent="savePseudo">
             <n-form-item>
               <n-input v-model:value="user.pseudo" :placeholder="$t('profile.pseudoPlaceholder')" />
@@ -21,9 +34,11 @@
           </n-form>
         </section>
 
-        <!-- Change Password Section -->
-        <section class="profile-section">
-          <h2>{{ $t("profile.changePassword") }}</h2>
+        <section class="profile-card">
+          <div class="profile-card-side">
+            <h2>{{ $t("profile.changePassword") }}</h2>
+            <p>{{ $t("profile.passwordDesc") }}</p>
+          </div>
           <n-form @submit.prevent="changePassword">
             <n-form-item :label="$t('profile.currentPassword')">
               <n-input v-model="passwords.current" type="password" required />
@@ -38,17 +53,17 @@
           </n-form>
         </section>
 
-        <!-- Billing Details Section -->
-        <!--          
-        <section class="profile-section">
-          <h2>{{ $t("profile.billingDetails") }}</h2>
-          <p><strong>{{ $t("profile.billingName") }}:</strong> {{ billing.name }}</p>
-          <p><strong>{{ $t("profile.billingEmail") }}:</strong> {{ billing.email }}</p>
-          <p><strong>{{ $t("profile.billingAddress") }}:</strong> {{ billing.address }}</p>
-          <p><strong>{{ $t("profile.billingCity") }}:</strong> {{ billing.city }}</p>
-          <p><strong>{{ $t("profile.billingZip") }}:</strong> {{ billing.zip }}</p>
-        </section> -->
-      </div>
+        <section class="profile-card">
+          <div class="profile-card-side">
+            <h2>{{ $t("profile.offer") }}</h2>
+            <p>{{ $t("profile.offerDesc") }}</p>
+          </div>
+          <div class="profile-offer">
+            <span class="profile-offer-badge">{{ $t("profile.free") }}</span>
+            <router-link to="/subscribe" class="mf-btn">{{ $t("profile.seeOffers") }}</router-link>
+          </div>
+        </section>
+      </main>
     </template>
   </Layout>
 </template>
@@ -70,14 +85,6 @@ const passwords = reactive({
   confirm: "",
 });
 
-const billing = reactive({
-  name: "",
-  email: "",
-  address: "",
-  city: "",
-  zip: "",
-});
-
 const savePseudo = async () => {
   await api.remote.fetcher.put("/profile/pseudo", { pseudo: user.pseudo });
 };
@@ -87,11 +94,6 @@ const fetchUserData = async () => {
     const { data } = await api.remote.fetcher.get("/profile");
     user.email = data.email;
     user.pseudo = data.pseudo || "";
-    billing.name = data.billing?.name || "";
-    billing.email = data.billing?.email || "";
-    billing.address = data.billing?.address || "";
-    billing.city = data.billing?.city || "";
-    billing.zip = data.billing?.zip || "";
   } catch (error) {
     console.error("Error fetching user data:", error);
   }
@@ -121,26 +123,107 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.profile-container {
-  max-width: 800px;
+.profile {
+  width: 100%;
+  max-width: 880px;
   margin: 0 auto;
-  padding: 20px;
+  padding: 40px 32px 64px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }
 
-.profile-section {
-  margin-bottom: 30px;
+.profile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
 }
 
-.profile-section h2 {
-  margin-bottom: 10px;
+.profile-head h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -.025em;
 }
 
-.profile-section ul {
-  list-style: none;
-  padding: 0;
+.profile-head p {
+  margin: 0;
+  font-size: 15px;
+  color: var(--mf-ink-2);
 }
 
-.profile-section ul li {
-  margin-bottom: 5px;
+.profile-head>div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-card {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 24px;
+  padding: 24px;
+  border-radius: 14px;
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line);
+}
+
+.profile-card-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.profile-card-side h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.profile-card-side p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mf-ink-2);
+}
+
+.profile-email {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+  font-size: 15px;
+}
+
+.profile-confirmed {
+  font-size: 12.5px;
+  color: var(--mf-ok);
+  font-weight: 600;
+}
+
+.profile-offer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.profile-offer-badge {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line-strong);
+  font-size: 13.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
 }
 </style>

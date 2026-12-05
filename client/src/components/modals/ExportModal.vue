@@ -1,39 +1,33 @@
 <template>
-  <n-button round @click="visible = true">
-    {{ $t("buttons.exportsvg") }}
-  </n-button>
-  <n-modal v-if="grids && style && solutionsStyle && grids.length" class="exportmodal" v-model:show="visible"
-    preset="dialog" title="Export SVG">
-    <template #header>
-      <div>{{ $t("modals.exportTitle") }}</div>
-    </template>
-    <div class="modalbody">
-      <div class="exporter">
+  <MfDialog v-if="grids && style && solutionsStyle && grids.length" v-model:show="visible" :width="860"
+    :title="$t('modals.exportTitle')">
+    <div class="svg-export">
+      <div class="exporter svg-export-preview">
         <SVGGrid :grid="grids[selectedIndex]" dir="horizontal" :export-options="exportOptions" :focus="nullCell"
           :style="selectedStyle === 'default' ? style : solutionsStyle" />
       </div>
-      <div class="rightpanel">
-        <h3>{{ $t("forms.options") }}</h3>
-        <n-scrollbar class="scroll">
-          <n-radio-group v-model:value="selectedStyle" name="radiogroup">
-            <n-space>
-              <n-radio key="style.default" value="default" :label="$t('forms.default')" />
-              <n-radio key="style.solutions" value="solutions" :label="$t('forms.solutions')" />
-            </n-space>
-          </n-radio-group>
-          <ExportOptionsForm class="export-form" v-model="exportOptions" />
-        </n-scrollbar>
+      <div class="svg-export-options">
+        <div class="mf-tabs" role="tablist">
+          <button type="button" role="tab" class="mf-tab" :aria-selected="selectedStyle === 'default'"
+            @click="selectedStyle = 'default'">{{ $t("export.emptyGrid") }}</button>
+          <button type="button" role="tab" class="mf-tab" :aria-selected="selectedStyle === 'solutions'"
+            @click="selectedStyle = 'solutions'">{{ $t("export.solutions") }}</button>
+        </div>
+        <ExportOptionsForm class="export-form" v-model="exportOptions" />
       </div>
     </div>
-    <template #action>
-      <n-button @click="visible = false">{{ $t("buttons.cancel") }}</n-button>
-      <n-button type="primary" @click="print()">Ok</n-button>
+    <template #footer>
+      <button type="button" class="mf-btn" @click="visible = false">{{ $t("buttons.cancel") }}</button>
+      <button type="button" class="mf-btn mf-btn--primary" @click="print()">
+        {{ $t("export.downloadSvg", { n: grids.length }, grids.length) }}
+      </button>
     </template>
-  </n-modal>
+  </MfDialog>
 </template>
 
 <script setup lang="ts">
 import SVGGrid from "../svg-renderer/Grid.vue";
+import MfDialog from "./MfDialog.vue";
 import ExportOptionsForm from "../forms/ExportOptions.vue";
 import { Grid, GridStyle, SolutionStyle, nullCell } from "grid";
 import { ref, watch, nextTick } from "vue";
@@ -51,9 +45,9 @@ const exportOptions = ref<ExportOptions>({
 });
 const selectedIndex = ref(0);
 const selectedStyle = ref<"default" | "solutions">("default");
-const visible = ref(false);
+const visible = defineModel<boolean>("show", { required: true });
 function print() {
-  const svgGrid = document.querySelector(".exporter svg");
+  const svgGrid = document.querySelector(".svg-export-preview svg");
   if (!svgGrid) return;
   postEvent('export-svg-grid');
   let promise = Promise.resolve();
@@ -96,31 +90,39 @@ watch([selectedStyle], () => {
 });
 </script>
 
-<style>
-.n-dialog.n-modal.exportmodal {
-  width: unset;
-}
-
-.modalbody {
+<style scoped>
+.svg-export {
   display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 100%;
-  width: 100%;
+  gap: 24px;
+  align-items: flex-start;
+  flex-wrap: wrap;
 }
 
-.exporter {
-  max-width: 400px;
-  max-height: 400px;
+.svg-export-preview {
+  flex: 1;
+  min-width: 280px;
+  max-height: 460px;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--mf-desk);
 }
 
-.rightpanel {
-  width: 200px;
-  margin-left: 20px;
+.svg-export-preview :deep(svg) {
+  max-width: 100%;
+  max-height: 428px;
+  width: auto;
+  height: auto;
+  background: #fff;
 }
 
-.rightpanel>.scroll {
-  max-height: 400px;
+.svg-export-options {
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 </style>

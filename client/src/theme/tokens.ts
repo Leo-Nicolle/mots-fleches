@@ -6,22 +6,22 @@
  * that is driven by the user's `GridStyle`.
  */
 export const colors = {
-  ink: "#2B0B17",
-  ink2: "#6A4552",
-  ink3: "#8D7F86",
-  paper: "#FBF5EE",
+  ink: "#104547",
+  ink2: "#4A6366",
+  ink3: "#7C8E90",
+  paper: "#F3F7F6",
   surface: "#FFFFFF",
-  line: "#EADCD2",
-  lineStrong: "#D6C2B5",
+  line: "#DCE5E3",
+  lineStrong: "#C3D1CE",
 
   primary: "#17645F",
   primaryHover: "#1E7D77",
   primaryPressed: "#11504C",
   primarySoft: "#DDF1EE",
 
-  accent: "#FFCF99",
-  accentSoft: "#FFF1E0",
-  onAccent: "#7E420B",
+  accent: "#A3F7B5",
+  accentSoft: "#DDFBE4",
+  onAccent: "#104547",
 
   magenta: "#D84797",
   magentaStrong: "#9E1E63",
@@ -34,8 +34,8 @@ export const colors = {
   ok: "#1F7A3A",
   okDot: "#A3F7B5",
 
-  info: "#1C5A85",
-  infoSoft: "#9FD0F0",
+  info: "#2B4F86",
+  infoSoft: "#A9C6F2",
 } as const;
 
 /** Overlay colours drawn on top of the grid in the editor. */
@@ -43,19 +43,21 @@ export const overlay = {
   /** ≥ 200 possible words */
   heatHigh: "rgba(163,247,181,.55)",
   /** 50 – 200 */
-  heatMid: "rgba(255,207,153,.75)",
+  heatMid: "rgba(47,156,149,.38)",
   /** < 50 */
   heatLow: "rgba(216,71,151,.30)",
   /** no word fits */
   heatNone: "rgba(130,9,51,.42)",
   /** letters imposed by a crossing word */
-  imposed: "rgba(159,208,240,.75)",
+  imposed: "rgba(150,186,240,.7)",
   /** preview of a suggested word */
   preview: "rgba(47,156,149,.16)",
   /** theme mode wash */
   theme: "rgba(216,71,151,.13)",
   /** outline of the current slot */
   slotOutline: colors.primary,
+  /** outline of a slot that blocks the grid */
+  blockedOutline: colors.error,
 } as const;
 
 export const fonts = {

@@ -201,6 +201,6 @@ export function useCollab(gridId: string, grid: Ref<Grid | undefined>, onRemoteC
 }
 
 function randomColor() {
-  const colors = ['#D84797', '#17645F', '#1C5A85', '#7E420B', '#9E1E63', '#2F9C95'];
+  const colors = ['#D84797', '#17645F', '#2B4F86', '#8E1240', '#9E1E63', '#2F9C95'];
   return colors[Math.floor(Math.random() * colors.length)];
 }

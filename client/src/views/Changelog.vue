@@ -1,114 +1,180 @@
 <template>
-  <Layout :breadcrumbs="[{ text: 'Changelog' }]" :left-panel-width="200" @scroll="onScrollThrottled">
-    <template #left-panel>
-      <ul>
-        <li v-for="{ title, anchor } in menus" :key="anchor">
-          <span :class="highlighted === anchor ? 'highlighted' : ''" @click="scrollTo(anchor)">{{ title }}</span>
-        </li>
-      </ul>
-
-    </template>
+  <Layout :breadcrumbs="[{ text: $t('changelog.title') }]" :left-panel-width="0">
     <template #body>
-      <div class="content" ref="content">
-      </div>
+      <main class="changelog">
+        <div class="changelog-head">
+          <h1>{{ $t("changelog.title") }}</h1>
+          <p>{{ $t("changelog.subtitle") }}</p>
+        </div>
+
+        <ol class="timeline">
+          <li v-for="entry in entries" :key="entry.date" class="timeline-item">
+            <time class="timeline-date">{{ entry.date }}</time>
+            <div class="timeline-card">
+              <span aria-hidden="true" class="timeline-dot"></span>
+              <h2>{{ entry.title }}</h2>
+              <ul v-if="entry.bullets.length">
+                <li v-for="(b, i) in entry.bullets" :key="i">{{ b }}</li>
+              </ul>
+            </div>
+          </li>
+        </ol>
+      </main>
     </template>
   </Layout>
 </template>
 
 <script setup lang="ts">
+import { ref, onMounted } from "vue";
 import Layout from "../layouts/Main.vue";
-import throttle from "lodash/throttle";
-import { useThemeVars } from "naive-ui";
-import { ref } from "vue";
-import { onMounted } from "vue";
 import axios from "axios";
-import markdownit from 'markdown-it';
-const content = ref(null);
-const md = markdownit();
-const theme = useThemeVars();
-const highlighted = ref('');
-type Menu = {
-  title: string;
-  anchor: string;
-};
 
-type Article = {
-  date: string;
-  text: string;
-  before?: string;
-  after?: string;
-};
-const arcticles = ref<Article[]>([
-  { date: '2021-01-01', text: 'This is the' }
-]);
-const menus = ref<Menu[]>([]);
+type Entry = { date: string; title: string; bullets: string[] };
 
-function scrollTo(title: string) {
-  const el = [...document.querySelectorAll('h3')]
-    .find(e => e.textContent === title);
-  if (!el) return;
-  el.scrollIntoView({ behavior: "smooth", block: 'center' });
-}
+const entries = ref<Entry[]>([]);
 
-function onScroll() {
-  // get target scroll valule: 
-  debugger;
-  let found = false;
-  const acs = menus.value.map(e => e.anchor);
-  // const halfHeight = window.innerHeight / 2;
-  const els = [...document.querySelectorAll('h3')];
-  for (let i = 0; i < acs.length; i++) {
-    const anchor = els.find(e => e.textContent === acs[i]);
-    console.log(anchor);
-    if (!anchor) continue;
-    const { top, height } = anchor.getBoundingClientRect();
-    if (top > 0) {
-      highlighted.value = acs[i];
-      found = true;
-      break;
+/** Parse `public/changelog.md` (`### DD/MM/YYYY` blocks) into dated entries. */
+function parseChangelog(md: string): Entry[] {
+  const out: Entry[] = [];
+  for (const block of md.split(/^###\s*/m).slice(1)) {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    const date = lines.shift() || "";
+    let title = "";
+    const bullets: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("- ")) bullets.push(line.slice(2));
+      else if (!title) title = line.replace(/:\s*$/, "");
     }
+    out.push({ date, title, bullets });
   }
-  if (!found) {
-    highlighted.value = acs[0];
-  }
+  return out;
 }
-
-const onScrollThrottled = throttle(onScroll, 100);
 
 onMounted(() => {
-  axios.get('/changelog.md').then(res => {
-    menus.value = res.data.match(/###(.*)/g)
-      .map(e => e.replace('###', '').trim())
-      .map(e => ({ title: e, anchor: e }));
-    console.log(menus.value);
-    content.value.innerHTML = md.render(res.data);
+  axios.get("/changelog.md").then((res) => {
+    entries.value = parseChangelog(res.data);
   });
 });
-
 </script>
 
-<style lang="scss" scoped>
-h3 {
-  font-size: 2em;
-}
-
-.left-panel ul {
-  list-style: none;
-  padding: 0;
-  margin-left: 1rem;
-  font-size: 1em;
+<style>
+.changelog {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 40px 32px 64px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  line-height: 2rem;
+  gap: 24px;
 }
 
-.left-panel ul li>span:hover {
-  cursor: pointer;
-  color: v-bind('theme.primaryColorHover');
-  text-decoration: underline;
+.changelog-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-span.highlighted {
-  color: v-bind('theme.primaryColor');
+.changelog-head h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -.025em;
+}
+
+.changelog-head p {
+  margin: 0;
+  font-size: 15px;
+  color: var(--mf-ink-2);
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: relative;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 180px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  background: var(--mf-line);
+}
+
+.timeline-item {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 24px;
+  position: relative;
+}
+
+.timeline-date {
+  font-family: var(--mf-font-mono);
+  font-size: 13px;
+  color: var(--mf-ink-2);
+  padding-top: 20px;
+  text-align: right;
+}
+
+.timeline-card {
+  position: relative;
+  padding: 16px 20px 18px;
+  border-radius: 12px;
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.timeline-dot {
+  position: absolute;
+  left: -31px;
+  top: 22px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--mf-paper);
+  border: 2px solid var(--mf-primary);
+}
+
+.timeline-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.timeline-card ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--mf-ink);
+}
+
+@media (max-width: 640px) {
+  .timeline-item {
+    grid-template-columns: 1fr;
+  }
+
+  .timeline::before {
+    left: 12px;
+  }
+
+  .timeline-date {
+    text-align: left;
+    padding-top: 0;
+  }
+
+  .timeline-dot {
+    left: -31px;
+  }
 }
 </style>

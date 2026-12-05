@@ -23,6 +23,12 @@
       <div class="margin top" :style="{ top: margins[0] }"></div>
       <div class="margin bottom" :style="{ top: `calc(${pageHeight} - ${margins[2]})` }"></div>
     </div>
+    <div class="cuts" v-if="cutMarks" aria-hidden="true">
+      <span class="cut tl"></span>
+      <span class="cut tr"></span>
+      <span class="cut bl"></span>
+      <span class="cut br"></span>
+    </div>
   </div>
 </template>
 
@@ -56,6 +62,8 @@ const props = defineProps<{
   pageNumber?: number;
   showPagination: boolean;
   pagination?: PaginationStyle;
+  /** Draw cut (crop) marks in the corners. */
+  cutMarks?: boolean;
 }>();
 const margins = computed(() => {
   if (!props.format) return [0, 0, 0, 0];
@@ -208,6 +216,42 @@ body {
       left: 0;
       right: 0;
       height: 0;
+    }
+  }
+
+  .cuts {
+    .cut {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+    }
+
+    .cut.tl {
+      top: 0;
+      left: 0;
+      border-left: 1px solid #000;
+      border-top: 1px solid #000;
+    }
+
+    .cut.tr {
+      top: 0;
+      right: 0;
+      border-right: 1px solid #000;
+      border-top: 1px solid #000;
+    }
+
+    .cut.bl {
+      bottom: 0;
+      left: 0;
+      border-left: 1px solid #000;
+      border-bottom: 1px solid #000;
+    }
+
+    .cut.br {
+      bottom: 0;
+      right: 0;
+      border-right: 1px solid #000;
+      border-bottom: 1px solid #000;
     }
   }
 }

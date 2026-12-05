@@ -1,28 +1,30 @@
 <template>
-  <Layout :title="$t('register.title')" :alert="alert">
+  <Layout :title="$t('register.createAccount')" :alert="alert">
     <template #default>
+      <p class="auth-subtitle">{{ $t("register.subtitle") }}</p>
+
       <n-form-item :label="$t('register.pseudo')" path="pseudo">
         <n-input type="text" autocomplete="nickname" :placeholder="$t('register.pseudoPlaceholder')" v-model:value="pseudo" />
       </n-form-item>
       <n-form-item :label="$t('register.email')" path="login">
-        <n-input type="email" autocomplete="email" placeholder="name@mail.com" v-model:value="email" />
+        <n-input type="email" autocomplete="email" placeholder="nom@exemple.fr" v-model:value="email" />
       </n-form-item>
       <n-form-item :label="$t('register.password')" path="password">
-        <n-input type="password" autocomplete="new-password" placeholder="password" v-model:value="password"></n-input>
+        <n-input type="password" autocomplete="new-password" placeholder="" v-model:value="password"></n-input>
       </n-form-item>
       <n-form-item :label="$t('register.confirmPassword')" path="password">
-        <n-input type="password" autocomplete="new-password" placeholder="passwordcheck"
-          v-model:value="passwordcheck"></n-input>
+        <n-input type="password" autocomplete="new-password" placeholder="" v-model:value="passwordcheck"></n-input>
       </n-form-item>
       <div ref="turnstileRef"></div>
     </template>
     <template #footer>
-      <n-button class="cancel-btn" type="info" @click="cancel">{{
-        $t("register.cancel")
-        }}</n-button>
-      <n-button class="register-btn" type="primary" @click="register">{{
-        $t("register.send")
-        }}</n-button>
+      <button type="button" class="mf-btn mf-btn--primary auth-primary" @click="register">
+        {{ $t("register.createAccount") }}
+      </button>
+      <p class="auth-alt">
+        {{ $t("register.hasAccount") }}
+        <button type="button" class="auth-link" @click="cancel">{{ $t("register.signIn") }}</button>
+      </p>
     </template>
   </Layout>
 </template>
@@ -44,7 +46,6 @@ const turnstileRef = ref<HTMLDivElement | null>(null);
 const turnstileToken = ref<string | null>(null);
 
 const { alert, setAlert } = useAlert();
-console.log("Turnstile site key:", import.meta.env.VITE_TURNSTILE_SITE_KEY);
 function renderWidget() {
   if (!turnstileRef.value) return;
   (window as any).turnstile.render(turnstileRef.value, {
@@ -96,7 +97,38 @@ async function cancel() {
 </script>
 
 <style>
-.auth-footer {
-  justify-content: space-between;
+.auth-subtitle {
+  margin: 0 0 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--mf-ink-2);
+}
+
+.auth-primary {
+  width: 100%;
+  height: 44px;
+  font-size: 15px;
+}
+
+.auth-alt {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+  color: var(--mf-ink-2);
+}
+
+.auth-link {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--mf-primary);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
 }
 </style>

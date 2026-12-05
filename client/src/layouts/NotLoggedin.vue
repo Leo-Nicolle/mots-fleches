@@ -61,12 +61,88 @@ const props = defineProps<{
 }
 .auth-footer {
   display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 1rem;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+  align-items: stretch;
   width: 100%;
+}
+
+/* Shared by every auth page */
+.auth-subtitle {
+  margin: 0 0 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--mf-ink-2);
+}
+
+.auth-label-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.auth-link {
+  font: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--mf-primary);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.auth-link:hover {
+  text-decoration: underline;
+}
+
+.auth-primary {
+  width: 100%;
+  height: 44px;
+  font-size: 15px;
+}
+
+.auth-alt {
+  margin: 0;
+  font-size: 14px;
+  text-align: center;
+  color: var(--mf-ink-2);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--mf-ink-2);
+  font-size: 13px;
+}
+
+.auth-divider span {
+  flex: 1;
+  height: 1px;
+  background: var(--mf-line);
+}
+
+.auth-local {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+}
+
+.auth-local .mf-btn {
+  width: 100%;
+  height: 44px;
+}
+
+.auth-local-hint {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mf-ink-2);
+  text-align: center;
 }
 </style>
 

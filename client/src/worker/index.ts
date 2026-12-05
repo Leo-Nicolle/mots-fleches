@@ -2,8 +2,11 @@ import { CellProba, Direction, Grid, GridValidity, Vec } from "grid";
 import EventEmitter from "eventemitter3";
 import * as fflate from "fflate";
 import throttle from "lodash.throttle";
+import type { SplitRootVerdict, UnblockSolution } from "auto-fill";
 import { api } from "../api";
 import { copyCellProbas } from "./utils/heatmap";
+import { DeepPool, type DeepDictionary } from "./deep-pool";
+import type { DeepRequestOptions } from "./deep-protocol";
 import type {
   ThemeResult,
   FinishResult,
@@ -13,9 +16,11 @@ import type {
   DeepenSolution,
   DeepenResult,
 } from "./utils/theme";
+import type { HandAnalysis } from "./utils/hand";
 
 export type Events = {
   "run-result": CellProba[][];
+  "analyze-result": HandAnalysis | null;
   "search-result": string[];
   "autofill-result": Grid;
   "bail-result": undefined;
@@ -50,6 +55,14 @@ class WorkerController extends EventEmitter<Events> {
   private themeWorkerId = 3;
   private locale = "";
   public loadingPromise;
+  /**
+   * Deep-search worker pool (`solver-completeness.md` phases 5-6): created on
+   * the first deep request, never at app start, and never used by the click
+   * path. `null` until then.
+   */
+  private deepPool: DeepPool | null = null;
+  /** Last dictionary handed to the workers, replayed to a lazily created pool. */
+  private dictionary: DeepDictionary | null = null;
 
   /* setting data */
   /* sending the buffer (copy) to worker */
@@ -189,6 +202,20 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
+  private lastFocus: { focus: Vec | null; dir: Direction | null } = { focus: null, dir: null };
+  /**
+   * AC-3 analysis for the "by hand" fill mode. Without `focus`/`dir`, reuses
+   * the last ones (e.g. a remote collaborator changed the grid).
+   */
+  analyze(grid: Grid, focus?: Vec | null, dir?: Direction | null) {
+    if (focus !== undefined) this.lastFocus = { focus: focus && { x: focus.x, y: focus.y }, dir: dir ?? null };
+    this._postMessage(
+      "analyze",
+      JSON.stringify({ grid: grid.serialize(), ...this.lastFocus }),
+      this.themeWorkerId
+    );
+  }
+
   resolveTheme(theme: string, grid: Grid, topN = 50) {
     this.loadingPromise.then(() => {
       this._postMessage(
@@ -244,6 +271,88 @@ class WorkerController extends EventEmitter<Events> {
         this.themeWorkerId
       );
     });
+  }
+
+  /**
+   * Prove whether the grid can be filled at all — the deep, complete-search
+   * answer, split across the worker pool (`solver-completeness.md` phases 5-6).
+   *
+   * Resolves with the library's verdict, forwarded untouched: `proven: true`
+   * means no fill exists — either every root-domain word was searched to a
+   * conclusive, un-truncated verdict, or the plan diagnosed the grid before
+   * splitting. `status: "solved"` carries the fill it found. `reason: "budget"`
+   * with `proven: false` is **inconclusive** and must never be rendered as
+   * "unsolvable".
+   *
+   * `options.maxNodes` is a **per-job** budget and defaults to
+   * `DEFAULT_PROOF_MAX_NODES` (20 000): a deep search runs at 5-160 nodes/s and
+   * cannot be interrupted from here, so the budget is what turns "hang" into
+   * an honest `budget`. Raise it per call, and use {@link cancelDeep} to stop
+   * one.
+   *
+   * Deliberately not wired into the click path: `canPlace` keeps its bounded
+   * ladder and its tri-state answer. Nothing calls this yet — the UI for it is
+   * `unblocking.md` phase 7.
+   */
+  proveUnfillable(
+    grid: Grid,
+    options: DeepRequestOptions = {}
+  ): Promise<SplitRootVerdict> {
+    return this.loadingPromise.then(() =>
+      this.getDeepPool().proveUnfillable(grid, options)
+    );
+  }
+
+  /**
+   * Verified grid edits that make the grid fillable, ranked — one deep search
+   * per candidate edit, fanned out across the worker pool.
+   *
+   * `[]` means "no verified unblock found", never "this grid cannot be
+   * unblocked" (only {@link proveUnfillable} may claim that). `maxEdits > 1`
+   * runs the sequential compound pipeline on a single worker because each level
+   * depends on the previous level's verification feedback.
+   *
+   * `options.maxNodesPerEdit` bounds **one** candidate search and defaults to
+   * `DEFAULT_VERIFY_MAX_NODES_PER_EDIT` (2 000 — measured 1-9 nodes on real
+   * solvable grids), so a single pathological candidate cannot serialize the
+   * whole fan-out.
+   */
+  exploreUnblocks(
+    grid: Grid,
+    options: DeepRequestOptions = {}
+  ): Promise<UnblockSolution[]> {
+    return this.loadingPromise.then(() =>
+      this.getDeepPool().exploreUnblocks(grid, options)
+    );
+  }
+
+  private getDeepPool(): DeepPool {
+    if (!this.deepPool) {
+      this.deepPool = new DeepPool(() => this.dictionary);
+    }
+    return this.deepPool;
+  }
+
+  /**
+   * Cancel any in-flight deep request.
+   *
+   * A deep search inside a worker cannot be interrupted (no `shouldStop` across
+   * `postMessage`), so this terminates the pool's workers, rejects whatever was
+   * running with a "cancelled" error, and leaves the pool ready to be rebuilt on
+   * the next request with the current dictionary. Callers must treat that
+   * rejection as "no answer", never as a verdict.
+   */
+  cancelDeep() {
+    this.deepPool?.cancel();
+  }
+
+  /**
+   * Terminate the deep pool and free its dictionaries. The next deep request
+   * creates a fresh pool; nothing else depends on it.
+   */
+  destroyPool() {
+    this.deepPool?.destroy();
+    this.deepPool = null;
   }
 
   _postMessage(type: string, data: string, workerId: number) {
@@ -303,6 +412,9 @@ class WorkerController extends EventEmitter<Events> {
     if (type == "setuserdefinitions-result") {
       this.emit("setuserdefinition-done");
     }
+    if (type === "analyze-result") {
+      this.emit("analyze-result", data);
+    }
     if (type === "theme-result") {
       this.emit("theme-result", data);
     }
@@ -337,6 +449,7 @@ class WorkerController extends EventEmitter<Events> {
     this.searchWorker.terminate();
     this.definitionWorker.terminate();
     this.themeWorker.terminate();
+    this.destroyPool();
     this.removeAllListeners();
   }
 
@@ -450,6 +563,11 @@ class WorkerController extends EventEmitter<Events> {
       for (let i = 0; i < userWords.length; i++) {
         words.push(userWords[i]);
       }
+      // The deep pool, when it exists, must index the same dictionary as the
+      // always-on workers. A pool that has not been created yet reads this on
+      // creation, so a session that never asks for a proof never pays for it.
+      this.dictionary = { words, bannedWords };
+      this.deepPool?.setDictionary(this.dictionary);
       return Promise.all([
         this.promisifiedCall(
           {

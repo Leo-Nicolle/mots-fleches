@@ -1,115 +1,219 @@
 <template>
   <div class="theme">
-    <div class="input-row">
-      <n-input
-        v-model:value="theme"
-        class="theme-input"
-        :placeholder="$t('theme.placeholder')"
-        @keyup.enter="onAutocomplete"
-      />
-      <n-button :loading="loading" @click="onAutocomplete">
-        {{ $t("theme.autocomplete") }}
-      </n-button>
-    </div>
-
-    <p class="heat-hint">{{ $t("theme.heatHint") }}</p>
-
-    <div class="mode-toggle">
-      <n-button :type="mode === 'step' ? 'primary' : 'default'" size="small" @click="setMode('step')">
-        {{ $t("theme.step") }}
-      </n-button>
-      <n-button :type="mode === 'deepen' ? 'primary' : 'default'" size="small" @click="setMode('deepen')">
-        {{ $t("theme.deepen") }}
-      </n-button>
-    </div>
-
-    <!-- ── Step mode: one slot at a time ─────────────────────────────── -->
-    <template v-if="mode === 'step'">
-      <div v-if="stepResult && stepResult.slot" class="step">
-        <div class="slot-line">
-          {{ $t("theme.recommended") }}
-          <span class="slot-badge">
-            {{ stepResult.slot.direction === "horizontal" ? "—" : "|" }}
-            {{ stepResult.slot.pattern }}
-          </span>
-        </div>
-
-        <div class="candidates">
-          <div
-            v-for="(c, i) in stepResult.candidates"
-            :key="c.word"
-            class="candidate"
-            :class="{ active: i === candidateIndex, unsafe: !c.safe }"
-            :title="!c.safe ? $t('theme.deadEndWord') : ''"
-            @click="place(c)"
-            @mouseenter="preview(c)"
-            @mouseleave="clearPreview"
+    <!-- Fil du thème : Thème › Suggestions › Compléter -->
+    <nav class="theme-track" :aria-label="$t('theme.trackLabel')">
+      <ol>
+        <li v-for="(seg, i) in segments" :key="seg.key" class="theme-track-item">
+          <button
+            type="button"
+            class="theme-track-btn"
+            :class="{ 'is-active': themeStep === seg.key }"
+            :aria-current="themeStep === seg.key ? 'step' : undefined"
+            @click="go(seg.key)"
           >
-            <span class="word">{{ c.word }}</span>
-            <span class="meta">
-              <span v-if="!c.safe" class="dead-mark">✕</span>
-              <span class="possibilities" :title="$t('theme.possibilities')">{{ fmt(c.possibilities) }}</span>
-              <span class="rel">{{ c.relevance.toFixed(2) }}</span>
+            <span class="track-num" :class="{ 'is-done': isDone(seg.key) }">
+              <svg v-if="isDone(seg.key)" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+                <path d="M2 6.5l2.5 2.5L10 3.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" />
+              </svg>
+              <template v-else>{{ i + 1 }}</template>
+            </span>
+            <span class="track-body">
+              <span class="track-name">{{ $t(`theme.steps.${seg.key}`) }}</span>
+              <span class="track-sub">{{ seg.sub }}</span>
+            </span>
+          </button>
+          <span v-if="i < segments.length - 1" aria-hidden="true" class="track-sep">›</span>
+        </li>
+      </ol>
+    </nav>
+
+    <!-- ── 1. Thème ─────────────────────────────────────────────────────── -->
+    <template v-if="themeStep === 'theme'">
+      <div class="theme-input-group">
+        <label for="theme-words" class="theme-label">{{ $t("theme.themeWords") }}</label>
+        <div class="theme-chips-box">
+          <span v-for="w in themeWords" :key="w" class="theme-chip">
+            {{ w }}
+            <button type="button" class="theme-chip-x" :aria-label="$t('theme.removeWord', { word: w })" @click="removeWord(w)">×</button>
+          </span>
+          <input
+            id="theme-words"
+            v-model="wordInput"
+            class="theme-word-input"
+            type="text"
+            :placeholder="$t('theme.addWord')"
+            @keyup.enter="addWord"
+          />
+        </div>
+      </div>
+
+      <p v-if="examples.length" class="theme-examples">
+        <span class="theme-examples-label">{{ $t("theme.examplesLabel") }}</span>
+        <span class="theme-example-chips">
+          <span v-for="w in examples" :key="w" class="theme-example-chip">{{ w }}</span>
+        </span>
+      </p>
+
+      <p class="theme-lock-note">
+        <svg aria-hidden="true" width="12" height="14" viewBox="0 0 11 12">
+          <rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="currentColor" />
+          <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" stroke="currentColor" stroke-width="1.4" fill="none" />
+        </svg>
+        <span>{{ lockNote }}</span>
+      </p>
+
+      <div class="theme-spacer"></div>
+      <button type="button" class="mf-btn mf-btn--primary theme-cta" :disabled="!themeWords.length" @click="seeSuggestions">
+        {{ $t("theme.seeSuggestions") }}
+      </button>
+    </template>
+
+    <!-- ── 2. Suggestions ───────────────────────────────────────────────── -->
+    <template v-else-if="themeStep === 'suggestions'">
+      <p v-if="loading" class="step-empty">{{ $t("theme.checking") }}</p>
+
+      <template v-else-if="recommendedSlot">
+        <section class="theme-rec" :aria-label="$t('theme.recommendedCell')">
+          <div class="theme-rec-boxes">
+            <span v-for="(c, i) in recommendedCells" :key="i" class="theme-rec-box" :class="{ imposed: c.imposed }">
+              {{ c.letter }}
             </span>
           </div>
-        </div>
+          <span class="theme-rec-side">
+            <span class="theme-rec-slot">{{ slotLabel }}</span>
+            <span v-if="imposedInfo" class="theme-rec-imposed">
+              {{ imposedInfo.letter }} {{ $t("theme.imposedBy") }} <b>{{ imposedInfo.word }}</b>
+            </span>
+          </span>
+        </section>
+        <p class="theme-rec-note">{{ $t("theme.mostConstrained") }}</p>
+      </template>
 
-        <div class="step-actions">
-          <n-button size="small" @click="regenerate">{{ $t("theme.regenerate") }}</n-button>
-          <n-button size="small" @click="skip">{{ $t("theme.skip") }}</n-button>
-          <n-button size="small" type="warning" @click="lock">{{ $t("theme.lock") }}</n-button>
-        </div>
-      </div>
-      <p v-else-if="stepResult" class="hint">{{ $t("theme.noMoreSlots") }}</p>
-      <p v-if="stepResult?.themeExhausted" class="hint">
+      <section v-if="candidates.length" class="theme-cands" :aria-label="$t('fill.candidates')"
+        @keydown="onCandKeydown">
+        <button
+          v-for="(c, i) in candidates"
+          :key="c.word"
+          type="button"
+          class="theme-cand"
+          :class="{ active: i === candidateIndex }"
+          @click="place(c)"
+          @mouseenter="preview(c)"
+          @focus="preview(c)"
+          @mouseleave="clearPreview"
+          @blur="clearPreview"
+        >
+          <span class="theme-cand-top">
+            <span class="theme-cand-word">{{ c.word }}</span>
+            <span class="theme-cand-suites">{{ $t("theme.suites", { n: c.possibilities }, c.possibilities) }}</span>
+          </span>
+          <span class="theme-cand-sub">{{ relevanceLabel(c) }}</span>
+        </button>
+        <p v-if="offThemeWords.length" class="theme-offtheme">
+          {{ $t("theme.offTheme") }}
+          <button type="button" class="link-btn" @click="focusOffTheme">{{ offThemeWords.join(", ") }}</button>
+        </p>
+      </section>
+
+      <p v-else-if="stepResult?.themeExhausted" class="theme-exhausted">
         {{ $t("theme.themeExhausted") }}
       </p>
+
+      <p v-if="placeError" class="theme-deadend">{{ $t("theme.placeDeadEnd") }}</p>
+      <!-- Bounded search was cut before a verdict: NOT a dead end. -->
+      <p v-else-if="placeUnknown" class="theme-unverified">{{ $t("theme.placeUnverified") }}</p>
+
+      <div class="theme-spacer"></div>
+      <div v-if="recommendedSlot" class="theme-actions">
+        <button v-if="activeCandidate" type="button" class="mf-btn mf-btn--primary theme-cta" @click="place(activeCandidate)">
+          {{ $t("theme.place") }} <span class="theme-cur">{{ activeCandidate.word }}</span>
+        </button>
+        <button type="button" class="mf-btn" @click="pass">{{ $t("theme.pass") }}</button>
+      </div>
+      <button v-else-if="stepResult" type="button" class="mf-btn mf-btn--primary theme-cta" @click="go('complete')">
+        {{ $t("theme.completeN", { n: slotsRemaining }) }}
+      </button>
     </template>
 
-    <!-- ── Deepen mode: whole grid, anytime ──────────────────────────── -->
+    <!-- ── 3. Compléter ─────────────────────────────────────────────────── -->
     <template v-else>
-      <div class="deepen">
-        <div class="deepen-actions">
-          <n-button :loading="deepening" @click="completeRest">{{ $t("theme.completeRest") }}</n-button>
-          <n-button :disabled="deepening || !deepenBest" @click="findBetter">{{ $t("theme.findBetter") }}</n-button>
-        </div>
-        <div class="deepen-actions">
-          <n-button :disabled="!deepenBest" @click="accept">{{ $t("theme.accept") }}</n-button>
-          <n-button :disabled="!deepenBest" @click="acceptOne">{{ $t("theme.acceptOne") }}</n-button>
-          <n-button :disabled="!placementLog.length" @click="undo">{{ $t("theme.undo") }}</n-button>
-        </div>
-
-        <div class="budget">
-          <span class="budget-label">{{ $t("theme.searchHarder") }}</span>
-          <n-slider v-model:value="searchBudget" :min="500" :max="15000" :step="500" />
-          <span class="budget-value">{{ (searchBudget / 1000).toFixed(1) }}s</span>
-        </div>
-
-        <div class="status">
-          <n-spin v-if="deepening" :size="14" />
-          <span class="status-line">
-            {{ $t("theme.depth") }} {{ deepenProgress?.depth ?? 0 }} ·
-            {{ $t("theme.solutionsFound") }} {{ deepenProgress?.solutions ?? 0 }} ·
-            {{ $t("theme.bestQuality") }}
-            {{ deepenBest ? deepenBest.quality.toFixed(2) : "—" }}
+      <section class="theme-done">
+        <h3>{{ $t("theme.noThemeWordFits") }}</h3>
+        <p>{{ $t("theme.placedSummary", { count: placedCount, slots: slotsRemaining, cells: remainingCells }) }}</p>
+        <div v-if="placedThemeWords.length" class="theme-placed-chips">
+          <span v-for="w in placedThemeWords" :key="w" class="theme-placed-chip">
+            <svg aria-hidden="true" width="10" height="11" viewBox="0 0 11 12">
+              <rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="currentColor" />
+              <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" stroke="currentColor" stroke-width="1.4" fill="none" />
+            </svg>
+            {{ w }}
           </span>
         </div>
+      </section>
+
+      <div class="theme-filters">
+        <button type="button" class="toggle-chip" :aria-pressed="avoidRare" @click="avoidRare = !avoidRare">
+          <svg v-if="avoidRare" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+            <path d="M2 6.5l2.5 2.5L10 3.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
+          </svg>
+          {{ $t("theme.avoidRare") }}
+        </button>
+        <button type="button" class="toggle-chip" :aria-pressed="frenchCommon" @click="frenchCommon = !frenchCommon">
+          <svg v-if="frenchCommon" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12">
+            <path d="M2 6.5l2.5 2.5L10 3.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" />
+          </svg>
+          {{ $t("theme.frenchCommon") }}
+        </button>
+      </div>
+
+      <div class="theme-complete">
+        <button type="button" class="mf-btn mf-btn--primary theme-complete-btn" :disabled="deepening" @click="startDeepen" @mouseenter="previewBest" @focus="previewBest" @mouseleave="clearPreview" @blur="clearPreview">
+          {{ $t("theme.completeN", { n: slotsRemaining }) }}
+        </button>
+        <p class="theme-complete-hint">{{ $t("theme.completeHint") }}</p>
+      </div>
+
+      <div class="theme-status">
+        <n-spin v-if="deepening" :size="14" />
+        <span v-if="deepening" class="theme-status-line">
+          {{ $t("theme.depth") }} {{ deepenProgress?.depth ?? 0 }} ·
+          {{ $t("theme.solutionsFound") }} {{ deepenProgress?.solutions ?? 0 }}
+        </span>
+        <span v-else-if="deepenBest" class="theme-status-line">
+          {{ $t("theme.bestQuality") }} {{ deepenBest.quality.toFixed(2) }}
+        </span>
+      </div>
+
+      <!-- A cut ladder is not a dead end: `budget` must never claim impossibility. -->
+      <p v-if="deepenCut" class="theme-unverified">{{ $t("theme.deepenCut") }}</p>
+      <p v-else-if="deepenResult && deepenResult.status === 'unsolved'" class="theme-deadend">
+        {{ $t("theme.deadEnd") }} ({{ deepenResult.deadSlots.length }})
+      </p>
+
+      <div v-if="deepenBest" class="theme-actions">
+        <button type="button" class="mf-btn mf-btn--primary theme-cta" @click="accept">{{ $t("theme.accept") }}</button>
+        <button type="button" class="mf-btn" @click="acceptOne">{{ $t("theme.acceptOne") }}</button>
+        <button type="button" class="mf-btn" :disabled="!placementLog.length" @click="undo">{{ $t("theme.undo") }}</button>
+      </div>
+
+      <div class="theme-spacer"></div>
+      <div class="theme-foot-links">
+        <button type="button" class="link-btn theme-broaden" @click="go('theme')">{{ $t("theme.broaden") }}</button>
+        <button type="button" class="link-btn" @click="emit('finish-manual')">{{ $t("theme.finishManual") }}</button>
       </div>
     </template>
-
-    <p v-if="placing" class="hint">{{ $t("theme.checking") }}</p>
-    <p v-if="placeError" class="deadend">{{ $t("theme.placeDeadEnd") }}</p>
-    <p v-if="deepenResult && deepenResult.status === 'unsolved'" class="deadend">
-      {{ $t("theme.deadEnd") }} ({{ deepenResult.deadSlots.length }})
-    </p>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
+import { useI18n } from "vue-i18n";
 import { Grid, Cell, Direction, Vec } from "grid";
 import { workerController } from "../../worker";
 import { postEvent } from "../../js/telemetry";
+import { gridSlots } from "../../js/gridProgress";
+import { crossingBounds } from "../../js/slots";
+import { deepenPresentation } from "../../worker/utils/deepen";
 import type {
   StepCandidate,
   StepResult,
@@ -129,15 +233,27 @@ const emit = defineEmits<{
   (event: "place"): void;
   (event: "analysis", value: { heat: ThemeHeat[]; deadSlots: number[] }): void;
   (event: "recommend", cells: { x: number; y: number }[]): void;
+  /** Return to the "À la main" fill mode (handled by FillStep). */
+  (event: "finish-manual"): void;
 }>();
 
-type Mode = "step" | "deepen";
+const { t } = useI18n();
 
-const theme = ref("");
+type ThemeStep = "theme" | "suggestions" | "complete";
+const STEP_ORDER: ThemeStep[] = ["theme", "suggestions", "complete"];
+
+const themeStep = ref<ThemeStep>("theme");
+const themeWords = ref<string[]>([]);
+const wordInput = ref("");
 const loading = ref(false);
-const mode = ref<Mode>("step");
 const placing = ref(false);
 const placeError = ref(false);
+/**
+ * The bounded click-path search was cut before a verdict (`status: "unknown"`).
+ * Kept apart from {@link placeError} so "couldn't verify in time" is never
+ * shown as "this word breaks the grid".
+ */
+const placeUnknown = ref(false);
 const pending = ref<{ word: string; start: Vec; direction: Direction } | null>(null);
 const stepResult = ref<StepResult | null>(null);
 const candidateIndex = ref(0);
@@ -149,16 +265,138 @@ const deepening = ref(false);
 const deepenProgress = ref<DeepenProgress | null>(null);
 const deepenBest = ref<DeepenSolution | null>(null);
 const deepenResult = ref<DeepenResult | null>(null);
-const searchBudget = ref(5000);
-
-const activeCandidate = computed<StepCandidate | null>(
-  () => stepResult.value?.candidates[candidateIndex.value] ?? null
+/**
+ * True when the deepen ladder was **cut** rather than reaching a verdict, so the
+ * UI says "search cut short" instead of "this grid cannot be finished"
+ * (see `worker/utils/deepen.ts`).
+ */
+const deepenCut = computed(
+  () => !!deepenResult.value && deepenPresentation(deepenResult.value) === "cut"
 );
-const recommendedSlot = computed(() => stepResult.value?.slot ?? null);
+// UI-only filters for now: the solver does not consume them yet.
+const avoidRare = ref(true);
+const frenchCommon = ref(true);
 
-function fmt(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
+const theme = computed(() => themeWords.value.join(" "));
+const recommendedSlot = computed(() => stepResult.value?.slot ?? null);
+const candidates = computed<StepCandidate[]>(() => stepResult.value?.candidates ?? []);
+const activeCandidate = computed<StepCandidate | null>(
+  () => candidates.value[candidateIndex.value] ?? null
+);
+
+/** Words of the theme already fully written in the grid. */
+const placedThemeWords = computed(() => {
+  const wanted = new Set(themeWords.value.map((w) => w.toUpperCase()));
+  if (!wanted.size) return [] as string[];
+  const found = new Set<string>();
+  for (const dir of (["horizontal", "vertical"] as Direction[])) {
+    for (const b of props.grid.getWords(dir)) {
+      if (b.length < 2 || !b.cells.every((c) => c.text)) continue;
+      const w = b.cells.map((c) => c.text).join("").toUpperCase();
+      if (wanted.has(w)) found.add(w);
+    }
+  }
+  return [...found];
+});
+const placedCount = computed(() => placedThemeWords.value.length);
+
+const slotsRemaining = computed(() =>
+  gridSlots(props.grid).filter(({ bounds }) => bounds.cells.some((c) => !c.text)).length
+);
+const remainingCells = computed(() => {
+  let n = 0;
+  props.grid.cells.forEach((row) => row.forEach((c) => { if (!c.definition && !c.text) n++; }));
+  return n;
+});
+
+const recommendedCells = computed(() => {
+  const slot = recommendedSlot.value;
+  if (!slot) return [] as { letter: string; imposed: boolean }[];
+  return slot.cells.map((c) => {
+    const letter = props.grid.cells[c.y][c.x].text || "";
+    return { letter, imposed: !!letter };
+  });
+});
+const imposedInfo = computed(() => {
+  const slot = recommendedSlot.value;
+  if (!slot) return null;
+  for (const c of slot.cells) {
+    const letter = props.grid.cells[c.y][c.x].text;
+    if (!letter) continue;
+    const b = crossingBounds(props.grid, c, slot.direction);
+    if (b && b.cells.every((x) => x.text)) {
+      return { letter, word: b.cells.map((x) => x.text).join("") };
+    }
+  }
+  return null;
+});
+const slotLabel = computed(() => {
+  const s = recommendedSlot.value;
+  if (!s) return "";
+  const n = s.direction === "vertical" ? s.start.x : s.start.y;
+  return t(s.direction === "vertical" ? "fill.column" : "fill.row", { n });
+});
+
+/** Theme words (still fitting somewhere) shown as examples in the Thème step. */
+const examples = computed(() => {
+  if (themeStep.value !== "theme") return [] as string[];
+  // Reuse the theme words that the solver kept in the recommended slot, when available.
+  const placed = new Set(placedThemeWords.value);
+  const words = candidates.value.map((c) => c.word).filter((w) => !placed.has(w.toUpperCase()));
+  return words.slice(0, 7);
+});
+const offThemeWords = computed(() =>
+  candidates.value.filter((c) => c.relevance === 0 && c.safe).map((c) => c.word).slice(0, 5)
+);
+const lockNote = computed(() => {
+  if (!placedThemeWords.value.length) return t("theme.lockedNone");
+  return t("theme.lockedNote", { words: placedThemeWords.value.join(" et ") });
+});
+
+const segments = computed(() => [
+  { key: "theme" as const, sub: themeWords.value.length ? themeWords.value.join(", ") : "—" },
+  { key: "suggestions" as const, sub: t("theme.placed", { n: placedCount.value }, placedCount.value) },
+  { key: "complete" as const, sub: t("theme.remaining", { n: slotsRemaining.value }, slotsRemaining.value) },
+]);
+
+function isDone(key: ThemeStep): boolean {
+  return STEP_ORDER.indexOf(key) < STEP_ORDER.indexOf(themeStep.value);
+}
+
+function go(key: ThemeStep) {
+  themeStep.value = key;
+  if (key === "suggestions") requestNext();
+  else if (key === "theme") clearPreview();
+  else if (key === "complete" && !deepening.value) clearPreview();
+}
+
+function addWord() {
+  const w = wordInput.value.trim();
+  wordInput.value = "";
+  if (!w) return;
+  if (themeWords.value.some((x) => x.toUpperCase() === w.toUpperCase())) return;
+  themeWords.value.push(w);
+  postEvent("theme-autocomplete");
+  requestNext();
+}
+function removeWord(w: string) {
+  themeWords.value = themeWords.value.filter((x) => x !== w);
+  requestNext();
+}
+
+function seeSuggestions() {
+  if (!themeWords.value.length) return;
+  themeStep.value = "suggestions";
+  requestNext();
+}
+
+function relevanceLabel(c: StepCandidate): string {
+  const base =
+    c.relevance > 0.5 ? t("theme.relevanceHigh")
+      : c.relevance > 0 ? t("theme.relevanceMid")
+        : t("theme.relevanceNone");
+  const extra = c.relevance > 0 && c.safe ? t("theme.suitePlus") : c.relevance > 0 ? t("theme.suiteNone") : "";
+  return extra ? `${base} · ${extra}` : base;
 }
 
 function clearPreview() {
@@ -168,29 +406,37 @@ function clearPreview() {
 function previewActive() {
   const slot = recommendedSlot.value;
   const cand = activeCandidate.value;
-  if (slot && cand) {
-    props.grid.suggest([cand.word], [slot.start], [slot.direction]);
-  } else {
-    clearPreview();
-  }
-}
-
-function setMode(m: Mode) {
-  if (mode.value === m) return;
-  mode.value = m;
-  if (m === "step") requestNext();
+  if (slot && cand) props.grid.suggest([cand.word], [slot.start], [slot.direction]);
   else clearPreview();
 }
 
-function onAutocomplete() {
-  if (!theme.value.trim()) return;
-  postEvent("theme-autocomplete");
-  requestNext();
+/** ↑/↓ preview, Entrée place, ⌘/Ctrl Entrée completes the rest. */
+function onCandKeydown(evt: KeyboardEvent) {
+  if (themeStep.value !== "suggestions") return;
+  const n = candidates.value.length;
+  if (!n) return;
+  if (evt.key === "ArrowDown") {
+    evt.preventDefault();
+    candidateIndex.value = (candidateIndex.value + 1) % n;
+    previewActive();
+  } else if (evt.key === "ArrowUp") {
+    evt.preventDefault();
+    candidateIndex.value = (candidateIndex.value - 1 + n) % n;
+    previewActive();
+  } else if (evt.key === "Enter") {
+    evt.preventDefault();
+    if (evt.ctrlKey || evt.metaKey) {
+      startCompletion();
+    } else if (activeCandidate.value) {
+      place(activeCandidate.value);
+    }
+  }
 }
 
 function requestNext() {
   loading.value = true;
   placeError.value = false;
+  placeUnknown.value = false;
   clearPreview();
   workerController.nextPlacement(theme.value, props.grid, 50, skipped.value);
 }
@@ -201,7 +447,7 @@ function onNextResult(result: StepResult) {
   candidateIndex.value = 0;
   emit("analysis", { heat: result.heat, deadSlots: result.deadSlots });
   emit("recommend", result.slot ? result.slot.cells : []);
-  previewActive();
+  if (themeStep.value === "suggestions") previewActive();
 }
 
 function preview(c: StepCandidate) {
@@ -216,58 +462,47 @@ function place(c: StepCandidate) {
   if (!slot) return;
   pending.value = { word: c.word, start: slot.start, direction: slot.direction };
   placeError.value = false;
+  placeUnknown.value = false;
   placing.value = true;
   props.grid.suggest([c.word], [slot.start], [slot.direction]);
   postEvent("theme-place");
   workerController.verifyPlace(theme.value, props.grid, c.word, slot.start, slot.direction);
 }
 
+/**
+ * Tri-state answer of the bounded click-path search: `solved` commits,
+ * `unsolved` is the dead-end copy, and `unknown` (search cut before a verdict)
+ * gets its own "couldn't verify in time" message — never the dead-end one.
+ */
 function onPlaceResult(result: PlaceResult) {
   placing.value = false;
   const p = pending.value;
   pending.value = null;
-  if (result.solved && p) {
+  if (result.status === "solved" && p) {
     commitWord(p.word, p.start, p.direction, false);
     emit("place");
     skipped.value = [];
     requestNext();
-  } else {
-    placeError.value = true;
-    clearPreview();
+    return;
   }
+  placeError.value = result.status === "unsolved";
+  placeUnknown.value = result.status === "unknown";
+  clearPreview();
 }
 
-function regenerate() {
-  const n = stepResult.value?.candidates.length ?? 0;
-  if (n === 0) return;
-  candidateIndex.value = (candidateIndex.value + 1) % n;
-  previewActive();
-}
-
-function skip() {
+function pass() {
   const slot = recommendedSlot.value;
   if (!slot) return;
   if (!skipped.value.includes(slot.id)) skipped.value.push(slot.id);
   requestNext();
 }
 
-function lock() {
-  const slot = recommendedSlot.value;
-  const cand = activeCandidate.value;
-  if (!slot || !cand) return;
-  commitWord(cand.word, slot.start, slot.direction, true);
-  emit("place");
-  skipped.value = [];
-  postEvent("theme-lock");
-  requestNext();
+function focusOffTheme() {
+  const idx = candidates.value.findIndex((c) => c.relevance === 0 && c.safe);
+  if (idx >= 0) candidateIndex.value = idx;
 }
 
-function commitWord(
-  word: string,
-  start: Vec,
-  direction: Direction,
-  locked: boolean
-) {
+function commitWord(word: string, start: Vec, direction: Direction, locked: boolean) {
   const bounds = props.grid.getBounds(start, direction);
   if (bounds.length < 2) return;
   const prev = bounds.cells.map((c) => ({ x: c.x, y: c.y, prev: c.text }));
@@ -284,15 +519,7 @@ function undo() {
   requestNext();
 }
 
-// ── Deepen mode ──────────────────────────────────────────────────────────
-function completeRest() {
-  startDeepen();
-}
-
-function findBetter() {
-  startDeepen();
-}
-
+// ── Compléter (whole-grid deepen solver) ─────────────────────────────────
 function startDeepen() {
   if (deepening.value) return;
   deepening.value = true;
@@ -301,7 +528,7 @@ function startDeepen() {
   deepenBest.value = null;
   clearPreview();
   postEvent("theme-deepen");
-  workerController.deepenGrid(theme.value, props.grid, 50, searchBudget.value);
+  workerController.deepenGrid(theme.value, props.grid, 50, 5000);
 }
 
 function onDeepenSolution(sol: DeepenSolution) {
@@ -322,6 +549,7 @@ function onDeepenResult(r: DeepenResult) {
 
 function previewBest() {
   const ps = deepenBest.value?.placements ?? [];
+  if (!ps.length) return;
   props.grid.suggest(
     ps.map((p) => p.word),
     ps.map((p) => ({ x: p.cells[0].x, y: p.cells[0].y })),
@@ -367,9 +595,9 @@ onBeforeUnmount(() => {
   workerController.off("deepen-result", onDeepenResult);
 });
 
-/** Switch to the whole-grid mode and start the solver ("Compléter le reste"). */
+/** "Compléter le reste" from FillStep: land on Compléter and run the solver. */
 function startCompletion() {
-  mode.value = "deepen";
+  themeStep.value = "complete";
   clearPreview();
   startDeepen();
 }
@@ -380,134 +608,481 @@ defineExpose({ startCompletion });
 .theme {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
   width: 100%;
+  min-height: 0;
 }
-.input-row {
+
+.theme-spacer {
+  flex: 1;
+}
+
+/* Fil du thème */
+.theme-track ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
-  gap: 6px;
-  width: 100%;
+  gap: 2px;
 }
-.theme-input {
+
+.theme-track-item {
   flex: 1;
   min-width: 0;
-}
-.heat-hint {
-  font-size: 0.75rem;
-  color: #999;
-  margin: 0;
-}
-.mode-toggle {
   display: flex;
-  gap: 6px;
 }
-.slot-line {
-  font-size: 0.8rem;
-  color: #666;
+
+.theme-track-btn {
+  font: inherit;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 9px;
+  border-radius: var(--mf-radius-md);
+  text-align: left;
+  color: var(--mf-ink);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.theme-track-btn.is-active {
+  background: var(--mf-magenta-soft);
+  border-color: var(--mf-magenta-strong);
+}
+
+.track-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line-strong);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
+  justify-content: center;
+  font-family: var(--mf-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mf-ink-2);
+}
+
+.theme-track-btn.is-active .track-num {
+  background: var(--mf-magenta-strong);
+  border-color: var(--mf-magenta-strong);
+  color: #fff;
+}
+
+.track-num.is-done {
+  background: var(--mf-magenta-soft);
+  border-color: var(--mf-magenta-strong);
+  color: var(--mf-magenta-strong);
+}
+
+.track-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.track-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.theme-track-btn.is-active .track-name {
+  font-weight: 700;
+}
+
+.track-sub {
+  font-size: 11.5px;
+  color: var(--mf-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-sep {
+  display: flex;
+  align-items: center;
+  color: var(--mf-line-strong);
+  font-size: 14px;
+}
+
+/* Thème : chips input */
+.theme-input-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theme-label {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.theme-chips-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+  min-height: 104px;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 2px solid var(--mf-primary);
+  background: var(--mf-surface);
+  align-content: flex-start;
+}
+
+.theme-chip {
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border-radius: 16px;
+  background: var(--mf-magenta-soft);
+  border: 1px solid var(--mf-magenta-strong);
+  color: var(--mf-magenta-strong);
+  font-size: 14px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.theme-chip-x {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  color: var(--mf-magenta-strong);
+  font-size: 15px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.theme-word-input {
+  flex: 1;
+  min-width: 120px;
+  height: 32px;
+  border: 0;
+  font: inherit;
+  font-size: 15px;
+  color: var(--mf-ink);
+  background: transparent;
+}
+
+.theme-word-input:focus-visible {
+  outline: none;
+}
+
+.theme-examples {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.theme-examples-label {
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.theme-example-chips {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  align-items: center;
 }
-.slot-badge {
-  font-family: monospace;
-  letter-spacing: 0.15em;
-  background: #eef3ff;
-  border-radius: 4px;
-  padding: 1px 6px;
-  color: #3056b5;
+
+.theme-example-chip {
+  font-family: var(--mf-font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
 }
-.candidates {
+
+.theme-lock-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mf-ink-2);
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.theme-lock-note svg {
+  flex: 0 0 12px;
+  margin-top: 2px;
+  color: var(--mf-magenta-strong);
+}
+
+.theme-cta {
+  width: 100%;
+  height: 44px;
+  font-size: 15px;
+}
+
+/* Suggestions */
+.theme-rec {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.theme-rec-boxes {
+  display: flex;
+  gap: 4px;
+}
+
+.theme-rec-box {
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--mf-ink);
+  background: var(--mf-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mf-font-mono);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.theme-rec-box.imposed {
+  background: var(--mf-magenta-soft);
+}
+
+.theme-rec-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.theme-rec-slot {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.theme-rec-imposed {
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+}
+
+.theme-rec-imposed b {
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.theme-rec-note {
+  margin: -6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--mf-ink-2);
+}
+
+.theme-cands {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: min(400px, calc(100vh - 420px));
-  overflow-y: auto;
 }
-.candidate {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 4px 8px;
-  border-radius: 6px;
+
+.theme-cand {
+  font: inherit;
   cursor: pointer;
-  background: #f5f5f5;
-}
-.candidate:hover {
-  background: #e8f0fe;
-}
-.candidate.active {
-  outline: 2px solid #4d7cfe;
-}
-.candidate.unsafe {
-  opacity: 0.45;
-}
-.candidate.unsafe:hover {
-  background: #fdecea;
-}
-.word {
-  font-family: monospace;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-}
-.meta {
-  display: flex;
-  gap: 8px;
-  font-size: 0.75rem;
-  color: #999;
-  align-items: center;
-}
-.dead-mark {
-  color: #c62828;
-  font-weight: 700;
-}
-.possibilities {
-  color: #2e7d32;
-  font-weight: 600;
-}
-.step-actions {
-  display: flex;
-  gap: 6px;
-}
-.deepen {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--mf-ink);
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line);
 }
-.deepen-actions {
+
+.theme-cand:hover,
+.theme-cand:focus-visible,
+.theme-cand.active {
+  background: var(--mf-magenta-soft);
+  border-color: var(--mf-magenta-strong);
+}
+
+.theme-cand-top {
   display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  width: 100%;
+}
+
+.theme-cand-word {
+  font-family: var(--mf-font-mono);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: .05em;
+  color: var(--mf-magenta-strong);
+}
+
+.theme-cand-suites {
+  font-family: var(--mf-font-mono);
+  font-size: 12.5px;
+  color: var(--mf-ink);
+}
+
+.theme-cand-sub {
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+}
+
+.theme-offtheme {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.theme-offtheme .link-btn {
+  display: inline;
+  padding: 0;
+}
+
+.theme-exhausted {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.theme-deadend {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mf-error);
+}
+
+/* Inconclusive, not an error: the search ran out of time, the word may be fine. */
+.theme-unverified {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.theme-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.theme-actions .theme-cta {
+  flex: 1;
+}
+
+.theme-cur {
+  font-family: var(--mf-font-mono);
+  letter-spacing: .05em;
+}
+
+/* Compléter */
+.theme-done {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+}
+
+.theme-done h3 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.theme-done p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mf-ink);
+}
+
+.theme-done p b {
+  font-family: var(--mf-font-mono);
+  font-weight: 600;
+}
+
+.theme-placed-chips {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.theme-placed-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  background: var(--mf-magenta-soft);
+  border: 1px solid var(--mf-magenta-strong);
+  color: var(--mf-magenta-strong);
+  font-family: var(--mf-font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.theme-filters {
+  display: flex;
+  gap: 8px;
   flex-wrap: wrap;
 }
-.budget {
+
+.theme-complete {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 10px;
 }
-.budget-label {
-  font-size: 0.75rem;
-  color: #666;
-  white-space: nowrap;
+
+.theme-complete-btn {
+  width: 100%;
+  height: 48px;
+  font-size: 16px;
 }
-.budget-value {
-  font-size: 0.75rem;
-  color: #999;
-  min-width: 2.6em;
-  text-align: right;
+
+.theme-complete-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mf-ink-2);
 }
-.status {
+
+.theme-status {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
-  color: #666;
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
   min-height: 1.2em;
 }
-.hint,
-.deadend {
-  font-size: 0.85rem;
-  color: #888;
+
+.theme-foot-links {
+  display: flex;
+  justify-content: space-between;
+  border-top: 1px solid var(--mf-line);
+  padding-top: 14px;
 }
-.deadend {
-  color: #c62828;
+
+.theme-broaden {
+  color: var(--mf-magenta-strong);
 }
 </style>

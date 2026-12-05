@@ -1,7 +1,8 @@
 <template>
   <Layout :title="$t('passwordreset.title')" :alert="alert">
     <template #default>
-      <n-form-item :label="$t('register.password')" path="password">
+      <p class="auth-subtitle">{{ $t("passwordreset.subtitle") }}</p>
+      <n-form-item :label="$t('passwordreset.password')" path="password">
         <n-input role="password" type="password" placeholder="password" v-model:value="password"></n-input>
       </n-form-item>
       <n-form-item :label="$t('register.confirmPassword')" path="password">
@@ -9,12 +10,12 @@
       </n-form-item>
     </template>
     <template #footer>
-      <n-button class="cancel-btn" type="info" @click="cancel">{{
-        $t("register.cancel")
-      }}</n-button>
-      <n-button class="register-btn" type="primary" @click="register">{{
-        $t("passwordreset.submit")
-      }}</n-button>
+      <button type="button" class="mf-btn mf-btn--primary auth-primary register-btn" @click="register">
+        {{ $t("passwordreset.submit") }}
+      </button>
+      <p class="auth-alt">
+        <button type="button" class="auth-link cancel-btn" @click="cancel">{{ $t("register.cancel") }}</button>
+      </p>
     </template>
   </Layout>
 </template>
@@ -56,9 +57,5 @@ async function cancel() {
 }
 </script>
 
-<style>
-.auth-footer {
-  justify-content: space-between;
-}
-</style>
+
 

@@ -1,5 +1,14 @@
 import { Grid } from "grid";
-import type { Bounds, Cell, CellProba, Direction, Vec } from "grid";
+import type { Bounds, Direction, Vec } from "grid";
+import type { BlockedCell } from "auto-fill";
+import type { HandAnalysis, HandSlot } from "../worker/utils/hand";
+
+/** Letters and definitions of a grid: what an AC-3 analysis depends on. */
+export function gridSignature(grid: Grid): string {
+  return grid.cells
+    .map((row) => row.map((c) => (c.definition ? "#" : c.text || ".")).join(""))
+    .join("/");
+}
 
 /** Spreadsheet-like name of a cell: column letter + row number, e.g. "G0". */
 export function cellName({ x, y }: Vec): string {
@@ -28,32 +37,46 @@ export function crossingBounds(grid: Grid, cell: Vec, dir: Direction): Bounds | 
   return b && b.length >= 2 ? b : null;
 }
 
-/** Letters that can still go in a cell, from the heatmap data (-1: unknown). */
-export function playableLetters(cellProbas: CellProba[][], { x, y }: Vec): number {
-  const p = cellProbas?.[y]?.[x];
-  if (!p) return -1;
-  return Object.values(p.inter).filter((v) => v > 0).length;
+/** Letters that can still go in a square, from the AC-3 analysis (-1: unknown). */
+export function playableLetters(analysis: HandAnalysis | null, { x, y }: Vec): number {
+  const l = analysis?.letters?.[y]?.[x];
+  if (!l) return -1;
+  return Object.values(l).filter((v) => v > 0).length;
 }
 
-/** Empty cells of a slot where no letter fits any more. */
-export function deadCells(cellProbas: CellProba[][], bounds: Bounds): Cell[] {
-  if (!cellProbas.length) return [];
-  return bounds.cells.filter((c) => !c.text && playableLetters(cellProbas, c) === 0);
+/** Words that can still go through a square (sum over its letters), -1 if unknown. */
+export function squareHeat(analysis: HandAnalysis | null, { x, y }: Vec): number {
+  const l = analysis?.letters?.[y]?.[x];
+  if (!l) return -1;
+  return Object.values(l).reduce((acc, v) => acc + v, 0);
 }
 
-/** All slots that contain a dead cell (one entry per slot). */
-export function deadSlots(
-  grid: Grid,
-  cellProbas: CellProba[][]
-): { bounds: Bounds; dir: Direction; dead: Cell[] }[] {
-  if (!cellProbas.length) return [];
-  const res: { bounds: Bounds; dir: Direction; dead: Cell[] }[] = [];
-  for (const dir of ["horizontal", "vertical"] as Direction[]) {
-    for (const bounds of grid.getWords(dir)) {
-      if (bounds.length < 2) continue;
-      const dead = deadCells(cellProbas, bounds);
-      if (dead.length) res.push({ bounds, dir, dead });
-    }
-  }
-  return res;
+export interface BlockedSlot {
+  bounds: Bounds;
+  dir: Direction;
+  slot: HandSlot;
+  /** Squares the solver blames for this slot, with the reason. */
+  causes: BlockedCell[];
+}
+
+/** Slots that block the grid (root causes only, one entry per slot). */
+export function blockedSlots(grid: Grid, analysis: HandAnalysis | null): BlockedSlot[] {
+  // A slightly stale analysis (one keystroke behind) is kept rather than
+  // flickering the blocked panel off and on while the worker catches up.
+  if (!analysis) return [];
+  return analysis.slots
+    .filter((s) => s.blocked)
+    .map((slot) => ({
+      bounds: grid.getBounds(slot.start, slot.direction),
+      dir: slot.direction,
+      slot,
+      causes: analysis.blockedCells.filter((b) => b.slotId === slot.id),
+    }))
+    .filter((b) => b.bounds && b.bounds.length >= 2);
+}
+
+/** The blocked slot matching `bounds`, if any. */
+export function blockedSlotAt(list: BlockedSlot[], bounds: Bounds | null, dir: Direction): BlockedSlot | null {
+  if (!bounds) return null;
+  return list.find((b) => b.dir === dir && Grid.equal(b.bounds.start, bounds.start)) ?? null;
 }

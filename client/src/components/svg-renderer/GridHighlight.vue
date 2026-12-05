@@ -23,6 +23,7 @@
     </span>
     <span v-for="{ style, key, problem } in highlights" :class="`problem ${problem}`" :key="key" :style="style">
     </span>
+    <span v-for="{ style, key } in mentionBoxes" class="mention" :key="key" :style="style"></span>
     <span class="gridhighlight" v-if="visible && tooltip">
       <span class="highlight"> </span>
       <span class="tooltip" @mouseenter="hovered = true" @mouseleave="hovered = false" @mousemove="onMouseMove">
@@ -51,7 +52,6 @@
 import { computed, ref, toRaw, watch, watchEffect } from "vue";
 import {
   Cell,
-  CellProba,
   Direction,
   Grid,
   GridStyle,
@@ -65,6 +65,9 @@ import {
 } from "./utils";
 import { heatBucket, heatColors } from "../../theme/heat";
 import { overlay } from "../../theme/tokens";
+import type { HandAnalysis } from "../../worker/utils/hand";
+import type { BlockedSlot } from "../../js/slots";
+import type { Mention } from "../../js/mentions";
 import { api } from "../../api";
 import { Mode } from "../../types";
 import { workerController } from "../../worker";
@@ -79,7 +82,10 @@ const props = defineProps<{
    * The grid to edit
    */
   cell: Cell;
-  cellProbas: CellProba[][];
+  /** AC-3 analysis of the grid (heatmap and blocked squares). */
+  analysis: HandAnalysis | null;
+  /** Slots blocking the grid, outlined on the heatmap. */
+  blocked?: BlockedSlot[];
   mode: Mode;
   grid: Grid;
   style: GridStyle;
@@ -88,6 +94,8 @@ const props = defineProps<{
   dir: Direction;
   themeHeat?: { x: number; y: number; domain: number }[];
   recommendedSlot?: { x: number; y: number }[];
+  /** Words / cells hovered in the aside. */
+  mentions?: Mention[];
 }>();
 const emit = defineEmits<{
   /**
@@ -189,13 +197,22 @@ const highlights = computed(() => {
   return res;
 });
 
-function getLetters(cell: Cell, heatmapLetters: CellProba[][]) {
-  if (!heatmapLetters || !cell) return "";
-  const row = heatmapLetters[cell.y];
-  if (!row) return "";
-  const cellHeatmap = row[cell.x];
-  if (!cellHeatmap) return "";
-  const letters = Object.entries(cellHeatmap.inter).sort(
+const mentionBoxes = computed(() =>
+  [...new Map((props.mentions ?? []).map((m) => [`${m.x}-${m.y}-${m.length > 1 ? m.dir : ""}-${m.length}`, m]))].map(([key, m]) => ({
+    key,
+    style: {
+      width: cellAndBorderSize(props, m.dir === "horizontal" ? m.length : 1),
+      height: cellAndBorderSize(props, m.dir === "horizontal" ? 1 : m.length),
+      transform: useTransform(props, m as unknown as Cell),
+    },
+  }))
+);
+
+function getLetters(cell: Cell, analysis: HandAnalysis | null) {
+  if (!analysis || !cell) return "";
+  const cellLetters = analysis.letters[cell.y]?.[cell.x];
+  if (!cellLetters) return "";
+  const letters = Object.entries(cellLetters).sort(
     ([_, a], [__, b]) => b - a
   );
   return letters
@@ -208,13 +225,7 @@ function getLetters(cell: Cell, heatmapLetters: CellProba[][]) {
 async function refreshHeatmap() {
   // Number of words that can still go through each cell, bucketed like the
   // legend under the grid (≥ 200 / 50–200 / < 50 / none).
-  const colors = props.cellProbas.map((row) =>
-    row.map(({ inter, empty }) => {
-      if (!empty) return null;
-      const total = Object.values(inter).reduce((acc, v) => acc + v, 0);
-      return heatColors[heatBucket(total)];
-    })
-  );
+  const letters = props.analysis?.letters ?? [];
   const canvas = heatmapref.value;
   const width = cellWidth.value;
   if (canvas && width) {
@@ -224,21 +235,39 @@ async function refreshHeatmap() {
     canvas.style.height = `${width * props.grid.rows}px`;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    colors.forEach((row, i) => {
-      row.forEach((color, j) => {
-        if (!props.cellProbas[i][j].empty
-          || props.grid.cells[i][j].definition
-          || !color) return;
-        ctx.fillStyle = color;
-
-        ctx.fillRect(j * width, i * width, width, width);
-      });
-    });
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let y = 0; y < props.grid.rows; y++) {
+      for (let x = 0; x < props.grid.cols; x++) {
+        const cell = props.grid.cells[y][x];
+        const l = letters[y]?.[x];
+        if (!l || cell.definition || cell.text) continue;
+        const total = Object.values(l).reduce((acc, v) => acc + v, 0);
+        ctx.fillStyle = heatColors[heatBucket(total)];
+        ctx.fillRect(x * width, y * width, width, width);
+      }
+    }
+    // Blocked slots: the squares to blame, then an outline around the slot.
+    for (const b of props.blocked ?? []) {
+      ctx.fillStyle = overlay.heatNone;
+      for (const c of b.causes) {
+        if (props.grid.cells[c.y]?.[c.x]?.text) ctx.fillRect(c.x * width, c.y * width, width, width);
+      }
+      const first = b.bounds.cells[0];
+      const last = b.bounds.cells[b.bounds.cells.length - 1];
+      ctx.strokeStyle = overlay.blockedOutline;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(
+        first.x * width + 1.5,
+        first.y * width + 1.5,
+        (last.x - first.x + 1) * width - 3,
+        (last.y - first.y + 1) * width - 3
+      );
+    }
   }
 }
 
 watchEffect(() => {
-  hotLetters.value = getLetters(props.cell, props.cellProbas);
+  hotLetters.value = getLetters(props.cell, props.analysis);
   refreshHeatmap();
   refreshThemeHeat();
 });
@@ -354,19 +383,22 @@ function add() {
 
 .gridhighlightcontainer>.gridhighlight>.tooltip {
   pointer-events: visible;
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
   padding: 6px 10px;
   background-color: var(--mf-surface);
   color: var(--mf-ink);
   font-size: 13px;
   border: 1px solid var(--mf-line);
   border-radius: 8px;
-  box-shadow: 0 8px 20px -12px rgba(43, 11, 23, .45);
-  margin-left: -5px;
-  margin-top: 5px;
+  box-shadow: 0 8px 20px -12px rgba(14, 47, 49, .45);
   display: flex;
   align-content: flex-start;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
 }
 
 .gridhighlightcontainer>.heatmap {
@@ -405,8 +437,16 @@ function add() {
   z-index: -1;
 }
 
+.gridhighlightcontainer>.mention {
+  pointer-events: none;
+  background: color-mix(in srgb, var(--mf-primary) 22%, transparent);
+  outline: 3px solid var(--mf-primary);
+  outline-offset: -1px;
+  border-radius: 3px;
+}
+
 .problem.incomplete {
-  background-color: rgba(255, 207, 153, .75);
+  background-color: rgba(130, 9, 51, .16);
 }
 
 .problem.unknown {
@@ -418,7 +458,7 @@ function add() {
 }
 
 .problem.noarrow {
-  background-color: rgba(159, 208, 240, .75);
+  background-color: rgba(150, 186, 240, .7);
 }
 
 .problem.too-many-arrows {

@@ -16,8 +16,14 @@ const routes: Array<RouteRecordRaw> = [
     meta: { requiresAuth: false },
   },
   {
+    path: "/help",
+    name: "help",
+    component: () => import("../views/Help.vue"),
+    meta: { requiresAuth: false },
+  },
+  {
     path: "/about",
-    redirect: "/",
+    redirect: "/help#apropos",
   },
   {
     path: "/grids",

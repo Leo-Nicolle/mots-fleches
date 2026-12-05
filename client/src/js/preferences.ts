@@ -14,8 +14,20 @@ export type Preferences = {
   };
   tips:{
     hasSeenAutoLayoutTip: boolean;
-  }
+  };
+  meta: {
+    /** version of the stored preferences, see PREFERENCES_VERSION */
+    version: number;
+  };
 };
+/**
+ * Version of the stored preferences format.
+ * 2: auto line wrap of definitions became on by default. Preferences stored
+ *    before (no version) get it switched on once: until then `false` was only
+ *    the default value, written back with every other preference.
+ */
+export const PREFERENCES_VERSION = 2;
+const STORAGE_KEY = "motsflex-preferences";
 type Events = {
   update: [Preferences];
 };
@@ -29,20 +41,23 @@ const defaults: Preferences = {
     changeMode: "Space",
   },
   editing: {
-    autoLayoutDefinitions: false,
+    autoLayoutDefinitions: true,
   },
   tips: {
     hasSeenAutoLayoutTip: false,
-  }
+  },
+  meta: {
+    version: PREFERENCES_VERSION,
+  },
 };
 
-class Prefs extends EventEmmiter<Events> {
+export class Prefs extends EventEmmiter<Events> {
   private preferences: Preferences = this.load();
   constructor() {
     super();
   }
   load(): Preferences {
-    const stored = localStorage.getItem("motsflex-preferences");
+    const stored = localStorage.getItem(STORAGE_KEY);
     if (!stored) return structuredClone(defaults);
     const parsed = JSON.parse(stored);
     // Merge one level deep so preferences saved before a new category (e.g.
@@ -51,10 +66,18 @@ class Prefs extends EventEmmiter<Events> {
     for (const key of Object.keys(merged) as (keyof Preferences)[]) {
       Object.assign(merged[key], parsed[key]);
     }
+    const version = parsed.meta?.version ?? 1;
+    if (version < 2) {
+      merged.editing.autoLayoutDefinitions = true;
+    }
+    if (version < PREFERENCES_VERSION) {
+      merged.meta.version = PREFERENCES_VERSION;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    }
     return merged;
   }
   save() {
-    localStorage.setItem("motsflex-preferences", JSON.stringify(this.preferences));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.preferences));
   }
   get(str: string) {
     return str.split('.').reduce((acc, cur) => acc[cur], this.preferences);

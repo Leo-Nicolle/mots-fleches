@@ -1,6 +1,6 @@
 import { Grid, Direction } from "grid";
 import { AC3Solver, AnytimeFiller, DictionaryIndex, Filler, scorePlacements } from "auto-fill";
-import type { Placement, RawSlot, PlacementCandidate } from "auto-fill";
+import type { FillReason, FillResult, Placement, RawSlot, PlacementCandidate } from "auto-fill";
 
 /** A parsed per-locale embedding asset (see scripts/build-embeddings.mjs). */
 export interface ThemeVectors {
@@ -171,7 +171,14 @@ function buildSlots(grid: Grid): SlotInfo[] {
   return slots;
 }
 
-function buildRawSlots(grid: Grid): RawSlot[] {
+/**
+ * The grid's word slots in the shape `AC3Solver`/`Filler` expect (length ≥ 2).
+ *
+ * Shared with the deep worker (`workers/deep.ts`) so both sides derive slots
+ * identically — the plan a worker recomputes and the grid the pool sent must
+ * agree on slot ids.
+ */
+export function buildRawSlots(grid: Grid): RawSlot[] {
   const raw: RawSlot[] = [];
   (["horizontal", "vertical"] as Direction[]).forEach((direction) => {
     grid.getWords(direction).forEach((b) => {
@@ -195,8 +202,11 @@ function getPlacedWords(grid: Grid): Set<string> {
   return placed;
 }
 
-/** Grid cells in the shape AC3Solver expects. */
-function toCells(grid: Grid) {
+/**
+ * Grid cells in the shape AC3Solver expects (`cells[y][x]`), shared with the
+ * deep worker like {@link buildRawSlots}.
+ */
+export function toCells(grid: Grid) {
   return grid.cells.map((row, y) =>
     row.map((cell, x) => ({
       x,
@@ -335,9 +345,54 @@ function buildPriority(
   return map;
 }
 
+/**
+ * Verdict of the interactive click path on one placement
+ * (`solver-completeness.md` §1).
+ *
+ * - `solved` — a full fill exists with this word in place: commit it.
+ * - `unsolved` — the bounded search reached a verdict that the cap cannot
+ *   change: a root dead end, or a tree fully explored without hitting the
+ *   candidate cap. No fill exists with this word in place.
+ * - `unknown` — **inconclusive**: the search was cut (3 s wall clock, node
+ *   budget) or it ran out of candidate cap, so its "no fill" rests on a
+ *   truncated candidate list. It must never be shown as "this word breaks the
+ *   grid".
+ */
+export type PlaceStatus = "solved" | "unsolved" | "unknown";
+
 export interface PlaceResult {
-  solved: boolean;
+  status: PlaceStatus;
+  /** Slots that died during the search: the witness for an unblocking edit. */
   deadSlots: number[];
+}
+
+/**
+ * Map a bounded fill to the tri-state click verdict — the click path may only
+ * claim what it actually computed:
+ *
+ * | fill result                                   | verdict      |
+ * | --------------------------------------------- | ------------ |
+ * | `solved`                                      | `solved`     |
+ * | `unsolved` + `dead-end`                       | `unsolved`   |
+ * | `unsolved` + `exhausted`, `!bounds.truncated` | `unsolved`   |
+ * | `unsolved` + `exhausted`, `bounds.truncated`  | `unknown`    |
+ * | `unsolved` + `budget`                         | `unknown`    |
+ *
+ * `dead-end` is a root inconsistency, so it is candidate-cap independent and a
+ * real verdict. An `exhausted` tree is a verdict **only when the candidate cap
+ * never cut a slot's list**: the click path runs with `maxCandidates: 40`, so a
+ * truncated exhaustion proves merely "no fill up to 40 candidates per slot" —
+ * relative, hence `unknown`, exactly like the `budget` cut it is easy to
+ * confuse it with.
+ */
+export function placeStatus(result: FillResult): PlaceStatus {
+  if (result.status === "solved") return "solved";
+  if (result.reason === "dead-end") return "unsolved";
+  if (result.reason === "exhausted") {
+    return result.bounds.truncated ? "unknown" : "unsolved";
+  }
+  // `budget`: interrupted, inconclusive by construction.
+  return "unknown";
 }
 
 export interface FinishResult {
@@ -350,6 +405,12 @@ export interface FinishResult {
  * Check whether the grid can still be completed if `word` is placed at
  * `start`/`direction`. Runs a real backtracking fill (bounded), so it rejects
  * placements that only arc-consistency would wrongly accept.
+ *
+ * This stays the **approximate** tier (`solver-completeness.md` §3): bounded by
+ * 40 candidates per slot and 3 s of wall clock, run on every click. So it
+ * answers tri-state — the caller must render `"unknown"` as "couldn't verify",
+ * never as a dead end. Only the deep tier (the worker pool) may claim that a
+ * grid cannot be filled.
  */
 export function canPlace(
   dict: DictionaryIndex | null,
@@ -362,14 +423,18 @@ export function canPlace(
   topN: number
 ): PlaceResult {
   const grid = Grid.unserialize(gridJson);
-  if (!dict) return { solved: false, deadSlots: [] };
+  // No dictionary ⇒ no fill is possible at all (every slot is filled from it),
+  // so this placement cannot complete anything: a verdict, not a cut.
+  if (!dict) return { status: "unsolved", deadSlots: [] };
 
+  // The word does not fit a word slot as entered (single cell) — dead end.
   const bounds = grid.getBounds(start, direction);
-  if (bounds.length < 2) return { solved: false, deadSlots: [] };
+  if (bounds.length < 2) return { status: "unsolved", deadSlots: [] };
   const pattern = bounds.cells
     .map((c) => (c.text.length ? c.text : "*"))
     .join("");
-  if (!matchesPattern(word, pattern)) return { solved: false, deadSlots: [] };
+  // The word contradicts letters already in the slot — a real dead end.
+  if (!matchesPattern(word, pattern)) return { status: "unsolved", deadSlots: [] };
 
   const cells = toCells(grid);
   bounds.cells.forEach(({ x, y }, i) => {
@@ -386,9 +451,10 @@ export function canPlace(
     shouldStop: () => Date.now() > deadline,
   });
 
-  return result.status === "solved"
-    ? { solved: true, deadSlots: [] }
-    : { solved: false, deadSlots: result.deadSlots };
+  return {
+    status: placeStatus(result),
+    deadSlots: result.status === "solved" ? [] : result.deadSlots,
+  };
 }
 
 /** Complete the grid with backtracking, biased toward theme words. */
@@ -614,6 +680,17 @@ export interface DeepenResult {
   placements: Placement[];
   deadSlots: number[];
   quality: number;
+  /**
+   * Why the run ended without a fill, forwarded from `AnytimeResult.reason`
+   * (`solver-completeness.md` §1):
+   *
+   * - `"budget"` — the ladder was **cut** (the 5 s wall clock or `shouldStop`):
+   *   inconclusive, so it must never be shown as "this grid cannot be
+   *   finished";
+   * - `"dead-end"` / `"exhausted"` — a verdict (the ladder reached one);
+   * - `null` — the grid was solved.
+   */
+  reason: FillReason | null;
 }
 
 /**
@@ -621,6 +698,11 @@ export interface DeepenResult {
  * best solution to `onSolution` and throttled progress to `onProgress`, and
  * returns the best found when the budget (`timeBudgetMs` or `shouldStop`) is
  * exhausted.
+ *
+ * Because that budget is a **wall clock**, an unsolved result is only a verdict
+ * when `reason` is `"dead-end"`/`"exhausted"`; `"budget"` means the run was cut
+ * and proves nothing. Callers must keep the two apart
+ * (see `utils/deepen.ts::deepenPresentation`).
  */
 export function deepenGrid(
   dict: DictionaryIndex | null,
@@ -634,7 +716,9 @@ export function deepenGrid(
   shouldStop?: () => boolean
 ): DeepenResult {
   if (!dict) {
-    return { status: "unsolved", placements: [], deadSlots: [], quality: 0 };
+    // Nothing ran at all, so there is no verdict to report — and
+    // `reason: null` means "solved". `budget` is the inconclusive reason.
+    return { status: "unsolved", placements: [], deadSlots: [], quality: 0, reason: "budget" };
   }
   const grid = Grid.unserialize(gridJson);
   const cells = toCells(grid);
@@ -651,6 +735,18 @@ export function deepenGrid(
   });
 
   return result.status === "solved"
-    ? { status: "solved", placements: result.placements, deadSlots: [], quality: result.quality }
-    : { status: "unsolved", placements: [], deadSlots: result.deadSlots, quality: 0 };
+    ? {
+        status: "solved",
+        placements: result.placements,
+        deadSlots: [],
+        quality: result.quality,
+        reason: null,
+      }
+    : {
+        status: "unsolved",
+        placements: [],
+        deadSlots: result.deadSlots,
+        quality: 0,
+        reason: result.reason,
+      };
 }

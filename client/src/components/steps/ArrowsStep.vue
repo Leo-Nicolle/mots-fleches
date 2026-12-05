@@ -23,7 +23,9 @@
           @click="setArrow(exit, opt.arrow)">{{ $t(`arrows.${opt.kind}`) }}</button>
       </div>
       <div v-if="fed(exit)" class="feeds">
-        <span class="step-note">{{ $t("arrows.feeds", { slot: slotLabel(fed(exit)!), n: fed(exit)!.bounds.length }) }}</span>
+        <MentionLink class="step-note" :targets="[slotMention(fed(exit)!.bounds, fed(exit)!.dir)]">
+          {{ $t("arrows.feeds", { slot: slotLabel(fed(exit)!), n: fed(exit)!.bounds.length }) }}
+        </MentionLink>
         <span class="mini-letters">
           <span v-for="c in fed(exit)!.bounds.cells" :key="`${c.x}-${c.y}`">{{ c.text || "·" }}</span>
         </span>
@@ -36,13 +38,20 @@
   <p v-else class="step-empty">{{ $t("arrows.pickDefinition") }}</p>
 
   <div v-if="missing.length" class="callout callout--warn">
-    <div class="step-row">
-      <h3>{{ $t("arrows.missing", { n: missing.length }, missing.length) }}</h3>
-      <span class="step-meta">{{ missing.slice(0, 4).map((m) => cellName(m.bounds.start)).join(" · ") }}{{ missing.length > 4 ? " …" : "" }}</span>
+    <div class="missing-head">
+      <h3>
+        <MentionLink :targets="missingMentions">{{ $t("arrows.missing", { n: missing.length }, missing.length) }}</MentionLink>
+      </h3>
+      <span class="step-meta">
+        <template v-for="(m, i) in missing.slice(0, MAX_LISTED)" :key="i">
+          <MentionLink :targets="[missingMentions[i]]">{{ cellName(m.bounds.start) }} {{ m.dir === "vertical" ? "↓" : "→" }}</MentionLink>{{ i < Math.min(missing.length, MAX_LISTED) - 1 ? " · " : "" }}
+        </template>{{ missing.length > MAX_LISTED ? " …" : "" }}
+      </span>
     </div>
     <p v-if="proposals.length" class="step-note">{{ $t("arrows.proposeHint", { n: proposals.length }, proposals.length) }}</p>
     <p v-else class="step-note">{{ $t("arrows.noProposal") }}</p>
-    <button v-if="proposals.length" type="button" class="mf-btn mf-btn--primary" @click="propose">
+    <button v-if="proposals.length" type="button" class="mf-btn mf-btn--primary"
+      v-on="hoverOn(proposals.map((p) => cellMention(p.cell)))" @click="propose">
       {{ $t("arrows.propose", { n: proposals.length }, proposals.length) }}
     </button>
   </div>
@@ -64,6 +73,8 @@ import type { Step } from "../../types";
 import type { GridProgress } from "../../js/gridProgress";
 import { applyArrows, exitsOf, fedSlot, proposeArrows, slotsWithoutArrow, type Exit } from "../../js/arrows";
 import { cellName, slotIndex } from "../../js/slots";
+import MentionLink from "./MentionLink.vue";
+import { cellMention, slotMention, useMentions } from "../../js/mentions";
 import "./steps.css";
 
 const props = defineProps<{
@@ -78,6 +89,8 @@ const emit = defineEmits<{
   (event: "go", step: Step): void;
 }>();
 const { t } = useI18n();
+const { hoverOn } = useMentions();
+const MAX_LISTED = 6;
 
 const isDefinition = computed(() => !Grid.equal(props.focus, nullCell) && props.focus.definition);
 const exits = computed(() => (isDefinition.value ? exitsOf(props.focus) : []));
@@ -109,6 +122,7 @@ const missing = computed(() => {
   props.version;
   return slotsWithoutArrow(props.grid);
 });
+const missingMentions = computed(() => missing.value.map((m) => slotMention(m.bounds, m.dir)));
 const proposals = computed(() => {
   props.version;
   return proposeArrows(props.grid);
@@ -122,6 +136,16 @@ function propose() {
 <style scoped>
 .exit {
   padding-bottom: 6px;
+}
+
+.missing-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.missing-head h3 {
+  margin: 0;
 }
 
 .feeds {
