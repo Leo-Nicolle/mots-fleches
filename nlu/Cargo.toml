@@ -1,0 +1,19 @@
+[package]
+name = "mots-nlu"
+version = "0.1.0"
+edition = "2021"
+description = "Averaged-perceptron UPOS tagger for French (port of spaCy's tagger), WASM-ready"
+
+[lib]
+name = "mots_nlu"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "train"
+path = "src/bin/train.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
