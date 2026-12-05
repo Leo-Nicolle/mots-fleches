@@ -34,3 +34,6 @@ server/api/src/services/grid-progress.ts
 nlu/target/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Trained UPOS model (rebuild it locally; see nlu/)
+client/public/fr-upos.bin
