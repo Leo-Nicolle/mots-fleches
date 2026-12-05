@@ -3,7 +3,9 @@ import type { Grid } from "grid";
 import {
   DEFAULT_MAX_JOBS,
   DEFAULT_PROOF_MAX_NODES,
+  DEFAULT_PROOF_TIME_BUDGET_MS,
   DEFAULT_VERIFY_MAX_NODES_PER_EDIT,
+  DEFAULT_VERIFY_TIME_BUDGET_MS,
   DeepPool,
   poolSize,
 } from "../../src/worker/deep-pool";
@@ -205,6 +207,48 @@ describe("measured defaults", () => {
     expect(explore[0].options.maxEdits).toBe(2);
     // Compound edits are not shardable: no candidate fan-out happens.
     expect(requestsOfType("plan-edits")).toHaveLength(0);
+    pool.destroy();
+  });
+});
+
+describe("clock budgets", () => {
+  it("gives each split-root job 4 s unless overridden", async () => {
+    const pool = fakePool();
+    await pool.proveUnfillable(grid);
+    expect(DEFAULT_PROOF_TIME_BUDGET_MS).toBe(4_000);
+    expect(requestsOfType("split-run")[0].options.timeBudgetMs).toBe(4_000);
+    pool.destroy();
+  });
+
+  it("gives each candidate verification 1.5 s unless overridden", async () => {
+    const pool = fakePool();
+    await pool.exploreUnblocks(grid);
+    expect(DEFAULT_VERIFY_TIME_BUDGET_MS).toBe(1_500);
+    expect(requestsOfType("plan-edits")[0].options.timeBudgetMs).toBe(1_500);
+    pool.destroy();
+  });
+
+  it("honours an explicit clock budget and the Infinity opt-out", async () => {
+    const pool = fakePool();
+    await pool.proveUnfillable(grid, { timeBudgetMs: 250 });
+    expect(requestsOfType("split-run")[0].options.timeBudgetMs).toBe(250);
+
+    const optedOut = fakePool();
+    // `Infinity` must survive the defaulting and the postMessage, otherwise a
+    // caller cannot ask for a clock-free (node-bounded only) run.
+    await optedOut.proveUnfillable(grid, { timeBudgetMs: Infinity });
+    const runs = requestsOfType("split-run");
+    expect(runs[runs.length - 1].options.timeBudgetMs).toBe(Infinity);
+    pool.destroy();
+    optedOut.destroy();
+  });
+
+  it("keeps the node budgets as the deterministic bound alongside the clock", async () => {
+    const pool = fakePool();
+    await pool.proveUnfillable(grid, { timeBudgetMs: 250, maxNodes: 99 });
+    const options = requestsOfType("split-run")[0].options;
+    expect(options.timeBudgetMs).toBe(250);
+    expect(options.maxNodes).toBe(99);
     pool.destroy();
   });
 });
