@@ -96,18 +96,27 @@ function fillInto(cells: GridCell[][], placements: Placement[]): GridCell[][] {
 }
 
 /**
- * The evidence rule for a solved split-root verdict: `placements` really
- * complete the job grid they belong to (the job grid already has the root word
- * written), every slot spells a dictionary word, and AC-3 agrees.
+ * The D1 property: a solved `SplitRootVerdict.placements` is a fill of the
+ * **input** grid (the one the caller passed), not merely of a job grid. Replay
+ * it and require every white square to hold a letter and every slot to spell a
+ * dictionary word — a job-only fill leaves the root Slot blank, which is what
+ * the verifier caught.
  */
-function expectCompleteFill(
+function expectCoversInputGrid(
   words: string[],
-  cells: GridCell[][],
+  inputCells: GridCell[][],
   placements: Placement[]
 ): void {
-  const filled = fillInto(cells, placements);
+  expect(placements.length).toBeGreaterThan(0);
+  const filled = fillInto(inputCells, placements);
+  for (const row of filled) {
+    for (const cell of row) {
+      if (!cell.definition) expect(cell.text).toHaveLength(1); // no white square left
+    }
+  }
   const slots = buildSlots(filled);
   const dict = new Set(words);
+  expect(slots.length).toBeGreaterThan(0);
   for (const slot of slots) {
     const word = slot.cells.map(({ x, y }) => filled[y][x].text).join("");
     expect(dict.has(word)).toBe(true);
@@ -324,9 +333,22 @@ describe("mergeSplitRoot: proof semantics", () => {
     expect(verdict.proven).toBe(false); // a fill is not a proof
     expect(verdict.proof).toBeNull();
     expect(verdict.reason).toBeNull();
-    expect(verdict.placements).toEqual(results[0].placements);
-    // The evidence really completes the job grid (root word already written).
-    expectCompleteFill(f.words, plan.jobs[0].cells, verdict.placements);
+    // The evidence is a complete fill of the **input** grid: the winning job's
+    // placements prepended with the root Slot's own placement (a job grid
+    // already holds the root word, so its placements never mention that Slot).
+    expect(verdict.placements).toEqual([
+      {
+        slotId: plan.rootSlot?.slotId,
+        word: plan.jobs[0].word,
+        direction: plan.rootSlot?.direction,
+        cells: plan.rootSlot?.cells,
+      },
+      ...results[0].placements,
+    ]);
+    expect(verdict.winningJobIndex).toBe(0);
+    expect(verdict.winningWord).toBe(plan.jobs[0].word);
+    // …and replaying it onto the grid the caller passed in really fills it.
+    expectCoversInputGrid(f.words, f.cells, verdict.placements);
   });
 });
 
@@ -377,10 +399,35 @@ describe("proveUnfillable: the pool-size-1 reference path", () => {
     expect(verdict.proven).toBe(false);
     expect(verdict.proof).toBeNull();
     expect(verdict.placements.length).toBeGreaterThan(0);
-    // The first solved job in plan order wins, and its grid already holds the
-    // forced root word: the fill must complete that grid.
+    // D1: the evidence is a complete fill of the **input** grid — the winning
+    // job's placements plus the root Slot's own placement.
+    expectCoversInputGrid(f.words, f.cells, verdict.placements);
+  });
+
+  it("stops at the first solved job instead of running the whole root domain", () => {
+    // D5: one fill settles the question. The plan has one job per root-Domain
+    // word (20 on this fixture), but `proveUnfillable` must stop at the first
+    // solution — the *evidence* of how many searches ran is the verdict's
+    // `nodes` and its one-entry job list.
+    const f = gridSolvable3x3();
+    const dict = new DictionaryIndex(f.words);
     const plan = planSplitRoot(dict, f.cells, f.slots);
-    expectCompleteFill(f.words, plan.jobs[0].cells, verdict.placements);
+    expect(plan.jobs).toHaveLength(20); // the whole root domain is planned
+
+    const verdict = proveUnfillable(dict, f.cells, f.slots, { tiers: [Infinity] });
+    expect(verdict.status).toBe("solved");
+    expect(verdict.jobs).toHaveLength(1); // exactly one search is reflected
+    expect(verdict.winningJobIndex).toBe(0);
+    expect(verdict.winningWord).toBe(plan.jobs[0].word); // ascending-first word
+
+    const onlyJob = new DeepFiller(dict).search(
+      plan.jobs[0].cells,
+      plan.jobs[0].rawSlots,
+      { tiers: [Infinity] }
+    );
+    expect(onlyJob.status).toBe("solved");
+    expect(verdict.nodes).toBe(onlyJob.nodes); // not the sum of 20 searches
+    expect(verdict.nodes).toBeGreaterThan(0); // the one search really ran
   });
 
   it("never proves anything when the node budget cuts every job", () => {
@@ -451,13 +498,35 @@ describe("mergeSplitRoot: determinism and result order", () => {
 
     // Documented contract: `results[i]` belongs to `plan.jobs[i]`, and the
     // first solved job *in plan order* wins. Feed the same two results in the
-    // opposite order and the verdict follows the position, not the fill.
+    // opposite order and the verdict follows the position, not the fill: the
+    // evidence of position 0 is that result's placements, completed with the
+    // root word position 0 implies (`plan.jobs[0].word` — a result carries no
+    // word of its own, so the plan is the only source for it).
+    const rootSlot = plan.rootSlot;
+    expect(rootSlot).toBeDefined();
+    const rootPlacement = (word: string): Placement => ({
+      slotId: rootSlot!.slotId,
+      word,
+      direction: rootSlot!.direction,
+      cells: rootSlot!.cells,
+    });
+
     const inOrder: SplitRootVerdict = mergeSplitRoot(plan, [first, second]);
     const swapped: SplitRootVerdict = mergeSplitRoot(plan, [second, first]);
-    expect(inOrder.placements).toEqual(first.placements);
-    expect(swapped.placements).toEqual(second.placements);
+    expect(inOrder.placements).toEqual([rootPlacement("BAT"), ...first.placements]);
+    // `second` is BED's search, but it now sits in position 0, so the verdict
+    // names position 0's word: a misaligned call is *detectably* inconsistent
+    // (BAT's root with BED's crossing fill), which is exactly why the contract
+    // says results must be reassembled by job index.
+    expect(swapped.placements).toEqual([rootPlacement("BAT"), ...second.placements]);
+    expect(inOrder.winningJobIndex).toBe(0);
+    expect(swapped.winningJobIndex).toBe(0); // position, not the fill's origin
+    expect(inOrder.winningWord).toBe("BAT");
+    expect(swapped.winningWord).toBe("BAT"); // plan order decides the word
     expect(inOrder.jobs[0].word).toBe("BAT"); // plan order survives
     expect(swapped.jobs[0].word).toBe("BAT");
+    // The aligned verdict's evidence is a real fill of the input grid.
+    expectCoversInputGrid(f.words, f.cells, inOrder.placements);
   });
 
   it("merges the same inputs to the same verdict every time", () => {
@@ -612,6 +681,8 @@ describe('planSplitRoot: the "complete" kind reports the existing fill', () => {
     expect(verdict.nodes).toBe(0);
     expect(verdict.jobs).toEqual([]);
     expectProofInvariant(verdict);
+    // D1: a "complete" verdict's evidence is the input grid's own fill.
+    expectCoversInputGrid(f.words, f.cells, verdict.placements);
 
     // The reference path runs no job either: the pool has nothing to shard.
     expect(proveUnfillable(dict, f.cells, f.slots)).toEqual(verdict);

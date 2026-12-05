@@ -16,8 +16,12 @@
  * - An AC-3-clean grid has no `blockedCells` to seed from; the deep search's
  *   `deadSlots` witness (phase 1 amendment) is the only seed, marked
  *   `provenance: "search"`.
- * - Determinism: same inputs ⇒ same array *including order*; ranking is
- *   fewest-cells-changed first, then quality.
+ * - Determinism: same inputs ⇒ same array *including order*. Ranking is
+ *   **grid shape first** (`shapeOf` of the edited grid): fewest one-letter
+ *   words, then fewest definition cells, then fewest 2–3-letter words; then
+ *   fewest cells changed; then `quality` descending; then the edit key. It is a
+ *   preference, not a filter — an edit that creates a one-letter word is still
+ *   returned, it just loses.
  *
  * Deterministic only: node budgets and `shouldStop`. No wall clock, no
  * randomness, no real dictionary.
@@ -33,6 +37,7 @@ import {
   planUnblockEdits,
   proposeUnblocks,
   rankUnblockSolutions,
+  shapeOf,
   verifyUnblockCandidate,
 } from "../src/index";
 import type {
@@ -47,6 +52,8 @@ import {
   cloneCells,
   gridAc3CleanButUnfillable,
   gridAc3Dead,
+  gridCapTruncated,
+  gridSolvable3x3,
   makeCells,
   setText,
   tinyDict,
@@ -199,6 +206,9 @@ function expectVerifiedSolution(
   }
   const edited = applyEdits(cells, solution.edits);
   const slots = buildSlots(edited);
+  // The shape is part of the evidence: it must be the profile of the grid the
+  // search ran on, never a stale one (see `shapeOf`).
+  expect(solution.shape).toEqual(shapeOf(edited));
   // Re-run the complete search on the edited grid: it must find a fill.
   const check = new Filler(new DictionaryIndex(words)).fill(edited, slots, {
     maxCandidates: Infinity,
@@ -206,6 +216,45 @@ function expectVerifiedSolution(
   });
   expect(check.status).toBe("solved");
   expectCompleteFill(words, edited, solution.placements);
+}
+
+/**
+ * The documented rank order as a pairwise walk: **grid shape first** —
+ * `oneLetterWords`, then `definitions`, then `shortWords`, each ascending — then
+ * cells changed ascending, then `quality` descending. The final edit-key
+ * tiebreak is a total order and is pinned by the determinism tests instead of
+ * re-derived here.
+ */
+function expectRankedOrder(solutions: UnblockSolution[]): void {
+  const shapeTerms = (solution: UnblockSolution): number[] => [
+    solution.shape.oneLetterWords,
+    solution.shape.definitions,
+    solution.shape.shortWords,
+  ];
+  for (let i = 1; i < solutions.length; i++) {
+    const prev = solutions[i - 1];
+    const cur = solutions[i];
+    const prevShape = shapeTerms(prev);
+    const curShape = shapeTerms(cur);
+
+    let shapeDecided = false;
+    for (let term = 0; term < prevShape.length; term++) {
+      expect(curShape[term]).toBeGreaterThanOrEqual(prevShape[term]);
+      if (curShape[term] !== prevShape[term]) {
+        shapeDecided = true;
+        break;
+      }
+    }
+    if (shapeDecided) continue;
+
+    // The shape ties: the edit size decides, then the theme quality.
+    const prevCells = cellsChanged(prev.edits);
+    const curCells = cellsChanged(cur.edits);
+    expect(curCells).toBeGreaterThanOrEqual(prevCells);
+    if (curCells === prevCells) {
+      expect(prev.quality).toBeGreaterThanOrEqual(cur.quality);
+    }
+  }
 }
 
 // ─── Additional fixtures (built from the shared primitives) ─────────────
@@ -242,6 +291,166 @@ function gridTwoDeadRows(): {
   const cells = makeCells(3, 4, new Set(["0,1", "1,1", "2,1", "3,1"]));
   return { cells, slots: buildSlots(cells), words: tinyDict() };
 }
+
+/**
+ * A 1×4 row already holding `CAT` in its first three cells, fourth cell empty.
+ * The `length` block is on all four cells; flipping the empty cell to a
+ * definition leaves the row as a *complete* length-3 `CAT`, so the verified
+ * Solution legitimately carries **no placements** — the edit alone finished the
+ * grid (the documented empty-evidence case of `UnblockSolution`).
+ */
+function gridOneCellShort(): {
+  cells: GridCell[][];
+  slots: ReturnType<typeof buildSlots>;
+  words: string[];
+} {
+  const cells = makeCells(1, 4, new Set());
+  setText(cells, 0, 0, "C");
+  setText(cells, 1, 0, "A");
+  setText(cells, 2, 0, "T");
+  return { cells, slots: buildSlots(cells), words: tinyDict() };
+}
+
+/** `gridSolvable3x3` with its own verified fill written in (a complete grid). */
+function filledSolvableGrid(): {
+  cells: GridCell[][];
+  slots: ReturnType<typeof buildSlots>;
+  words: string[];
+} {
+  const base = gridSolvable3x3();
+  const filled = new Filler(new DictionaryIndex(base.words)).fill(
+    base.cells,
+    base.slots,
+    { maxCandidates: Infinity, maxNodes: Infinity }
+  );
+  expect(filled.status).toBe("solved");
+  const cells = cloneCells(base.cells);
+  if (filled.status === "solved") {
+    for (const placement of filled.placements) {
+      placement.cells.forEach(({ x, y }, i) => {
+        cells[y][x].text = placement.word[i];
+      });
+    }
+  }
+  return { cells, slots: buildSlots(cells), words: base.words };
+}
+
+/**
+ * White squares that belong to no Slot (length-1 runs) — the D4 rule: an edit
+ * may not strand a square, because the solver would "fill" such a grid while a
+ * single letter sits outside every word.
+ */
+function strandedSquares(cells: GridCell[][]): string[] {
+  const covered = new Set<string>();
+  for (const slot of buildSlots(cells)) {
+    for (const { x, y } of slot.cells) covered.add(`${x},${y}`);
+  }
+  const out: string[] = [];
+  for (let y = 0; y < cells.length; y++) {
+    for (let x = 0; x < cells[y].length; x++) {
+      if (cells[y][x].definition) continue;
+      const key = `${x},${y}`;
+      if (!covered.has(key)) out.push(key);
+    }
+  }
+  return out;
+}
+
+/**
+ * A 3×3 against the cap-truncated dictionary with row 1 typed `IC*`: AC-3
+ * diagnoses a `pattern` block on that row, and exactly two verified Solutions
+ * survive — `clear-slot(1)` (2 cells changed, the open grid's shape) and
+ * `set-definition(1,1)` (1 cell changed, denser but it creates four
+ * one-letter words). Shape-first ranking must put the *bigger* edit first.
+ */
+function gridCapTruncatedWithTypedRow(): {
+  cells: GridCell[][];
+  slots: ReturnType<typeof buildSlots>;
+  words: string[];
+} {
+  const base = gridCapTruncated();
+  const cells = cloneCells(base.cells);
+  setText(cells, 0, 1, "I");
+  setText(cells, 1, 1, "C");
+  return { cells, slots: buildSlots(cells), words: [...base.words] };
+}
+
+/** A `rows × cols` grid whose only white square is `(x, y)`. */
+function onlyWhite(rows: number, cols: number, x: number, y: number): GridCell[][] {
+  const definitions = new Set<string>();
+  for (let yy = 0; yy < rows; yy++) {
+    for (let xx = 0; xx < cols; xx++) {
+      if (xx !== x || yy !== y) definitions.add(`${xx},${yy}`);
+    }
+  }
+  return makeCells(rows, cols, definitions);
+}
+
+// ─── Grid shape (the primary ranking term) ──────────────────────────────
+
+describe("shapeOf: the structural profile", () => {
+  it("counts slots, letters, definitions and 2–3-letter words", () => {
+    // A fully open 2×2: four length-2 slots, no 1-runs, no definition.
+    expect(shapeOf(makeCells(2, 2, new Set()))).toEqual({
+      oneLetterWords: 0,
+      definitions: 0,
+      shortWords: 4,
+      slots: 4,
+      letters: 8,
+    });
+    // Flipping the centre of a 3×3 leaves four length-3 slots and four 1-runs
+    // (the cells left over in the middle row and column).
+    expect(shapeOf(makeCells(3, 3, new Set(["1,1"])))).toEqual({
+      oneLetterWords: 4,
+      definitions: 1,
+      shortWords: 4,
+      slots: 4,
+      letters: 12,
+    });
+  });
+
+  it("excludes only the inherent row-0 and column-0 one-letter words", () => {
+    // The lone (0,0) square is a horizontal 1-run in row 0 *and* a vertical
+    // 1-run in column 0, so both inherent exemptions apply.
+    expect(shapeOf(makeCells(3, 3, new Set(["0,1", "1,0"]))).oneLetterWords).toBe(0);
+    // The lone (2,2) square is a 1-run in row 2 only (column 2 is a length-3
+    // slot), so it counts once.
+    expect(shapeOf(makeCells(3, 3, new Set(["0,2", "1,2"]))).oneLetterWords).toBe(1);
+  });
+
+  it("applies the exemption per direction, not per square", () => {
+    // A lone (0,0): inherent both ways → not counted at all.
+    expect(shapeOf(onlyWhite(2, 2, 0, 0)).oneLetterWords).toBe(0);
+    // A lone (1,1): isolated in both directions → two one-letter words.
+    expect(shapeOf(onlyWhite(3, 3, 1, 1)).oneLetterWords).toBe(2);
+    // A lone (0,1): its horizontal run is in row 1 (counted), its vertical run
+    // is in column 0 (inherent) → exactly one.
+    expect(shapeOf(onlyWhite(3, 3, 0, 1)).oneLetterWords).toBe(1);
+    // A lone (1,0): the mirror — row 0 inherent, column 1 counted → one.
+    expect(shapeOf(onlyWhite(3, 3, 1, 0)).oneLetterWords).toBe(1);
+  });
+
+  it("derives the shape from the cells alone (no dictionary, no fill)", () => {
+    // Typed letters change neither the runs nor the counts.
+    const typed = cloneCells(gridCapTruncatedWithTypedRow().cells);
+    const blank = cloneCells(gridCapTruncated().cells);
+    expect(shapeOf(typed)).toEqual(shapeOf(blank));
+    expect(shapeOf(typed).slots).toBe(6);
+    expect(shapeOf(typed).letters).toBe(18);
+  });
+
+  it("exempts row-0/column-0 one-runs unconditionally (the documented heuristic)", () => {
+    // Pinning the documented rule as written: the exemption is positional, not
+    // historical, so a 1-run an *edit* creates in row 0 is not counted either.
+    // (The D4 stranded filter is the opposite — it compares against the input
+    // grid. A caller wanting "only the inherent ones" would need that variant.)
+    const cells = makeCells(3, 3, new Set(["1,0"]));
+    const shape = shapeOf(cells);
+    expect(shape.oneLetterWords).toBe(0); // (0,0) and (2,0) are row-0 1-runs
+    expect(shape.slots).toBe(5); // rows 1–2 and columns 0–2
+    expect(shape.definitions).toBe(1);
+  });
+});
 
 // ─── The deep gate on AC-3-diagnosed grids ──────────────────────────────
 
@@ -416,12 +625,68 @@ describe("exploreUnblocks: a budget cut is never a Solution", () => {
     const dict = new DictionaryIndex(f.words);
 
     // Control: with the default budget the same grid yields verified Solutions.
-    expect(exploreUnblocks(dict, f.cells, f.slots).length).toBeGreaterThan(0);
+    const solutions = exploreUnblocks(dict, f.cells, f.slots);
+    expect(solutions.length).toBeGreaterThan(0);
+    // Non-vacuous: the winning repair costs a real placement commit, so the
+    // zero budget changes the answer instead of capping an unreachable search.
+    const edited = applyEdits(f.cells, solutions[0].edits);
+    const fill = new Filler(dict).fill(edited, buildSlots(edited), {
+      maxCandidates: Infinity,
+      maxNodes: Infinity,
+    });
+    expect(fill.nodes).toBeGreaterThan(0);
 
     // A zero node budget cuts every verification before its first commit, so
     // the answer is "don't know" — and nothing may be emitted as solved.
     const cut = exploreUnblocks(dict, f.cells, f.slots, { maxNodesPerEdit: 0 });
     expect(cut).toEqual([]);
+  });
+
+  it("emits nothing for a zero budget even when one edit alone completes the grid", () => {
+    // D2: a zero budget is "don't search", not "search for free". Before the
+    // repair a *complete* grid was reported `solved` at 0 nodes, so this case
+    // leaked a Solution through the cut.
+    const f = gridOneCellShort();
+    const dict = new DictionaryIndex(f.words);
+    expect(exploreUnblocks(dict, f.cells, f.slots)).toHaveLength(1);
+    expect(
+      exploreUnblocks(dict, f.cells, f.slots, { maxNodesPerEdit: 0 })
+    ).toEqual([]);
+  });
+
+  it("reports a complete grid as a budget cut, not a free solve (D2)", () => {
+    const f = filledSolvableGrid();
+    const dict = new DictionaryIndex(f.words);
+
+    // Without a budget the grid already fills: solved, no placement needed.
+    const free = new DeepFiller(dict).search(f.cells, f.slots, { tiers: [Infinity] });
+    expect(free.status).toBe("solved");
+    expect(free.nodes).toBe(0);
+
+    // With a zero budget nothing was searched, so nothing is concluded.
+    const cut = new DeepFiller(dict).search(f.cells, f.slots, {
+      tiers: [Infinity],
+      maxNodes: 0,
+    });
+    expect(cut.status).toBe("unsolved");
+    expect(cut.reason).toBe("budget");
+    expect(cut.proof).toBeNull();
+    expect(cut.nodes).toBe(0);
+  });
+
+  it("still reads a root dead-end off the free root probe under a zero budget", () => {
+    // The root probe costs no node: it is a verdict on the propagated Domains,
+    // so D2's "zero budget proves nothing" must not swallow it.
+    const f = gridAc3Dead();
+    const dict = new DictionaryIndex(f.words);
+    const cut = new DeepFiller(dict).search(f.cells, f.slots, {
+      tiers: [Infinity],
+      maxNodes: 0,
+    });
+    expect(cut.status).toBe("unsolved");
+    expect(cut.reason).toBe("dead-end");
+    expect(cut.proof).toBeNull(); // a dead-end is never a completeness proof
+    expect(cut.nodes).toBe(0);
   });
 
   it("verifies nothing when the search is stopped externally", () => {
@@ -451,6 +716,80 @@ describe("exploreUnblocks: a budget cut is never a Solution", () => {
   });
 });
 
+// ─── Empty evidence (D3) and the stranded-cell filter (D4) ──────────────
+
+describe("exploreUnblocks: evidence and the stranded-cell filter", () => {
+  it("reports a Solution with no placements when the edit alone completes the grid (D3)", () => {
+    // A 1×4 row already holding "CAT": flipping the empty cell to a definition
+    // leaves a complete crossword, so there is nothing left to place.
+    const f = gridOneCellShort();
+    const dict = new DictionaryIndex(f.words);
+    const solutions = exploreUnblocks(dict, f.cells, f.slots);
+    expect(solutions).toHaveLength(1);
+
+    const [solution] = solutions;
+    expect(solution.edits).toEqual([
+      { type: "set-definition", cell: { x: 3, y: 0 } },
+    ]);
+    // `[]` is the documented, legitimate evidence here: the fill the caller
+    // sees is the edited grid itself.
+    expect(solution.placements).toEqual([]);
+    expect(solution.proof).toBe("solved");
+    expect(solution.provenance).toBe("ac3");
+
+    // …and that edited grid really is a completed crossword.
+    const edited = applyEdits(f.cells, solution.edits);
+    const slots = buildSlots(edited);
+    expect(slots).toHaveLength(1);
+    expect(slots[0].cells.map(({ x, y }) => edited[y][x].text).join("")).toBe("CAT");
+    expect(f.words).toContain("CAT");
+    expect(strandedSquares(edited)).toEqual([]);
+  });
+
+  it("drops the interior flips that would strand a white square (D4)", () => {
+    const f = gridAc3Dead();
+    const dict = new DictionaryIndex(f.words);
+
+    // End flips shorten the row to a valid length-3 run. An interior flip cuts
+    // it into a 1-cell orphan plus an invalid run, and the orphan belongs to no
+    // Slot — a "fillable" grid the user could not publish, so it is dropped.
+    const candidates = planUnblockEdits(dict, f.cells, f.slots);
+    expect(candidates.map((candidate) => editKey(candidate.edits)).sort()).toEqual([
+      "set-definition:0,0",
+      "set-definition:3,0",
+    ]);
+    for (const candidate of candidates) {
+      expect(strandedSquares(applyEdits(f.cells, candidate.edits))).toEqual([]);
+    }
+
+    // The same two edits survive to the Solutions, so a regression in the
+    // filter shows up as new keys, not just as a count.
+    expect(
+      exploreUnblocks(dict, f.cells, f.slots).map((solution) =>
+        editKey(solution.edits)
+      ).sort()
+    ).toEqual(["set-definition:0,0", "set-definition:3,0"]);
+  });
+
+  it("keeps the search-seeded centre flip, which strands nothing (D4)", () => {
+    const f = gridAc3CleanButUnfillable();
+    const dict = new DictionaryIndex(f.words);
+    const candidates = planUnblockEdits(dict, f.cells, f.slots);
+    expect(candidates.map((candidate) => editKey(candidate.edits))).toEqual([
+      "set-definition:1,1",
+    ]);
+
+    const solutions = exploreUnblocks(dict, f.cells, f.slots);
+    expect(solutions).toHaveLength(1);
+    expect(editKey(solutions[0].edits)).toBe("set-definition:1,1");
+    // After the flip every white square still belongs to one of the four
+    // remaining Slots, so the filter must not swallow the fallback solution.
+    const edited = applyEdits(f.cells, solutions[0].edits);
+    expect(strandedSquares(edited)).toEqual([]);
+    expectVerifiedSolution(f.words, f.cells, solutions[0]);
+  });
+});
+
 // ─── Determinism and ranking ────────────────────────────────────────────
 
 describe("exploreUnblocks: determinism and ranking", () => {
@@ -463,24 +802,92 @@ describe("exploreUnblocks: determinism and ranking", () => {
     expect(a.length).toBeGreaterThan(0);
   });
 
-  it("ranks fewest cells changed first, then quality", () => {
-    const f = gridTwoDeadRows();
-    const dict = new DictionaryIndex(f.words);
-    const solutions = exploreUnblocks(dict, f.cells, f.slots, { maxEdits: 2 });
-    expect(solutions.length).toBeGreaterThan(0);
+  it("ranks by grid shape first, then the size of the edit, then quality", () => {
+    // Three fixtures with different shape profiles: the walkers below check the
+    // whole documented order, not only the cells-changed tail.
+    const cases = [
+      { cells: gridAc3Dead(), options: {} },
+      { cells: gridTwoDeadRows(), options: { maxEdits: 2 } },
+      { cells: gridCapTruncatedWithTypedRow(), options: {} },
+    ];
+    for (const { cells, options } of cases) {
+      const dict = new DictionaryIndex(cells.words);
+      const solutions = exploreUnblocks(dict, cells.cells, cells.slots, options);
+      expect(solutions.length).toBeGreaterThan(0);
+      expectRankedOrder(solutions);
+      // Order-independent: the same solutions handed over reversed rank
+      // identically (the comparator is total and clock-free).
+      expect(rankUnblockSolutions([...solutions].reverse())).toEqual(solutions);
+    }
+  });
 
-    for (let i = 1; i < solutions.length; i++) {
-      const prev = solutions[i - 1];
-      const cur = solutions[i];
-      const prevCells = cellsChanged(prev.edits);
-      const curCells = cellsChanged(cur.edits);
-      expect(curCells).toBeGreaterThanOrEqual(prevCells);
-      if (curCells === prevCells) {
-        // Same edit cost → higher quality first. (Equal quality ties are then
-        // broken by the stable edit-key order, which determinism covers.)
-        expect(prev.quality).toBeGreaterThanOrEqual(cur.quality);
+  it("prefers the untouched grid over a denser one that creates one-letter words", () => {
+    // The measured regression case: shape beats edit size. `set-definition(1,1)`
+    // is the *smaller* edit (1 cell vs 2) and makes the grid denser (1
+    // definition, 4 slots), but it leaves four one-letter words in the middle
+    // row/column. `clear-slot(1)` restores the open 3×3 (6 slots, 18 letters,
+    // no one-letter word) and must rank first.
+    const f = gridCapTruncatedWithTypedRow();
+    const dict = new DictionaryIndex(f.words);
+    const solutions = exploreUnblocks(dict, f.cells, f.slots);
+    expect(solutions).toHaveLength(2);
+
+    const [first, second] = solutions;
+    expect(first.edits).toEqual([
+      {
+        type: "clear-slot",
+        slotId: 1,
+        cells: [
+          { x: 0, y: 1 },
+          { x: 1, y: 1 },
+        ],
+      },
+    ]);
+    expect(first.shape).toEqual({
+      oneLetterWords: 0,
+      definitions: 0,
+      shortWords: 6,
+      slots: 6,
+      letters: 18,
+    });
+    expect(cellsChanged(first.edits)).toBe(2);
+
+    expect(second.edits).toEqual([
+      { type: "set-definition", cell: { x: 1, y: 1 } },
+    ]);
+    expect(second.shape).toEqual({
+      oneLetterWords: 4,
+      definitions: 1,
+      shortWords: 4,
+      slots: 4,
+      letters: 12,
+    });
+    expect(cellsChanged(second.edits)).toBe(1); // the smaller edit loses
+
+    // Ranking, not filtering: the shape-penalised solution is still returned.
+    expect(solutions).toHaveLength(2);
+    expectRankedOrder(solutions);
+    expect(rankUnblockSolutions([...solutions].reverse())).toEqual(solutions);
+  });
+
+  it("carries the shape of the edited grid on every Solution", () => {
+    const cases = [
+      { cells: gridAc3Dead(), options: {} },
+      { cells: gridCapTruncatedWithTypedRow(), options: {} },
+      { cells: gridAc3CleanButUnfillable(), options: {} },
+      { cells: gridTwoDeadRows(), options: { maxEdits: 2 } },
+    ];
+    let checked = 0;
+    for (const { cells, options } of cases) {
+      const dict = new DictionaryIndex(cells.words);
+      for (const solution of exploreUnblocks(dict, cells.cells, cells.slots, options)) {
+        // Recompute from a copy with the edits applied: the carried shape must
+        // be exactly the profile of the grid the search verified.
+        expect(solution.shape).toEqual(shapeOf(applyEdits(cells.cells, solution.edits)));
+        checked++;
       }
     }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it("streams every returned Solution through onSolution", () => {

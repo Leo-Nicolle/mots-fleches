@@ -10,6 +10,7 @@ export {
   planUnblockEdits,
   verifyUnblockCandidate,
   rankUnblockSolutions,
+  shapeOf,
 } from './unblock'
 export type {
   ClearWordProposal,
@@ -19,6 +20,7 @@ export type {
   UnblockSolution,
   UnblockCandidate,
   ExploreOptions,
+  GridShape,
 } from './unblock'
 export { planSplitRoot, mergeSplitRoot, proveUnfillable } from './split-root'
 export type { SplitRootJob, SplitRootPlan, SplitRootVerdict } from './split-root'

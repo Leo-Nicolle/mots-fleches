@@ -81,10 +81,13 @@ export interface SplitRootVerdict {
    *   root Slot's placement** (`plan.rootSlot`). A job's placements fill the
    *   *job* grid, which already has the root word written in, so they would never
    *   mention the root Slot; the root comes first because it was committed
-   *   first. Together they cover every fillable square of the input grid.
+   *   first. Together they cover every fillable square of the input grid. When
+   *   the plan carries no `rootSlot` (e.g. a hand-built plan literal), the job's
+   *   own placements are returned as they are — the root placement is simply
+   *   absent, so check `winningWord` / `plan.rootSlot` before assuming the array
+   *   covers the root Slot.
    * - a `"complete"` plan: the fill the grid already had.
-   * - otherwise `[]` (unsolved, or solved without a recorded `rootSlot`, e.g. a
-   *   hand-built plan).
+   * - otherwise `[]` (every unsolved verdict).
    *
    * Note this differs in meaning from `UnblockSolution.placements`, which is a
    * complete fill of the **edited** grid, where slot ids are recomputed after
@@ -118,8 +121,10 @@ export interface SplitRootVerdict {
   /**
    * Which job produced the fill, when `status` is `"solved"` and the plan is a
    * split: `winningJobIndex` indexes `plan.jobs`, `winningWord` is its
-   * root-Domain word. `undefined` for unsolved verdicts, for plans without a
-   * `rootSlot`, and for `kind: "complete"` plans (no job ran at all).
+   * root-Domain word. Set whenever a job solved, whether or not the plan
+   * recorded a `rootSlot` (the winner is the job, the root Slot is only how the
+   * evidence is rebuilt). `undefined` for every unsolved verdict and for
+   * `kind: "complete"` plans (no job ran at all).
    */
   winningJobIndex?: number;
   winningWord?: string;
@@ -310,7 +315,8 @@ function rootPlacement(
  *   `plan.rootSlot`, plus `winningJobIndex`/`winningWord` naming that job. A job
  *   grid already holds the root word, so its placements alone would look like
  *   they fill the wrong grid; the prefix makes the evidence checkable against
- *   the grid the caller passed in;
+ *   the grid the caller passed in. A plan without `rootSlot` (a hand-built
+ *   literal) gets the job's placements unprefixed; the winner is still named;
  * - a `budget` job, a missing result, a dropped root word (`plan.omitted > 0`)
  *   or an empty plan ⇒ `status: "unsolved"`, `reason: "budget"` (inconclusive),
  *   `proven: false`, `proof: null` — never "unsolvable";

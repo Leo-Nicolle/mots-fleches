@@ -166,10 +166,53 @@ export type Edit =
  * grid (slot ids may differ from the original grid's, since flips create and
  * destroy Slots).
  */
+/**
+ * The **structural** profile of a grid: how dense it is and how long its words
+ * are. Mutations of one grid are compared by this first, because a
+ * mots-fléchés grid is judged on exactly those properties — as few **Definition
+ * cells** as possible (density) and as few short words as possible.
+ *
+ * Computed from the **edited** grid (the grid the edit produced), by deriving
+ * runs directly from the cells — no solver involved.
+ *
+ * **The inherent one-letter words.** A crossword's first row is normally pushed
+ * to the right and its first column downwards, so a horizontal run of one white
+ * square in row `0` and a vertical run of one white square in column `0` are
+ * part of the grid's structure, not a defect the edit created. {@link
+ * oneLetterWords} therefore does not count them (see {@link shapeOf}).
+ */
+export interface GridShape {
+  /**
+   * Runs of exactly one white square, per direction, excluding the inherent
+   * ones: a horizontal 1-run in row `0` and a vertical 1-run in column `0` are
+   * not counted. A square isolated in both directions counts twice, because it
+   * really is two one-letter words (`Grid.getWords` yields runs of length ≥ 1
+   * per direction).
+   */
+  oneLetterWords: number;
+  /** Definition cells in the edited grid — fewer means a denser grid. */
+  definitions: number;
+  /** Word slots of 2–3 letters: the fewer the better. */
+  shortWords: number;
+  /** Word slots (length ≥ 2). */
+  slots: number;
+  /** Sum of slot lengths. */
+  letters: number;
+}
+
 export interface UnblockSolution {
   /** 1..`maxEdits` primitive edits, canonically ordered by edit key. */
   edits: Edit[];
-  /** The verified complete fill of the edited grid (evidence / preview). */
+  /**
+   * The verified complete fill of the **edited** grid (evidence / preview), or
+   * `[]` when the edit alone already completes it — a `clear-slot` that removes
+   * the last unfinished word leaves every Slot holding its letters, so there is
+   * nothing left to place. Both cases are verified (the deep tier returned
+   * `solved`); consumers must render "the grid is already complete after this
+   * edit" rather than an empty preview grid.
+   *
+   * Slot ids and squares refer to the edited grid, not the input grid.
+   */
   placements: Placement[];
   /**
    * `solutionQuality` of {@link placements}: theme relevance only (mean
@@ -179,6 +222,15 @@ export interface UnblockSolution {
   quality: number;
   /** Blocking squares (from the AC-3 diagnosis) that this edit clears. */
   removedBlocks: { x: number; y: number }[];
+  /**
+   * The structural profile of the **edited** grid — the one
+   * {@link verifyUnblockCandidate} searched. It is the primary ranking term (see
+   * {@link rankUnblockSolutions}): fewer one-letter words, then fewer
+   * definitions, then fewer short words. It is a *preference*, not a filter: a
+   * solution that creates a one-letter word is still returned, it just ranks
+   * below one that does not.
+   */
+  shape: GridShape;
   /** Always `"solved"` at this tier: a complete fill was found. */
   proof: "solved";
   /** Where the edit was seeded from: the AC-3 diagnosis, or the search's witness. */
@@ -186,7 +238,15 @@ export interface UnblockSolution {
 }
 
 export interface ExploreOptions {
-  /** Optional per-word priority (e.g. theme relevance); ranks quality and fills. */
+  /**
+   * Optional per-word priority (e.g. theme relevance); ranks the fill's word
+   * choice and the final `quality` tiebreak. It never overrides the structural
+   * ranking: solutions are ordered by **grid shape** first (fewest one-letter
+   * words, then densest grid, then fewest short words), then by the size of the
+   * edit, and only then by theme quality — see {@link rankUnblockSolutions}.
+   * The shape penalty is a preference, not a filter, so a theme-preferred edit
+   * that creates a one-letter word can still be returned, just ranked last.
+   */
   priority?: Map<string, number>;
   /** 1 = single edits only (default); >1 enables compound edits. */
   maxEdits?: number;
@@ -462,6 +522,11 @@ export function planUnblockEdits(
  * `removedBlocks` is carried from the candidate (the planner owns the
  * diagnosis); it is copied, not re-derived.
  *
+ * The AC-3 pre-filter — including the rule that a candidate may not strand a
+ * white square outside every Slot — belongs to {@link planUnblockEdits}. A
+ * hand-built candidate skips it, so a caller that bypasses the planner takes
+ * responsibility for proposing a usable grid.
+ *
  * @param dict - the dictionary the deep search uses.
  * @param cells - the **original** grid; never mutated.
  * @param _rawSlots - the original grid's slots (unused, see above).
@@ -481,8 +546,21 @@ export function verifyUnblockCandidate(
 
 /**
  * **Rank**: dedupe by edit key and put solutions in the total order the tier
- * promises — fewest cells changed, then `quality` descending, then edit-key
- * order.
+ * promises. The objective is structural first, then economical, then thematic:
+ *
+ * 1. fewest **one-letter words** (`shape.oneLetterWords`, inherent first-row /
+ *    first-column ones excluded — see {@link shapeOf});
+ * 2. **densest grid** (`shape.definitions`, fewer is better);
+ * 3. fewest **short words** (`shape.shortWords`, 2–3 letters);
+ * 4. smallest edit (fewest cells changed);
+ * 5. best `quality` (theme relevance), descending;
+ * 6. edit key, ascending.
+ *
+ * Steps 1–3 are a **ranking preference, not a filter**: an edit that unblocks
+ * the grid by adding a definition cell which leaves a one-letter word is still a
+ * returned solution — it merely sorts below one that keeps the grid's word
+ * lengths clean. (Cells left in *no* word at all are rejected earlier, by the
+ * stranded-cell filter in the AC-3 pre-filter.)
  *
  * The order is total (edit keys are unique after dedupe) and clock-free, so it
  * is the same however the solutions arrived: a pool that merges worker results
@@ -573,6 +651,14 @@ interface PlanContext {
   blocked: { x: number; y: number }[];
   /** The same squares as `x,y` keys, for the pre-filter. */
   blockedKeys: Set<string>;
+  /**
+   * White squares the **original** grid already leaves outside every Slot
+   * (length-1 runs). The candidate filter below only rejects edits that
+   * *strand* a new square; a grid the user is still drawing may legitimately
+   * have lonely squares already, and refusing every edit because of them would
+   * make exploration useless there.
+   */
+  stranded: Set<string>;
   /** Primitive seeds in generation order (`planFromContext` dedupes them). */
   seeds: SeededEdit[];
 }
@@ -626,7 +712,14 @@ function planContext(
     seeds = witnessSeeds(dict, cells, diagnosis, probe.deadSlots, "search");
   }
 
-  return { dict, cells, blocked, blockedKeys, seeds };
+  return {
+    dict,
+    cells,
+    blocked,
+    blockedKeys,
+    stranded: strandedCells(cells, diagnosis.slots),
+    seeds,
+  };
 }
 
 /**
@@ -669,6 +762,9 @@ function gateCandidate(
   const nextSlots = slotsFromCells(nextCells);
   // An edit that erases every Slot leaves nothing to fill — not a solution.
   if (nextSlots.length === 0) return null;
+  // …and an edit that leaves a white square outside every Slot is a broken
+  // crossword, not a solution (see `strandedCells`).
+  if (strandsACell(nextCells, nextSlots, context.stranded)) return null;
 
   const ac3 = new AC3Solver(context.dict);
   ac3.buildGraph(nextCells, nextSlots);
@@ -727,6 +823,7 @@ function verifyCandidate(
     placements: fill.placements,
     quality: solutionQuality(fill.placements, [], settings.priority),
     removedBlocks: candidate.removedBlocks.map(({ x, y }) => ({ x, y })),
+    shape: shapeOf(nextCells),
     proof: "solved",
     provenance: candidate.provenance,
   };
@@ -1075,7 +1172,11 @@ function cellsChangedIn(edits: Edit[]): number {
   return total;
 }
 
-/** Beam order: fewest cells changed, then edit key. */
+/**
+ * Beam order for composing compound edits: fewest cells changed, then edit key.
+ * The structural objective cannot enter here — a sequence has no verified edit
+ * set yet, and {@link compareSolutions} is what ranks the solutions.
+ */
 function compareSequences(a: Edit[], b: Edit[]): number {
   const delta = cellsChangedIn(a) - cellsChangedIn(b);
   if (delta !== 0) return delta;
@@ -1083,15 +1184,105 @@ function compareSequences(a: Edit[], b: Edit[]): number {
 }
 
 /**
- * Final rank: fewest cells changed, then `quality` descending, then edit key.
+ * Final rank, in order:
+ *
+ * 1. **fewest one-letter words** (excluding the inherent first-row /
+ *    first-column ones — see {@link shapeOf});
+ * 2. **densest grid** (fewest definition cells);
+ * 3. **fewest short words** (2–3 letters);
+ * 4. **smallest edit** (fewest cells changed);
+ * 5. **best theme quality** (`solutionQuality`);
+ * 6. edit key, ascending.
+ *
  * Total (edit keys are unique after dedupe) and clock-free, so the array order
- * is reproducible.
+ * is reproducible. Steps 1–3 are the *structural* objective — a grid is judged
+ * on its density and word lengths, not only on how few cells the edit touched —
+ * and they are a **preference, not a filter**: a solution that trades a
+ * one-letter word for a smaller edit loses, but is still returned. Cells that no
+ * Slot contains at all are rejected earlier, by the stranded-cell filter, so
+ * they never reach this comparison.
  */
 function compareSolutions(a: UnblockSolution, b: UnblockSolution): number {
-  const delta = cellsChangedIn(a.edits) - cellsChangedIn(b.edits);
-  if (delta !== 0) return delta;
+  const oneLetter = a.shape.oneLetterWords - b.shape.oneLetterWords;
+  if (oneLetter !== 0) return oneLetter;
+  const definitions = a.shape.definitions - b.shape.definitions;
+  if (definitions !== 0) return definitions;
+  const shortWords = a.shape.shortWords - b.shape.shortWords;
+  if (shortWords !== 0) return shortWords;
+  const changed = cellsChangedIn(a.edits) - cellsChangedIn(b.edits);
+  if (changed !== 0) return changed;
   if (a.quality !== b.quality) return b.quality - a.quality;
   return compareStrings(editsKey(a.edits), editsKey(b.edits));
+}
+
+// ─── Grid shape ─────────────────────────────────────────────────────────
+
+/**
+ * The structural profile of a grid: one-letter words, density (definition
+ * count) and word lengths.
+ *
+ * Runs are derived from the cells directly (the same maximal-run rule
+ * {@link slotsFromCells} uses for Slots, but keeping the length-1 runs that it
+ * discards), so this is a pure geometry measurement — no `AC3Solver`, no
+ * dictionary, no fill.
+ *
+ * **Inherent one-letter words.** A mots-fléchés grid is laid out with its first
+ * row pushed right and its first column pushed down, so a horizontal 1-run in
+ * row `0` and a vertical 1-run in column `0` are part of the grid's structure
+ * rather than a defect an edit introduced. They are therefore **not** counted in
+ * {@link GridShape.oneLetterWords}; every other 1-run is, in both directions (a
+ * square isolated both ways is two one-letter words, matching the runs
+ * `Grid.getWords` yields per direction).
+ *
+ * @param cells - `cells[y][x]`; never mutated.
+ */
+export function shapeOf(cells: GridCell[][]): GridShape {
+  const rows = cells.length;
+  const cols = cells[0]?.length ?? 0;
+  let oneLetterWords = 0;
+  let definitions = 0;
+  let slots = 0;
+  let shortWords = 0;
+  let letters = 0;
+
+  /** Account for one maximal white run of length `len`; `inherent` marks the excluded 1-runs. */
+  const account = (len: number, inherent: boolean): void => {
+    if (len === 1) {
+      if (!inherent) oneLetterWords++;
+      return;
+    }
+    slots++;
+    letters += len;
+    if (len <= 3) shortWords++;
+  };
+
+  // Horizontal runs: a 1-run in row 0 is the inherent one.
+  for (let y = 0; y < rows; y++) {
+    let run = 0;
+    for (let x = 0; x <= cols; x++) {
+      if (x === cols || cells[y][x].definition) {
+        if (run > 0) account(run, y === 0);
+        run = 0;
+      } else run++;
+    }
+  }
+  // Vertical runs: a 1-run in column 0 is the inherent one.
+  for (let x = 0; x < cols; x++) {
+    let run = 0;
+    for (let y = 0; y <= rows; y++) {
+      if (y === rows || cells[y][x].definition) {
+        if (run > 0) account(run, x === 0);
+        run = 0;
+      } else run++;
+    }
+  }
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      if (cells[y][x].definition) definitions++;
+    }
+  }
+
+  return { oneLetterWords, definitions, shortWords, slots, letters };
 }
 
 // ─── Shared grid helpers ────────────────────────────────────────────────
@@ -1149,6 +1340,53 @@ function slotsFromCells(cells: GridCell[][]): RawSlot[] {
     }
   }
   return slots;
+}
+
+/**
+ * White squares that belong to no Slot — i.e. length-1 runs.
+ *
+ * `unblocking.md` lists "orphan Letter cells" as a risk, and it is real: a
+ * definition flip can cut a run down to one square, which `slotsFromCells`
+ * does not treat as a Slot at all. The solver therefore happily "fills" the
+ * rest of the grid while a single stranded letter sits there — valid under the
+ * slot model, unusable as a crossword.
+ *
+ * So the pre-filter rejects an edit that *strands* a square. This is a
+ * deliberate **UX constraint on the search space**, and it can remove edits
+ * that are technically fillable; the alternative is proposing grids the user
+ * cannot publish. Squares the input grid already stranded are not held against
+ * a candidate (see `PlanContext.stranded`).
+ */
+function strandedCells(
+  cells: GridCell[][],
+  slots: readonly { cells: { x: number; y: number }[] }[]
+): Set<string> {
+  const covered = new Set<string>();
+  for (const slot of slots) {
+    for (const { x, y } of slot.cells) covered.add(`${x},${y}`);
+  }
+  const out = new Set<string>();
+  for (let y = 0; y < cells.length; y++) {
+    const row = cells[y];
+    for (let x = 0; x < row.length; x++) {
+      if (row[x].definition) continue;
+      const key = `${x},${y}`;
+      if (!covered.has(key)) out.add(key);
+    }
+  }
+  return out;
+}
+
+/** True when the edited grid leaves a white square in no Slot that `known` did not. */
+function strandsACell(
+  cells: GridCell[][],
+  slots: readonly { cells: { x: number; y: number }[] }[],
+  known: Set<string>
+): boolean {
+  for (const key of strandedCells(cells, slots)) {
+    if (!known.has(key)) return true;
+  }
+  return false;
 }
 
 function copyCells(cells: GridCell[][]): GridCell[][] {

@@ -25,26 +25,37 @@ export const DEEP_TIERS: readonly number[] = [40, 160, 640, Infinity];
  * a pathological narrow tier cannot keep the complete tier from ever running.
  */
 const NARROW_PROBE_BASE_NODES = 20_000;
-/** Transposition entries per slot before the memory ceiling applies. */
+/** Transposition entries per slot before the memory-safety ceiling applies. */
 const TRANSPOSITIONS_PER_SLOT = 1024;
-/** Floor: the Filler's fixed 4096-entry FIFO. */
+/** Floor: the Filler's fixed 4096-entry FIFO, so a deep search is never smaller. */
 const MIN_TRANSPOSITIONS = 4_096;
 /**
  * Ceiling: each entry is a grid-hash key (≈ one character per Square), so ~32k
- * keys is the low tens of MB even on a large grid, while 4k keys lets a deep
- * search re-explore dead subtrees it has already proven dead.
+ * keys is the low tens of MB even on a large grid. Measured (`bench/DEEP-RESULTS.md`
+ * §3): 32 768 and 4 096 give the *same* node count on a real grid, and 131 072 is
+ * slower (14.4 vs 22.8 nodes/s) — so this is a memory-safety bound, not a
+ * speed lever.
  */
 const MAX_TRANSPOSITIONS = 32_768;
 
 /**
  * Dead-end transposition-table size for a deep search.
  *
- * The table memoizes *states*, so its useful size scales with the size of the
- * state space the search actually visits — roughly `slotCount × per-slot
- * branching` — not with the number of words in the **Dictionary**. One entry
- * per slot (× 1024 candidates, the scale of a complete search's branching) is
- * clamped to [4096, 32768]: below the floor the FIFO evicts proofs it still
- * needs, above the ceiling the keys stop paying for themselves.
+ * Sizing heuristic: the table memoizes *states*, so the addressable space scales
+ * with the search's own size — roughly `slotCount × per-slot branching` — not
+ * with the number of words in the **Dictionary**. One entry per slot (×1024
+ * candidates, the scale of a complete search's branching) is clamped to
+ * [4096, 32768] so a deep search is never *smaller* than the `Filler`'s fixed
+ * 4096-entry FIFO and never spends more than a few tens of MB of keys.
+ *
+ * **This is a safety/no-regression bound, not a measured win.** Measurement
+ * (`bench/DEEP-RESULTS.md` §3, real 13×10 grid, 460k-word dictionary) found
+ * 4 096 and 32 768 entries give the *identical* verdict and node count (126),
+ * and 131 072 is slower per node (14.4 vs 22.8 nodes/s). What actually matters
+ * is that the table is **on**: disabling it costs +67 % nodes (210 vs 126) and
+ * ~2.5× wall clock. So keep the default sizing (it is harmless and stays inside
+ * the memory bound) and keep `transposition` enabled — do not expect a larger
+ * table to shrink the tree.
  *
  * @param slotCount - number of fillable Slots in the grid.
  */
