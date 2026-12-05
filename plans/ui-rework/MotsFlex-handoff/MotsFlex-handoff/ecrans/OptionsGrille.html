@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Options de la grille</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Roboto:wght@400;500&amp;family=Roboto+Condensed:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FBF5EE}
+a{color:#17645F}a:hover{color:#2B0B17}
+button{font:inherit;cursor:pointer}
+a,button,input{outline-offset:2px}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #17645F}
+</style>
+</head>
+<body>
+
+
+<div style="width:600px;height:640px;box-sizing:border-box;padding:32px;font-family:'Archivo', system-ui, sans-serif;color:#2B0B17;background:rgba(43,11,23,.38);display:flex;align-items:center;justify-content:center">
+<div role="dialog" aria-modal="true" aria-labelledby="dlg-title" style="width:100%;background:#fff;border-radius:16px;box-shadow:0 24px 60px -20px rgba(43,11,23,.55);display:flex;flex-direction:column;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:20px 24px 0"><h2 id="dlg-title" style="margin:0;font-size:20px;font-weight:700">Options de la grille</h2><button type="button" aria-label="Fermer" style="width:36px;height:36px;border-radius:9px;border:0;background:transparent;color:#6A4552;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+<div style="padding:18px 24px 22px;display:flex;flex-direction:column;gap:18px"><div style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><label for="og-t" style="font-size:14px;font-weight:600">Titre</label></div>
+<input id="og-t" type="text" value="Défi expert" placeholder="" style="height:44px;padding:0 12px;border-radius:9px;border:1px solid #D6C2B5;background:#fff;font:inherit;font-size:15px;color:#2B0B17;box-sizing:border-box;width:100%;"></div><div style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><label for="og-c" style="font-size:14px;font-weight:600">Commentaire</label></div>
+<textarea id="og-c" rows="3" placeholder="Une note pour vous : source, public, date de parution…" style="padding:10px 12px;border-radius:9px;border:1px solid #D6C2B5;font:inherit;font-size:15px;color:#2B0B17;resize:vertical;min-height:80px"></textarea></div><div style="display:flex;gap:12px;align-items:flex-end"><div style="display:flex;flex-direction:column;gap:6px;flex:1"><label for="og-r" style="font-size:13.5px;font-weight:600">Lignes</label><input id="og-r" type="number" value="10" style="height:42px;padding:0 12px;border-radius:9px;border:1px solid #D6C2B5;font-family:'JetBrains Mono', ui-monospace, monospace;font-size:15px;color:#2B0B17;box-sizing:border-box;width:100%"></div><span style="padding-bottom:12px;color:#6A4552">×</span><div style="display:flex;flex-direction:column;gap:6px;flex:1"><label for="og-col" style="font-size:13.5px;font-weight:600">Colonnes</label><input id="og-col" type="number" value="10" style="height:42px;padding:0 12px;border-radius:9px;border:1px solid #D6C2B5;font-family:'JetBrains Mono', ui-monospace, monospace;font-size:15px;color:#2B0B17;box-sizing:border-box;width:100%"></div></div><section style="display:flex;gap:14px;align-items:center;padding:14px;border-radius:12px;background:#FFF1E0;border:1px solid #7E420B"><div style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-size:14.5px;font-weight:700;color:#7E420B">Regénérer la structure</span><span style="font-size:13px;line-height:1.45">Tire de nouvelles cases définitions au hasard. Les lettres et définitions actuelles sont perdues.</span></div><button type="button" style="height:40px;padding:0 14px;border-radius:9px;background:#fff;color:#2B0B17;border:1px solid #D6C2B5;font-size:14px;font-weight:500;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;border-color:#7E420B;color:#7E420B">Regénérer</button></section></div>
+<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid #EADCD2;background:#FBF5EE"><span style="flex:1;display:flex;align-items:center;gap:6px;font-size:13px;color:#6A4552"><span aria-hidden="true" style="width:7px;height:7px;border-radius:50%;background:#A3F7B5;box-shadow:0 0 0 1px #1F7A3A"></span>Enregistré automatiquement</span><a href="Main.html" style="height:44px;padding:0 20px;border-radius:10px;background:#17645F;color:#fff;border:0;font-size:15px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;height:40px">Fermer</a></div>
+</div></div>
+
+
+
+</body>
+</html>

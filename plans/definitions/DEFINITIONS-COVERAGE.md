@@ -1,0 +1,182 @@
+# Definitions coverage + learning UI — plan
+
+Scope: how to fill the missing definitions without generating one per inflected
+form, surface a word's meaning in the UI, and move definition generation to a
+cheap provider (DeepSeek) with BYOK later.
+
+## Why
+
+- `dico.txt` holds ~440k word forms (normalized); only ~111k have a clue in
+  `definitions.txt`. The other ~329k are mostly conjugations/plurals of a
+  defined lemma, so one definition per form is highly repetitive.
+- A user meets an unknown word in two places (candidate list, definitions panel)
+  and today can't learn what it means.
+
+## Measured numbers (2026-12-05)
+
+| approach | missing forms resolved |
+|---|---|
+| Lexique383 lemmatization | ~35k |
+| fastText cosine (sim ≥ 0.65) | ~39k (only 72k/329k have a vector) |
+| **Morphalou 3.1 lemmatization** | **224k (68%)** |
+
+- Morphalou 3.1: 695,596 inflected forms → 139,199 lemmas (LGPL-LR, downloadable
+  from Hugging Face `datasets-CNRS/Morphalou`, `Morphalou3.1_formatCSV.zip`).
+- **Residue after Morphalou: 63,712 distinct lemmas** (~105k forms), of which
+  21,021 forms aren't in Morphalou at all.
+- The residue is ~99% the rare tail (obscure verbs with full conjugation tables
+  — `BECHEVETER`, `ENGRUMELER`, `CHIQUETER`…). Only **~500 forms** are frequent
+  enough (freq ≥ 1/M in Lexique383) to matter in a real puzzle.
+- Cost via `deepseek-chat`: **~$8** to generate all 63,712 lemmas once; pennies
+  if we only generate the frequent subset.
+
+### Build output (`scripts/build-definitions.mjs`, done)
+
+- `definitions.txt` (lemma-level): **54,250** lemma entries, **13.1 MB** raw
+  (down from 15.9 MB), covering **324,778 / 440,645 forms (74%)**.
+- `morphalou-map.txt` (TSV): `FORM→LEMMA+CATEGORIE+GENRE+NOMBRE+MODE+TEMPS+PERSONNE`
+  for every dictionary word (27 MB raw, 2.8 MB gzipped).
+- Accent-collision handling: 42,393 forms map to several lemmas after
+  accent-stripping (`CHATTE` = fem. of `CHAT` *and* participle of `CHATTER`).
+  The resolver prefers the **defined** lemma, so `CHATTE → CHAT`.
+
+## Current state (files)
+
+- Definitions ship in a locale zip (`dico.txt` + `definitions.txt`), decompressed
+  and loaded in `client/src/worker/index.ts` (~L371). Lookup is a fuzzy
+  MiniSearch in `client/src/worker/utils/definition-search.ts`.
+- Word proposal UI: `client/src/components/steps/FillStep.vue` (`.word-row`
+  candidates). Definitions panel: `client/src/components/sidebars/Definition.vue`.
+- Embeddings: `ThemeVectors` (Int8 matrix) in `client/src/worker/utils/theme.ts`,
+  built by `scripts/build-embeddings.mjs` from `cc.fr.300.vec.gz`. `normalizeWord`,
+  `embedQuery`, `rankCandidates` (cosine) already exist.
+
+## Part A — Learning UI
+
+### A1. "?" on candidate words (`FillStep.vue`)
+
+- Each `.word-row` in the candidate list gains a small `?` button (right side).
+- Click opens a popover showing, in order of preference:
+  1. the word's own clue(s) (short);
+  2. else "forme de **LEMME**" + the lemma's clue(s);
+  3. else "≈ **NEAREST**" + that word's clue(s) (fastText fallback).
+- The popover must not break the existing hover-preview (`emit('hover', w)`) or
+  the `place` click. Keyboard accessible; reusable popover component
+  (pattern already exists in `InfoPopup.vue` / `MentionLink.vue`).
+
+### A2. Short definition in the definitions panel (`Definition.vue`)
+
+- When `getDefinitions` returns a match, render a one-line "meaning of the word"
+  under the title (from the direct map below), so a user who doesn't know the
+  word can learn it. The clickable clue list (user/dico) stays as-is.
+
+## Part B — Coverage (build-time)
+
+The strategy is lemmatizer-first, then a small LLM pass. Nothing runs at runtime
+except lookup.
+
+### B0. A direct word→definitions map
+
+- Add a normalized `Map<string, string[]>` (via `normalizeWord`) built from
+  `definitions.txt`, alongside MiniSearch (which stays for fuzzy search).
+- This is what A1/A2 use: exact lookup, no fuzzy, no latency.
+
+### B1. Lemmatize with Morphalou (primary) — **done**
+
+- `scripts/build-definitions.mjs` parses the Morphalou per-category CSVs into a
+  `form → meta[]` map (a form can resolve to several lemmas after accent-stripping).
+- Outputs **two** files:
+  - `definitions.txt` — one line per lemma (clues of all its defined forms merged,
+    deduped).
+  - `morphalou-map.txt` — TSV `FORM→LEMMA+CATEGORIE+GENRE+NOMBRE+MODE+TEMPS+PERSONNE`
+    for every dictionary word.
+- Collision rule: prefer the candidate lemma that is **defined** (`CHATTE → CHAT`,
+  not `CHATTER`). `definedForms`/`definedLemmas` sets are hoisted out of the loops
+  (a `new Set(byWord.keys())` inside the loop was an O(n²) footgun — now ~20 s).
+
+### B2. fastText fallback (forms outside Morphalou)
+
+- For the ~21k forms not in Morphalou, use the existing fastText vectors
+  (`rankCandidates`) to find the nearest *defined* word, flagged `≈`. Minor
+  fallback — not the primary tool (fastText only has vectors for 22% of the
+  missing forms).
+
+### B3. Generate only the residue (LLM, DeepSeek)
+
+- After B1+B2, the residue is ~54k distinct lemmas. Generate these offline in a
+  batch script, in French mots-fléchés style, ≤ ~25 chars, references/wordplay
+  encouraged.
+- **DeepSeek** (`deepseek-chat`, OpenAI-compatible) instead of Claude. Reuse the
+  *prompt approach* of `XNinety9/CrossWords` `autodefs.rs`, not its Rust/Anthropic
+  code — DeepSeek is a different HTTP contract than Anthropic.
+- Order the batch by frequency (Lexique383) so the ~500 frequent words get the
+  most care; the rare tail can get a flat Wiktionary shortest-sense definition
+  instead of an LLM call if we want to save money.
+- Cache results to a file so the batch is idempotent and re-runnable.
+- Output must match `definitions.txt` format: `WORD,"clue1","clue2",...`.
+
+### B4. Wiring / runtime resolution
+
+- Build side is done (B1). Remaining client work: load `morphalou-map.txt`, and
+  resolve `form → lemma → clues` at runtime for the "?" popover and the
+  definitions panel (a compact binary map can replace the 27 MB TSV later).
+
+## Part C — BYOK (future)
+
+- A settings field for provider + API key (localStorage, like existing
+  preferences). Provider adapter (OpenAI-compatible **and** Anthropic) reused by
+  both the build-time batch (B3) and runtime.
+- "Generate on the fly": in the definitions panel, when a word has no local
+  definition, call the configured provider and cache the result as a user
+  definition (path already exists via `setUserDefinitions`).
+
+## Part D — Checker: *définition accordée* (future)
+
+French crossword tradition: the clue's head word is inflected like the answer
+(`omirent → tairent`, `félines → lionnes`). The checker step can now enforce this,
+because `morphalou-map.txt` gives every word's `genre/nombre/mode/temps/personne`.
+
+- Given an answer (e.g. `OMIRENT`, `passé simple 3rd plural`) and its user-typed
+  clue, lemmatize the clue's words via Morphalou and check whether the head word
+  shares the answer's `(mode, temps, personne)` (verbs) or `(genre, nombre)`
+  (nouns/adjectives). Flag a mismatch as a warning, not an error (some clues are
+  legitimately non-inflected, e.g. noun-phrase definitions).
+- This is a *style* check, so it must be advisory. It also needs the clue's head
+  word to be found, which is heuristic (first content word, or the word whose
+  lemma is the answer's lemma).
+
+## Files touched
+
+- UI: `client/src/components/steps/FillStep.vue`,
+  `client/src/components/sidebars/Definition.vue`, new popover component.
+- Worker: `client/src/worker/utils/definition-search.ts` (B0 map + lemma map load),
+  `client/src/worker/index.ts` (parse `morphalou-map.txt`),
+  `client/src/worker/workers/definition.ts` (message types only if needed).
+- Build: `scripts/build-definitions.mjs` (done), maybe extend
+  `scripts/build-embeddings.mjs`.
+- i18n: fr/en/es keys for the new buttons and notes.
+
+## Licences to record
+
+- Morphalou 3.1 is **LGPL-LR** (Lesser GPL for Linguistic Resources) — requires
+  attribution/notice if redistributed. Wiktionary-derived definitions are
+  **CC BY-SA**. Add a `SOURCES`/`NOTICE` file listing both.
+
+## Open decisions
+
+1. **Grammatical adaptation**: v1 "pluriel de X" tag vs rule-based plural/tense
+   rewriting of the clue text (later).
+2. **Residue source**: LLM for all 63k lemmas (~$8), or LLM only for frequent
+   words + Wiktionary shortest-sense for the rare tail (cheaper, flatter).
+3. **Difficulty**: add the `freqfilms2`-derived 1–4 difficulty column now or later.
+4. **DeepSeek French wordplay quality** vs Claude — worth a small side-by-side
+   sample before committing the batch.
+
+## Done when
+
+- "?" shows a meaning for every candidate word (own clue, "forme de L", or "≈").
+- Definitions panel shows a short definition of the matched word.
+- `build-definitions.mjs` covers all missing forms via lemma/synonym reuse and
+  logs a small residue count (~63k distinct lemmas).
+- Unit tests for the B0 map, lemmatization/dedup, and accent-folding; existing
+  `npm run test` / `npm run build` still pass.

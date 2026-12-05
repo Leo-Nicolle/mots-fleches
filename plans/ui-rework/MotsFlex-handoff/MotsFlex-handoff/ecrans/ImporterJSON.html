@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Importer des grilles</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600&amp;family=Roboto:wght@400;500&amp;family=Roboto+Condensed:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#FBF5EE}
+a{color:#17645F}a:hover{color:#2B0B17}
+button{font:inherit;cursor:pointer}
+a,button,input{outline-offset:2px}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #17645F}
+</style>
+</head>
+<body>
+
+
+<div style="width:600px;height:600px;box-sizing:border-box;padding:32px;font-family:'Archivo', system-ui, sans-serif;color:#2B0B17;background:rgba(43,11,23,.38);display:flex;align-items:center;justify-content:center">
+<div role="dialog" aria-modal="true" aria-labelledby="dlg-title" style="width:100%;background:#fff;border-radius:16px;box-shadow:0 24px 60px -20px rgba(43,11,23,.55);display:flex;flex-direction:column;overflow:hidden">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:20px 24px 0"><h2 id="dlg-title" style="margin:0;font-size:20px;font-weight:700">Importer des grilles</h2><button type="button" aria-label="Fermer" style="width:36px;height:36px;border-radius:9px;border:0;background:transparent;color:#6A4552;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+<div style="padding:18px 24px 22px;display:flex;flex-direction:column;gap:18px"><div role="tablist" style="display:flex;gap:4px;border-bottom:1px solid #EADCD2;margin-top:-6px"><a role="tab" aria-selected="false" href="ImporterFichiers.html" style="height:40px;padding:0 14px;display:flex;align-items:center;font-size:14.5px;font-weight:500;color:#6A4552;text-decoration:none;box-shadow:none">Fichiers</a><a role="tab" aria-selected="true" href="ImporterJSON.html" style="height:40px;padding:0 14px;display:flex;align-items:center;font-size:14.5px;font-weight:700;color:#2B0B17;text-decoration:none;box-shadow:inset 0 -3px 0 #17645F">Coller du JSON</a></div><div style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><label for="ij" style="font-size:14px;font-weight:600">JSON de la grille</label></div>
+<textarea id="ij" rows="7" style="padding:12px;border-radius:9px;border:1px solid #D6C2B5;font-family:'JetBrains Mono', ui-monospace, monospace;font-size:13px;line-height:1.5;color:#2B0B17;resize:vertical;min-height:150px">{
+  "title": "Défi expert",
+  "rows": 10,
+  "cols": 10,
+  "cells": [ … ]
+}</textarea></div><div role="status" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#DDFBE4;border:1px solid #1F7A3A;font-size:14px;color:#0E4A22"><span style="display:flex"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7"/></svg></span>JSON valide · 1 grille 10 × 10, « Défi expert »</div></div>
+<div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:14px 24px;border-top:1px solid #EADCD2;background:#FBF5EE"><a href="Main.html" style="height:40px;padding:0 14px;border-radius:9px;background:#fff;color:#2B0B17;border:1px solid #D6C2B5;font-size:14px;font-weight:500;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;">Annuler</a><a href="Main.html" style="height:44px;padding:0 20px;border-radius:10px;background:#17645F;color:#fff;border:0;font-size:15px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;height:40px">Importer la grille</a></div>
+</div></div>
+
+
+
+</body>
+</html>
