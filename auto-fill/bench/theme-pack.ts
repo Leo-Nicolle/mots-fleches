@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { unzipSync } from "fflate";
 import { DictionaryIndex } from "../src/dictionary-index";
-import { themeConstruct, fillFail, shapeFail, arrowsAssignable } from "../src/theme-pack";
+import { themeConstruct, fillFail, shapeFail, cluesAssignable, wallClues } from "../src/theme-pack";
 import { buildRuns } from "../src/slots";
 import type { GridCell } from "../src/ac3-solver";
 
@@ -37,13 +37,13 @@ function audit(cells: GridCell[][], dictSet: Set<string>) {
     if (r.length === 2) twos++;
   }
   let defs = 0;
-  let idle = 0;
+  let touching = 0;
   for (let y = 0; y < rows; y++)
     for (let x = 0; x < cols; x++) {
       if (cells[y][x].definition) {
         defs++;
-        const feeds = (x + 1 < cols && !cells[y][x + 1].definition) || (y + 1 < rows && !cells[y + 1][x].definition);
-        if (!feeds) idle++;
+        if (x + 1 < cols && cells[y][x + 1].definition && y > 0) touching++;
+        if (y + 1 < rows && cells[y + 1][x].definition && x > 0) touching++;
         if (y === 0 && x % 2 === 1) errors.push("staircase");
       } else if (!cover.has(`${x},${y}`)) errors.push(`uncovered ${x},${y}`);
       else if ((y === 0 && x % 2 === 0) || (x === 0 && y % 2 === 0)) errors.push("staircase");
@@ -56,8 +56,10 @@ function audit(cells: GridCell[][], dictSet: Set<string>) {
     keep: new Uint8Array(rows * cols),
   };
   const rr = buildRuns(cells).map((r) => ({ dir: r.direction, cells: r.cells.map(({ x, y }) => y * cols + x), pattern: r.pattern }));
-  if (!arrowsAssignable(board, rr)) errors.push("arrows");
-  return { errors, density: defs / (rows * cols), words, twos, avgLen: lenSum / words, idle };
+  const walls = wallClues(board).length;
+  if (walls > 0) errors.push(`walls ${walls}`);
+  if (!cluesAssignable(board, rr)) errors.push("clues");
+  return { errors, density: defs / (rows * cols), words, twos, avgLen: lenSum / words, ratio: words / defs, touching };
 }
 
 function mulberry32(seed: number): () => number {
@@ -158,7 +160,7 @@ for (const [rows, cols] of sizes) {
     let fills = 0;
     let runs = 0;
     let packedSum = 0;
-    const q = { density: 0, twos: 0, avgLen: 0, idle: 0 };
+    const q = { density: 0, twos: 0, avgLen: 0, ratio: 0, touching: 0 };
     for (const theme of themes) {
       const pool = themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, k);
       for (let s = 0; s < seeds; s++) {
@@ -168,6 +170,7 @@ for (const [rows, cols] of sizes) {
           budgetMs: budget,
           fillNodes,
           shape: density ? { density } : undefined,
+          ...(process.env.SHAPE_TRIES ? { shapeTries: Number(process.env.SHAPE_TRIES) } : {}),
         });
         times.push(res.stats.ms);
         packedSum += res.stats.packed;
@@ -180,7 +183,8 @@ for (const [rows, cols] of sizes) {
           q.density += a.density;
           q.twos += a.twos / a.words;
           q.avgLen += a.avgLen;
-          q.idle += a.idle;
+          q.ratio += a.ratio;
+          q.touching += a.touching;
           placedSum += res.placed.length;
           const letters = new Set(
             res.placed.flatMap((p) =>
@@ -205,7 +209,7 @@ for (const [rows, cols] of sizes) {
     const med = times[Math.floor(times.length / 2)];
     const p90 = times[Math.floor(times.length * 0.9)];
     console.log(
-      `${String(k).padEnd(3)} | ${(packedSum / runs).toFixed(1).padStart(6)} | ${((100 * solved) / runs).toFixed(0).padStart(5)}% | ${(solved ? placedSum / solved : 0).toFixed(1).padStart(12)} | ${((100 * cov) / Math.max(1, solved)).toFixed(0).padStart(8)}% | ${med.toFixed(0).padStart(9)} | ${p90.toFixed(0).padStart(6)} | ${(shapes / runs).toFixed(1).padStart(6)} | ${(fills / runs).toFixed(1)} | dens ${((100 * q.density) / solved).toFixed(0)}% 2-letter ${((100 * q.twos) / solved).toFixed(0)}% avgLen ${(q.avgLen / solved).toFixed(1)} idleDefs ${(q.idle / solved).toFixed(1)}`
+      `${String(k).padEnd(3)} | ${(packedSum / runs).toFixed(1).padStart(6)} | ${((100 * solved) / runs).toFixed(0).padStart(5)}% | ${(solved ? placedSum / solved : 0).toFixed(1).padStart(12)} | ${((100 * cov) / Math.max(1, solved)).toFixed(0).padStart(8)}% | ${med.toFixed(0).padStart(9)} | ${p90.toFixed(0).padStart(6)} | ${(shapes / runs).toFixed(1).padStart(6)} | ${(fills / runs).toFixed(1)} | dens ${((100 * q.density) / solved).toFixed(0)}% 2-letter ${((100 * q.twos) / solved).toFixed(0)}% avgLen ${(q.avgLen / solved).toFixed(1)} words/clue ${(q.ratio / solved).toFixed(2)} touching ${(q.touching / solved).toFixed(1)}`
     );
   }
 }

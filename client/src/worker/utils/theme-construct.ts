@@ -173,7 +173,8 @@ export function constructTheme(
   const ms = performance.now() - t0;
   if (res.status !== "solved" || !res.cells) return { ...empty, ms };
 
-  const placed = new Set(res.placed.map((p) => p.word));
+  // A pick placed as an inflection (PIRATES for PIRATE) still counts as placed.
+  const placed = new Set(res.placed.map((p) => p.source ?? p.word));
   const picks = req.picks.map(normalizeWord);
   return {
     status: "solved",

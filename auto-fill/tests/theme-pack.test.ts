@@ -7,6 +7,9 @@ import {
   buildShape,
   firstDeadRun,
   arrowsAssignable,
+  cluesAssignable,
+  wallClues,
+  inflections,
   themeConstruct,
   PatternCounter,
 } from '../src/theme-pack'
@@ -105,6 +108,49 @@ describe('arrowsAssignable', () => {
   })
 })
 
+describe('wallClues / cluesAssignable', () => {
+  it('accepts the bare staircase grid: every clue cell defines a word', () => {
+    const b = emptyBoard(5, 5)
+    expect(wallClues(b)).toEqual([])
+    expect(cluesAssignable(b, runsInfo(b))).toBe(true)
+  })
+
+  it('flags a clue cell with nothing to define (a wall)', () => {
+    // Bottom-right corner: nothing starts right of it or below it.
+    const b = emptyBoard(5, 5)
+    b.def[at(b, 4, 4)] = 1
+    expect(wallClues(b)).toEqual([at(b, 4, 4)])
+    expect(cluesAssignable(b, runsInfo(b))).toBe(false)
+  })
+
+  it('accepts clue cells side by side when each defines its own word', () => {
+    const b = emptyBoard(6, 5)
+    for (const x of [2, 3, 4]) b.def[at(b, x, 3)] = 1
+    // Each feeds the 2-letter run below it; the staircase above still feeds rows 1–2.
+    expect(wallClues(b)).toEqual([])
+    expect(cluesAssignable(b, runsInfo(b))).toBe(true)
+  })
+
+  it('a cut that leaves a staircase cell with nothing below makes it a wall', () => {
+    const b = emptyBoard(5, 5)
+    b.def[at(b, 4, 2)] = 1
+    expect(wallClues(b)).toContain(at(b, 4, 0))
+  })
+})
+
+describe('inflections', () => {
+  it('offers plural, singular and suffix feminines found in the dictionary', () => {
+    const dict = new DictionaryIndex(['PIRATE', 'PIRATES', 'PIRATEE', 'CHEVAL', 'CHEVAUX', 'BOULANGER', 'BOULANGERE', 'RHUM', 'RHUME'])
+    expect(inflections(dict, 'PIRATE')).toEqual(['PIRATES'])
+    expect(inflections(dict, 'CHEVAL')).toEqual(['CHEVAUX'])
+    expect(inflections(dict, 'PIRATES')).toEqual(['PIRATE'])
+    expect(inflections(dict, 'BOULANGER')).toEqual([])
+    expect(inflections(dict, 'BOULANGERE')).toEqual([])
+    // A bare "+E" changes the word (RHUM → RHUME): never offered.
+    expect(inflections(dict, 'RHUM')).toEqual([])
+  })
+})
+
 describe('firstDeadRun', () => {
   it('names the first run that cannot be completed', () => {
     // No word has a B in the middle, so the row through (1,1) dies first.
@@ -154,5 +200,13 @@ describe('buildShape + themeConstruct', () => {
       if (r.length < 2) continue
       expect(words.has(r.cells.map(({ x, y }) => res.cells![y][x].text).join(''))).toBe(true)
     }
+    // Every clue cell defines a word, and every word gets a clue.
+    const b = emptyBoard(9, 9)
+    res.cells!.forEach((row, y) => row.forEach((c, x) => {
+      b.def[at(b, x, y)] = c.definition ? 1 : 0
+      b.txt[at(b, x, y)] = c.text
+    }))
+    expect(wallClues(b)).toEqual([])
+    expect(cluesAssignable(b, runsInfo(b))).toBe(true)
   })
 })

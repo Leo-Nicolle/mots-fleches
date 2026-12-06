@@ -16,15 +16,18 @@ then let the shape-first machinery that already works finish the rest.
 1. **Pack** (`packThemeWords`) on `emptyBoard` (only the mandatory alternating
    clue staircase on row 0 / column 0; the letters between them and the cells
    next to those are `keep` = must stay letters). Words go in **order** (user
-   picks first), each to its best legal spot: crossings `+3`, side-by-side
-   letter contacts `-2`, new clue cells `-0.5`, random tie-break. A placed word
+   picks first), each to its best legal spot: crossings `+3`, new clue cells
+   `-0.5`, clue cells touching clue cells `-2`, closures on the last
+   row/column `-1.5`, random tie-break. Side-by-side contacts with another
+   theme word are forbidden. A word may also go in as an inflection (plural,
+   singular, suffix feminine; `-1.5`). A placed word
    closes itself with clue cells before/after; at the edge its clue must be the
    perpendicular neighbour. Feasibility = `segmentAlive`: every contiguous
    perpendicular letter segment must still extend to a dictionary word.
 2. **Shape** (`buildShape`): free cells count as letters; cut clue cells into
-   free cells until no run > `maxLen` (9), every run matches a word, density ≥
-   24 %, every letter covered by a 2+ run, arrows assignable, and
-   `firstDeadRun` finds nothing. Cuts are scored by `scoreCut`.
+   free cells until no run > `maxLen` (9), every run matches a word, every
+   letter covered by a 2+ run, no wall, clues assignable, and `firstDeadRun`
+   finds nothing. Cuts are scored by `scoreCut` and validated by `planCut`.
 3. **Fill** with `Filler` (maxCandidates 40, 2000 nodes). On a root dead-end,
    cut in the first dead run and refill (`maxRepairs`); after `shapeTries`
    failed shapes, drop the most-blamed theme word (owner of uncuttable dead
@@ -61,15 +64,23 @@ suggestions (stem-deduplicated), sliced to the pool size.
 `BUDGET`, `THEMES`, `VERBOSE`, `FAILS`). Use `npm test` in `auto-fill`, not
 bare `npx vitest` (resolves a stale v0.29 that fails every suite).
 
-## Clue cells that feed nothing
+## Clue cells: the hard rule (no walls)
 
-A clue cell feeds a word only if a 2+ run starts right of it or below it.
-Mandatory clue cells are marked with `keep` on the Definition cell (staircase,
-theme-word closures). `buildShape` turns a non-mandatory idle clue cell back
-into a letter **only when both merged runs stay ≤ `maxLen` and match a word**.
-Uncutting unconditionally regressed solve rate to 94 % and made 5× more shape
-attempts. Packing also penalises closures on the last row/column. Result: ~0.35 idle clue cells per
-13×13 grid (mostly the staircase cell on the bottom row, which is mandatory).
+A clue square that defines nothing — or a cluster of them — makes a grid
+**invalid**, not just ugly (beta feedback, 2026-12-06). Treating it as a
+cosmetic metric was the mistake. Rules now enforced:
+
+- every clue cell defines ≥ 1 word (`clueFeeds` > 0; `wallClues` empty);
+- every word gets exactly one clue, within 2 right exits + 1 bottom exit per
+  clue cell (`cluesAssignable`: max-flow with lower bounds);
+- no 2×2 block of clue cells, no line of three (staircase excepted);
+- as few clue cells as possible: no density floor.
+
+`planCut` checks a cut against those rules locally; a neighbour it leaves
+useless is *moved* (uncut in the same step, marked `keep`) when legal. The
+lesson from earlier still holds: uncut only when the merged runs stay legal.
+Packing must forbid theme words running side by side: their forced letter
+pairs were the main source of walls.
 
 ## Client integration (Theme sidebar, "Par thème")
 
@@ -78,6 +89,8 @@ attempts. Packing also penalises closures on the last row/column. Result: ~0.35 
   (picks first, then near-duplicate-free top-up, sliced to `poolSize`),
   `constructTheme` → `{ definitions, themeWords, fill, picksPlaced,
   picksDropped }`. Messages `vocab` / `construct` on the theme worker.
+- Inflected placements carry `source` (the pick they stand for):
+  `picksPlaced` and the chip highlight use `source ?? word`.
 - Near-duplicates: shared prefix ≥ max(4, shorter − 1); ≤ 3 letters: plural
   only. Catches CUISINE/CUISINES/CUISINIERE, MER/MERS, JARDIN/JARDINIER; false
   positive accepted: CHAT/CHATON.
@@ -90,8 +103,8 @@ attempts. Packing also penalises closures on the last row/column. Result: ~0.35 
 - Worker queue gotcha: jobs are serialized per worker, so a slow `next`
   (slot analysis) delays `vocab` by seconds. On an empty grid, adding a theme
   word asks for the vocabulary instead (`refreshSuggestions`).
-- Measured in the app: build 0.5–1.0 s (10×10, 20×13), vocabulary ready when
-  the user opens Suggestions.
+- Measured in the app (before the clue rule): build 0.5–1.0 s; the engine is
+  now 2× faster (see results).
 - Testing alongside other agents: run a private dev server with `hmr: false`
   and `watch.ignored: ["**/*"]`, and restart it after each edit (no watch =
   stale modules). Also `npm run build` in `auto-fill` before the client sees

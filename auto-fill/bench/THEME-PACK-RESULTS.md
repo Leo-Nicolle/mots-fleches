@@ -39,7 +39,49 @@ precious part) and make the rest finishable (filler — commodity). So:
   preference first, support as tie-break: 2-letter share 15–23 %, avg word
   length 3.6 → 4.1, no speed loss.
 
-## Results (current engine)
+## Results (current engine, valid clue cells)
+
+Since 2026-12-06 every clue cell must define a word (no "walls": a clue
+square with nothing to define, or clusters of them, make a grid invalid).
+`words/clue` = words per clue cell, `touching` = clue cells side by side
+(outside the staircase). 5 seeds × 6 themes, 3 s budget.
+
+| grid | K | packed | solved | placed | cov | median | p90 | 2-letter | words/clue | touching |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 9×9 | 12 | 5.3 | 100 % | 5.0 | 35 % | 47 ms | 95 ms | 19 % | 1.53 | 1.2 |
+| 10×10 | 12 | 6.7 | 100 % | 6.2 | 36 % | 36 ms | 118 ms | 18 % | 1.53 | 2.6 |
+| 13×13 | 21 | 10.8 | 100 % | 9.6 | 35 % | 172 ms | 462 ms | 19 % | 1.51 | 3.3 |
+| 13×13 | 24 | 10.6 | 100 % | 10.0 | 36 % | 143 ms | 372 ms | 21 % | 1.49 | 3.6 |
+| 20×13 | 12 | 11.7 | 100 % | 10.8 | 27 % | 201 ms | 829 ms | 15 % | 1.58 | 4.5 |
+| 20×13 | 24 | 15.7 | 100 % | 14.3 | 36 % | 437 ms | 894 ms | 20 % | 1.52 | 5.5 |
+| 20×13 | 32 | 16.9 | 100 % | 15.0 | 36 % | 520 ms | 1299 ms | 18 % | 1.51 | 5.1 |
+
+Clue density ~21–22 % (was a 24 % floor). Pirate list from a beta tester
+(14 words, 20×13): 12–13 kept, ~300 ms, 0 walls.
+
+What it took (each measured):
+
+- **Hard rule in the shaper** (`planCut`): a cut must define a word, must not
+  leave a neighbouring clue cell with nothing to define, and must not complete
+  a 2×2 block or a line of three. A neighbour left useless is **moved** (turned
+  back into a letter in the same step) when it is not mandatory and the merged
+  runs stay legal. Final check: `wallClues` empty and `cluesAssignable` — a
+  flow with lower bounds (each word gets exactly one clue, each clue cell ≥ 1
+  word, ≤ 2 exits right + 1 bottom).
+- **No density floor**: clue cells appear only where runs must end.
+- **Packing forbids side-by-side theme words** (contacts): the forced letter
+  pairs needed clue cells that define nothing. 20×13/K=24 61 % → 83 %.
+- **Inflections** (`inflections`): a theme word may be placed as its plural /
+  singular / suffix feminine (PIRATES, CHEVAUX, FLIBUSTIERE), a small
+  penalty against the exact word. Bare "+E" and tense changes are excluded:
+  they often change the word (RHUM → RHUME, MATELOT → MATELOTE, BERGER →
+  BERGE), and the embeddings can't tell (LION/LIONNE 0.45 vs CAP/CAPE 0.65).
+- **Speed**: `firstDeadRun` letter support via early-exit `hasOverlap` (2×),
+  clue rules checked lazily from the top-ranked cut down, each fill attempt
+  capped at budget / 5 (a stuck fill moved on instead of eating the budget:
+  20×13 75 % → 100 %).
+
+## Earlier results (walls allowed, 24 % density floor)
 
 `K` = words requested (top-K by theme similarity). `packed` = placed by the
 pack step, `placed` = kept in the final grid, `cov` = cells holding theme
@@ -76,6 +118,5 @@ only fills the gaps:
 ## Open
 
 - Near-duplicate theme words (stem dedupe) — pool-building, client side.
-- ~1–2 Definition cells per grid feed no word (cosmetic).
 - Fill words can be obscure (dictionary quality, unchanged from the Filler).
 - Packing is greedy; a small beam could raise coverage past 45 % if wanted.

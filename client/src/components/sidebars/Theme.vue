@@ -697,7 +697,7 @@ let buildSeed = 1;
 const gridIsEmpty = computed(() => props.grid.cells.every((row) => row.every((c) => c.definition || !c.text)));
 /** How many theme words a grid this size holds, roughly (~6 % of its cells). */
 const capacity = computed(() => Math.max(3, Math.round((props.grid.rows * props.grid.cols) / 16)));
-const placedSet = computed(() => new Set(buildResult.value?.themeWords.map((p) => p.word) ?? []));
+const placedSet = computed(() => new Set(buildResult.value?.themeWords.map((p) => p.source ?? p.word) ?? []));
 
 let vocabularyKey = "";
 function requestVocabulary() {

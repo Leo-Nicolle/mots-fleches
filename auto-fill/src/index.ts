@@ -65,6 +65,10 @@ export {
   buildShape,
   firstDeadRun,
   arrowsAssignable,
+  cluesAssignable,
+  wallClues,
+  clueFeeds,
+  inflections,
   emptyBoard,
   PatternCounter,
 } from './theme-pack'

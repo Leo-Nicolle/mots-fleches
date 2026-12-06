@@ -25,7 +25,7 @@ import type { Placement } from "./filler";
 import type { DictionaryIndex } from "./dictionary-index";
 import type { Direction, GridCell } from "./ac3-solver";
 import { buildRawSlots } from "./slots";
-import { BitSet, popcountAnd } from "./bitset";
+import { BitSet, hasOverlap } from "./bitset";
 
 // ─── Board ───────────────────────────────────────────────────────────────
 
@@ -47,10 +47,54 @@ export interface Board {
 }
 
 export interface ThemePlacement {
+  /** The form written in the grid (the theme word itself, or an inflection of it). */
   word: string;
   x: number;
   y: number;
   direction: Direction;
+  /** The theme word it stands for, when `word` is an inflection of it. */
+  source?: string;
+}
+
+/**
+ * Grammatical endings: [ending to strip, ending to add]. Only endings that
+ * keep the meaning: a bare "+E" or a tense change too often lands on another
+ * word (RHUM → RHUME, MATELOT → MATELOTE, BERGER → BERGE, PORT → PORTE).
+ */
+const INFLECTIONS: [string, string][] = [
+  ["", "S"], // plural
+  ["", "X"], // BATEAU → BATEAUX
+  ["AL", "AUX"], // CHEVAL → CHEVAUX
+  ["S", ""], // back to singular
+  ["X", ""],
+  ["IER", "IERE"], // feminine with a telling suffix
+  ["IER", "IERES"],
+  ["EUR", "EUSE"],
+  ["EUR", "EUSES"],
+  ["IEN", "IENNE"],
+  ["IEN", "IENNES"],
+  ["IERE", "IER"],
+  ["EUSE", "EUR"],
+  ["IENNE", "IEN"],
+];
+
+/**
+ * Inflected forms of `word` in the dictionary: plural, singular, feminine
+ * (PIRATE → PIRATES, CHEVAL → CHEVAUX, FLIBUSTIER → FLIBUSTIERE). Placing one
+ * instead of the word moves its closing clue cell by a cell or two while
+ * keeping the theme: French is generous with suffixes.
+ */
+export function inflections(dict: DictionaryIndex, word: string, max = 6): string[] {
+  const out: string[] = [];
+  for (const [strip, add] of INFLECTIONS) {
+    if (!word.endsWith(strip)) continue;
+    const form = word.slice(0, word.length - strip.length) + add;
+    if (form === word || form.length < 3 || out.includes(form)) continue;
+    const bits = dict.getMatchingWords(form.length, form);
+    if (bits && !bits.isEmpty()) out.push(form);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 export function emptyBoard(rows: number, cols: number): Board {
@@ -249,6 +293,12 @@ function applyMove(b: Board, m: Move): void {
 
 /** After applying `m` to `b`, is every letter segment it touched still alive? */
 function moveAlive(b: Board, pc: PatternCounter, m: Move): boolean {
+  // Its clue cells must each define a word, and leave every clue cell nearby
+  // able to define one (free cells may still become letters), with no 2×2 block.
+  for (const i of m.newDefs) {
+    if (inDefBlock(b, i)) return false;
+    for (const j of defsAround(b, i, 2)) if (clueFeeds(b, j) === 0) return false;
+  }
   const perp = PERP[m.p.direction];
   for (const i of m.cells) {
     if (!segmentAlive(b, pc, i % b.cols, Math.floor(i / b.cols), perp)) return false;
@@ -275,10 +325,23 @@ export interface PackOptions {
   crossWeight?: number;
   /** Penalty per side-by-side contact with a letter (forced 2-letter segments). Default 2. */
   contactPenalty?: number;
+  /**
+   * Allow a word to run alongside another theme word (touching it without
+   * crossing). Default false: the forced letter pairs it creates can rarely be
+   * closed off without clue cells that define nothing.
+   */
+  allowContacts?: boolean;
   /** Stop once this many words are placed. Default: all. */
   maxWords?: number;
   /** Stop once theme letters cover this fraction of the grid. Default 1. */
   maxCoverage?: number;
+  /**
+   * Alternative forms a theme word may be placed as (see {@link inflections}),
+   * tried with a small penalty against the exact word. Default: none.
+   */
+  variants?: (word: string) => string[];
+  /** Score penalty of placing an inflection instead of the word. Default 1.5. */
+  variantPenalty?: number;
 }
 
 export interface PackResult {
@@ -303,34 +366,51 @@ export function packThemeWords(
   const contactPenalty = options.contactPenalty ?? 2;
   const maxWords = options.maxWords ?? Infinity;
   const maxCoverage = options.maxCoverage ?? 1;
+  const allowContacts = options.allowContacts ?? false;
   const b = cloneBoard(start);
   const placed: ThemePlacement[] = [];
   const skipped: string[] = [];
   const total = b.rows * b.cols;
   let letters = b.txt.filter(Boolean).length;
 
+  const variantPenalty = options.variantPenalty ?? 1.5;
+  const written = new Set<string>();
   for (const word of words) {
     if (placed.length >= maxWords || letters / total >= maxCoverage) {
       skipped.push(word);
       continue;
     }
+    const forms = [word, ...(options.variants?.(word) ?? [])].filter((f) => !written.has(f));
     const moves: { m: Move; score: number }[] = [];
+    for (const form of forms)
     for (const dir of ["horizontal", "vertical"] as Direction[]) {
       for (let y = 0; y < b.rows; y++) {
         for (let x = 0; x < b.cols; x++) {
-          const m = planMove(b, word, x, y, dir);
-          if (!m) continue;
+          const m = planMove(b, form, x, y, dir);
+          if (!m || (!allowContacts && m.contacts > 0)) continue;
           // A clue on the last row/column can barely feed a word: it would
           // mostly sit there unused.
           const edgeDefs = m.newDefs.filter(
             (i) => i % b.cols === b.cols - 1 || Math.floor(i / b.cols) === b.rows - 1
           ).length;
+          // …and clue cells side by side read as a wall.
+          let touching = 0;
+          for (const i of m.newDefs) {
+            const nx = i % b.cols;
+            const ny = Math.floor(i / b.cols);
+            for (const [ax, ay] of [[nx - 1, ny], [nx + 1, ny], [nx, ny - 1], [nx, ny + 1]]) {
+              if (inside(b, ax, ay) && b.def[ay * b.cols + ax]) touching++;
+            }
+          }
           const score =
             crossWeight * m.crossings -
             contactPenalty * m.contacts -
             0.5 * m.newDefs.length -
-            1.5 * edgeDefs +
+            1.5 * edgeDefs -
+            2 * touching -
+            (form === word ? 0 : variantPenalty) +
             rng();
+          if (form !== word) m.p.source = word;
           moves.push({ m, score });
         }
       }
@@ -343,6 +423,7 @@ export function packThemeWords(
       if (!moveAlive(trial, pc, m)) continue;
       applyMove(b, m);
       placed.push(m.p);
+      written.add(m.p.word);
       letters += m.cells.length - m.crossings;
       done = true;
       break;
@@ -390,22 +471,203 @@ function runsOf(b: Board): RunInfo[] {
   return runs;
 }
 
+// ─── Clue cells: every one must define a word ────────────────────────────
+
 /**
- * Clue cells that can feed no word: no run of ≥ 2 letters starts right of
- * them or below them (the only cells a clue's arrows can reach).
+ * Length of the run that **starts** at (x, y) along `dir` (0 when the cell is
+ * a Definition, outside the grid, or not the first letter of its run). Free
+ * cells count as letters.
  */
-export function idleClues(b: Board, runs: RunInfo[]): number[] {
-  const starts = new Set<number>();
-  for (const r of runs) if (r.cells.length >= 2) starts.add(r.cells[0]);
-  const out: number[] = [];
-  for (let i = 0; i < b.def.length; i++) {
-    if (!b.def[i]) continue;
-    const x = i % b.cols;
-    const feedsRight = x + 1 < b.cols && starts.has(i + 1);
-    const feedsDown = i + b.cols < b.def.length && starts.has(i + b.cols);
-    if (!feedsRight && !feedsDown) out.push(i);
+function runStartingAt(b: Board, x: number, y: number, dir: Direction): number {
+  if (!inside(b, x, y) || b.def[y * b.cols + x]) return 0;
+  const dx = DX[dir];
+  const dy = DY[dir];
+  if (inside(b, x - dx, y - dy) && !b.def[(y - dy) * b.cols + (x - dx)]) return 0;
+  let n = 0;
+  while (inside(b, x + dx * n, y + dy * n) && !b.def[(y + dy * n) * b.cols + (x + dx * n)]) n++;
+  return n;
+}
+
+/**
+ * How many words (runs of ≥ 2 letters) the clue cell at `i` can define: the
+ * runs starting right of it (straight → or bent ↓) and below it (straight ↓ or
+ * bent →). 0 = a "wall": a clue square with nothing to define.
+ */
+export function clueFeeds(b: Board, i: number): number {
+  const x = i % b.cols;
+  const y = Math.floor(i / b.cols);
+  let n = 0;
+  for (const [cx, cy] of [
+    [x + 1, y],
+    [x, y + 1],
+  ]) {
+    if (runStartingAt(b, cx, cy, "horizontal") >= 2) n++;
+    if (runStartingAt(b, cx, cy, "vertical") >= 2) n++;
   }
+  return n;
+}
+
+/** Clue cells that define no word (walls). */
+export function wallClues(b: Board): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < b.def.length; i++) if (b.def[i] && clueFeeds(b, i) === 0) out.push(i);
   return out;
+}
+
+/**
+ * Does the Definition cell at `i` complete a 2×2 block of Definition cells, or
+ * three in a line (row or column)? Both read as a wall rather than as clues.
+ * The mandatory staircase on row 0 / column 0 does not count.
+ */
+function inDefBlock(b: Board, i: number): boolean {
+  const x = i % b.cols;
+  const y = Math.floor(i / b.cols);
+  const d = (cx: number, cy: number) => inside(b, cx, cy) && !!b.def[cy * b.cols + cx];
+  for (const [dx, dy] of [
+    [1, 0],
+    [0, 1],
+  ]) {
+    for (let o = -2; o <= 0; o++) {
+      const cells = [0, 1, 2].map((k) => [x + dx * (o + k), y + dy * (o + k)]);
+      // A line along row 0 or column 0 is the staircase plus its neighbour.
+      const onEdge = cells.every(([cx, cy]) => (dx === 1 ? cy === 0 : cx === 0));
+      if (!onEdge && cells.every(([cx, cy]) => d(cx, cy))) return true;
+    }
+  }
+  for (const [ox, oy] of [
+    [0, 0],
+    [-1, 0],
+    [0, -1],
+    [-1, -1],
+  ]) {
+    if (d(x + ox, y + oy) && d(x + ox + 1, y + oy) && d(x + ox, y + oy + 1) && d(x + ox + 1, y + oy + 1)) return true;
+  }
+  return false;
+}
+
+/** Definition cells within `r` (Chebyshev) of `i`. */
+function defsAround(b: Board, i: number, r: number): number[] {
+  const x = i % b.cols;
+  const y = Math.floor(i / b.cols);
+  const out: number[] = [];
+  for (let cy = y - r; cy <= y + r; cy++)
+    for (let cx = x - r; cx <= x + r; cx++)
+      if (inside(b, cx, cy) && b.def[cy * b.cols + cx]) out.push(cy * b.cols + cx);
+  return out;
+}
+
+/**
+ * Plan turning the free cell `i` into a Definition without breaking the clue
+ * rules: it must define a word itself and must not complete a 2×2 block or a
+ * line of three. A neighbouring clue cell left with nothing to define is
+ * **moved**, not kept as a wall: it is removed in the same step, which is
+ * allowed only when it is not mandatory and the runs it merges stay legal.
+ * Returns the clue cells to remove, or null when the cut is not allowed.
+ */
+export function planCut(b: Board, pc: PatternCounter, i: number, maxLen: number): number[] | null {
+  const before = new Map<number, number>();
+  for (const j of defsAround(b, i, 2)) before.set(j, clueFeeds(b, j));
+  b.def[i] = 1;
+  const removes: number[] = [];
+  let ok = clueFeeds(b, i) > 0 && !inDefBlock(b, i);
+  for (const [j, n] of before) {
+    if (!ok) break;
+    if (n === 0 || clueFeeds(b, j) > 0) continue;
+    if (b.keep[j]) {
+      ok = false;
+      break;
+    }
+    removes.push(j);
+  }
+  if (ok && removes.length > 0) {
+    for (const j of removes) b.def[j] = 0;
+    for (const j of removes) {
+      const x = j % b.cols;
+      const y = Math.floor(j / b.cols);
+      for (const dir of ["horizontal", "vertical"] as Direction[]) {
+        const piece = pieceFrom(b, x, y, dir, () => false);
+        if (piece.length >= 2 && (piece.length > maxLen || pc.count(piece.pattern) === 0)) ok = false;
+      }
+    }
+    // The removal must not leave another clue cell (or the new one) useless.
+    if (ok && clueFeeds(b, i) === 0) ok = false;
+    if (ok) for (const j of defsAround(b, i, 3)) if (clueFeeds(b, j) === 0) ok = false;
+    for (const j of removes) b.def[j] = 1;
+  }
+  b.def[i] = 0;
+  return ok ? removes : null;
+}
+
+/**
+ * The exact clue rule of a finished shape: every word (run of ≥ 2 letters)
+ * gets a clue from a neighbouring clue cell, every clue cell defines at least
+ * one word, and no clue cell exceeds its exits (2 on the right side, 1 at the
+ * bottom). A flow with lower bounds (every word = 1, every clue cell ≥ 1),
+ * solved by the standard reduction to a max flow.
+ */
+export function cluesAssignable(b: Board, runs: RunInfo[]): boolean {
+  const words = runs.filter((r) => r.cells.length >= 2);
+  const defs: number[] = [];
+  const defNode = new Map<number, number>();
+  for (let i = 0; i < b.def.length; i++) if (b.def[i]) defs.push(i);
+  // Nodes: 0 = S, 1 = T, 2 = SS, 3 = TT, words, exits (2 per clue), clues.
+  const W0 = 4;
+  const E0 = W0 + words.length;
+  const D0 = E0 + 2 * defs.length;
+  const N = D0 + defs.length;
+  defs.forEach((d, k) => defNode.set(d, k));
+  const head: number[] = new Array(N).fill(-1);
+  const to: number[] = [];
+  const cap: number[] = [];
+  const next: number[] = [];
+  const edge = (u: number, v: number, c: number) => {
+    to.push(v); cap.push(c); next.push(head[u]); head[u] = to.length - 1;
+    to.push(u); cap.push(0); next.push(head[v]); head[v] = to.length - 1;
+  };
+  words.forEach((r, k) => {
+    const s = r.cells[0];
+    const x = s % b.cols;
+    const y = Math.floor(s / b.cols);
+    if (x > 0 && b.def[s - 1]) edge(W0 + k, E0 + 2 * defNode.get(s - 1)!, 1); // right side
+    if (y > 0 && b.def[s - b.cols]) edge(W0 + k, E0 + 2 * defNode.get(s - b.cols)! + 1, 1); // bottom
+  });
+  defs.forEach((_, k) => {
+    edge(E0 + 2 * k, D0 + k, 2);
+    edge(E0 + 2 * k + 1, D0 + k, 1);
+    edge(D0 + k, 1, 2); // upper 3 − lower 1
+    edge(D0 + k, 3, 1); // lower bound: clue → TT
+  });
+  words.forEach((_, k) => edge(2, W0 + k, 1)); // lower bound: SS → word
+  edge(2, 1, defs.length); // SS → T (T's demand from the clue lower bounds)
+  edge(0, 3, words.length); // S → TT (S's supply to the word lower bounds)
+  edge(1, 0, 1 << 30); // T → S
+  // Edmonds–Karp from SS (2) to TT (3).
+  let flow = 0;
+  const need = words.length + defs.length;
+  const prev = new Int32Array(N);
+  for (;;) {
+    prev.fill(-1);
+    prev[2] = -2;
+    const queue = [2];
+    for (let q = 0; q < queue.length && prev[3] === -1; q++) {
+      const u = queue[q];
+      for (let e = head[u]; e !== -1; e = next[e]) {
+        if (cap[e] > 0 && prev[to[e]] === -1) {
+          prev[to[e]] = e;
+          queue.push(to[e]);
+        }
+      }
+    }
+    if (prev[3] === -1) break;
+    let aug = Infinity;
+    for (let v = 3; v !== 2; v = to[prev[v] ^ 1]) aug = Math.min(aug, cap[prev[v]]);
+    for (let v = 3; v !== 2; v = to[prev[v] ^ 1]) {
+      cap[prev[v]] -= aug;
+      cap[prev[v] ^ 1] += aug;
+    }
+    flow += aug;
+  }
+  return flow === need;
 }
 
 /** Every Letter cell belongs to a run of ≥ 2 letters. */
@@ -473,10 +735,15 @@ export interface ShapeOptions {
   rng?: () => number;
   /** Longest run allowed. Default `max(rows, cols)` capped at 9. */
   maxLen?: number;
-  /** Target fraction of Definition cells (staircase included). Default 0.24. */
+  /**
+   * Minimum fraction of Definition cells (staircase included). Default 0:
+   * clue cells appear only where a word must end — as few as possible.
+   */
   density?: number;
   /** Run {@link firstDeadRun} on a finished shape and keep cutting where it dies. Default true. */
   propagate?: boolean;
+  /** Called with the cells of the runs it could not fix when shaping gives up. */
+  onStuck?: (cells: number[]) => void;
 }
 
 /** Run lengths the shape aims for: short-to-medium words fill easily. */
@@ -517,11 +784,14 @@ export function firstDeadRun(dict: DictionaryIndex, b: Board, maxSteps = 4000): 
     const letters = dict.letterAt.get(L)![pos];
     const d = domains[k]!;
     let m = 0;
-    for (let c = 0; c < 26; c++) if (popcountAnd(d, letters[c]) > 0) m |= 1 << c;
+    for (let c = 0; c < 26; c++) if (hasOverlap(d, letters[c])) m |= 1 << c;
     return m;
   };
   const queue: number[] = runs.map((_, k) => k);
   const queued = new Uint8Array(runs.length).fill(1);
+  // Mask last applied to (run, position): skip cells whose mask did not change.
+  const applied = runs.map((r) => new Array<number>(r.cells.length).fill(ALL));
+  const propagated = new Uint8Array(runs.length);
   let steps = 0;
   while (queue.length > 0 && steps++ < maxSteps) {
     const k = queue.shift()!;
@@ -530,16 +800,23 @@ export function firstDeadRun(dict: DictionaryIndex, b: Board, maxSteps = 4000): 
     const L = r.cells.length;
     const d = domains[k]!;
     // Restrict the domain to the letters still allowed at each crossing cell.
+    let changed = !propagated[k];
     r.cells.forEach((i, pos) => {
       const m = mask.get(i) ?? ALL;
-      if (m === ALL) return;
+      if (m === applied[k][pos]) return;
+      applied[k][pos] = m;
       const letters = dict.letterAt.get(L)![pos];
       const keep = new BitSet(d.wordCount * 32);
       for (let c = 0; c < 26; c++) if (m & (1 << c)) keep.orWith(letters[c]);
-      d.andWith(keep);
+      if (d.andWith(keep)) changed = true;
     });
     if (d.isEmpty()) return r;
+    // An unchanged domain allows the same letters as last time.
+    if (!changed) continue;
+    propagated[k] = 1;
     r.cells.forEach((i, pos) => {
+      // Only crossing cells pass information on.
+      if ((byCell.get(i)?.length ?? 0) < 2) return;
       const old = mask.get(i) ?? ALL;
       const next = old & allowed(k, pos);
       if (next !== old) {
@@ -576,7 +853,7 @@ export function buildShape(
   const rng = options.rng ?? Math.random;
   const b = cloneBoard(packed);
   const maxLen = options.maxLen ?? Math.min(9, Math.max(b.rows, b.cols));
-  const density = options.density ?? 0.24;
+  const density = options.density ?? 0;
   const propagate = options.propagate ?? true;
   const total = b.rows * b.cols;
   const cuttable = (i: number) => !b.def[i] && !b.txt[i] && !b.keep[i];
@@ -590,12 +867,12 @@ export function buildShape(
         (r.cells.length >= 2 && pc.count(r.pattern) === 0)
     );
     if (bad.length === 0 && defs / total >= density) {
-      if (covered(b, runs) && arrowsAssignable(b, runs)) {
-        // A clue cell that feeds no word is wasted: turn it back into a
-        // Letter cell (for good, so it is never cut again) and re-validate.
-        // Only when both merged runs stay legal, so it never costs a reshape.
+      if (covered(b, runs)) {
+        // A clue cell that defines no word (a wall) is invalid: turn it back
+        // into a Letter cell (for good, so it is never cut again) when both
+        // merged runs stay legal, else give up on this shape.
         let pruned = false;
-        for (const i of idleClues(b, runs)) {
+        for (const i of wallClues(b)) {
           if (b.keep[i]) continue;
           b.def[i] = 0;
           const x = i % b.cols;
@@ -610,6 +887,8 @@ export function buildShape(
           } else b.def[i] = 1;
         }
         if (pruned) continue;
+        if (wallClues(b).length > 0) return fail("wall");
+        if (!cluesAssignable(b, runs)) return fail("clues");
         if (!propagate) return b;
         const dead = firstDeadRun(dict, b);
         if (!dead) return b;
@@ -624,23 +903,50 @@ export function buildShape(
     const cands = new Set<number>();
     for (const r of pool) for (const i of r.cells) if (cuttable(i)) cands.add(i);
     if (cands.size === 0) {
-      if (bad.length === 0 && covered(b, runs) && arrowsAssignable(b, runs)) return b;
-      if (bad.length > 0) return fail("bad-run-uncuttable");
-      return fail(!covered(b, runs) ? "uncovered" : "arrows");
-    }
-    let best = -1;
-    let bestScore = -Infinity;
-    for (const i of cands) {
-      const s = scoreCut(b, pc, i, maxLen);
-      if (s === -Infinity) continue;
-      const noisy = s + rng() * 1.5;
-      if (noisy > bestScore) {
-        bestScore = noisy;
-        best = i;
+      if (bad.length > 0) {
+        options.onStuck?.(bad.flatMap((r) => r.cells));
+        return fail("bad-run-uncuttable");
       }
+      return fail(!covered(b, runs) ? "uncovered" : "clues");
     }
-    if (best < 0) return fail(bad.length > 0 ? "no-legal-cut-bad" : "no-legal-cut-density");
+    // Rank by the cheap score, then check the clue rules from the top down:
+    // a plain cut is taken at once; a move (cut + clue removal) is rescored and
+    // taken once nothing ranked below it can beat it.
+    const ranked: { i: number; s: number }[] = [];
+    for (const i of cands) {
+      const sc = scoreCut(b, pc, i, maxLen);
+      if (sc !== -Infinity) ranked.push({ i, s: sc + rng() * 1.5 });
+    }
+    ranked.sort((p, q) => q.s - p.s);
+    let best = -1;
+    let bestRemoves: number[] = [];
+    let move: { i: number; s: number; removes: number[] } | null = null;
+    for (const c of ranked) {
+      if (move && move.s >= c.s) break;
+      const removes = planCut(b, pc, c.i, maxLen);
+      if (!removes) continue;
+      if (removes.length === 0) {
+        best = c.i;
+        break;
+      }
+      const full = scoreCut(b, pc, c.i, maxLen, removes);
+      if (full === -Infinity) continue;
+      const s = c.s + (full - scoreCut(b, pc, c.i, maxLen));
+      if (!move || s > move.s) move = { i: c.i, s, removes };
+    }
+    if (best < 0 && move) {
+      best = move.i;
+      bestRemoves = move.removes;
+    }
+    if (best < 0) {
+      options.onStuck?.(bad.flatMap((r) => r.cells));
+      return fail(bad.length > 0 ? "no-legal-cut-bad" : "no-legal-cut-density");
+    }
     b.def[best] = 1;
+    for (const j of bestRemoves) {
+      b.def[j] = 0;
+      b.keep[j] = 1; // moved for good: never cut again
+    }
   }
   return fail("iterations");
 }
@@ -650,9 +956,12 @@ export function buildShape(
  * legal (no uncovered cell, no dead pattern), short-to-medium lengths and
  * well-supported patterns score higher.
  */
-function scoreCut(b: Board, pc: PatternCounter, i: number, maxLen: number): number {
+function scoreCut(b: Board, pc: PatternCounter, i: number, maxLen: number, removes: number[] = []): number {
   const x = i % b.cols;
   const y = Math.floor(i / b.cols);
+  // Scored with the moved clue cells already removed. The clue rules
+  // themselves are checked by the caller ({@link planCut}), lazily.
+  for (const j of removes) b.def[j] = 0;
   const cuttableAt = (j: number) => !b.def[j] && !b.txt[j] && !b.keep[j];
   b.def[i] = 1;
   let score = 0;
@@ -692,12 +1001,22 @@ function scoreCut(b: Board, pc: PatternCounter, i: number, maxLen: number): numb
       score += 2 * lengthWeight(piece.length);
     }
   }
-  // A Definition cell that feeds nothing is wasted ink: prefer cells whose
-  // right or bottom neighbour starts a word.
-  const feeds =
-    (x + 1 < b.cols && !b.def[i + 1]) || (y + 1 < b.rows && !b.def[i + b.cols]) ? 0.5 : -1;
+  // Clue cells side by side read as a wall: prefer isolated ones, and ones
+  // that define two words.
+  let touching = 0;
+  for (const [nx, ny] of [
+    [x - 1, y],
+    [x + 1, y],
+    [x, y - 1],
+    [x, y + 1],
+  ]) {
+    if (inside(b, nx, ny) && b.def[ny * b.cols + nx]) touching++;
+  }
+  const feeds = clueFeeds(b, i);
   b.def[i] = 0;
-  return legal ? score + feeds : -Infinity;
+  for (const j of removes) b.def[j] = 1;
+  // A move (cut + removal) is a little worse than a plain cut.
+  return legal ? score - 3 * touching + 0.5 * (feeds - 1) - removes.length : -Infinity;
 }
 
 function pieceFrom(
@@ -735,7 +1054,9 @@ export function bestCut(
   let bestScore = -Infinity;
   for (const i of cells) {
     if (b.def[i] || b.txt[i] || b.keep[i]) continue;
-    const s = scoreCut(b, pc, i, maxLen);
+    const removes = planCut(b, pc, i, maxLen);
+    if (!removes) continue;
+    const s = scoreCut(b, pc, i, maxLen, removes);
     if (s === -Infinity) continue;
     const noisy = s + rng() * 1.5;
     if (noisy > bestScore) {
@@ -813,7 +1134,14 @@ export function themeConstruct(
 
   let pool = words.slice();
   const removed: string[] = [];
-  let packed = packThemeWords(dict, emptyBoard(rows, cols), pool, { ...options.pack, rng }, pc);
+  const variantCache = new Map<string, string[]>();
+  const variants = (w: string) => {
+    let v = variantCache.get(w);
+    if (!v) variantCache.set(w, (v = inflections(dict, w)));
+    return v;
+  };
+  const packOptions = { variants, ...options.pack, rng };
+  let packed = packThemeWords(dict, emptyBoard(rows, cols), pool, packOptions, pc);
   stats.packMs = performance.now() - t0;
   stats.packed = packed.placed.length;
 
@@ -825,22 +1153,31 @@ export function themeConstruct(
       for (let k = 0; k < p.word.length; k++) {
         const x = p.x + DX[p.direction] * k;
         const y = p.y + DY[p.direction] * k;
-        owner.set(y * cols + x, p.word);
+        owner.set(y * cols + x, p.source ?? p.word);
       }
     }
     const blame = new Map<string, number>();
     for (let t = 0; t < shapeTries && performance.now() < deadline; t++) {
       stats.shapeAttempts++;
-      let shaped = buildShape(dict, packed.board, { ...options.shape, rng }, pc);
+      const onStuck = (cells: number[]) => {
+        for (const i of cells) {
+          const w = owner.get(i);
+          if (w) blame.set(w, (blame.get(w) ?? 0) + 1);
+        }
+      };
+      let shaped = buildShape(dict, packed.board, { ...options.shape, rng, onStuck }, pc);
       for (let repair = 0; shaped && repair <= maxRepairs && performance.now() < deadline; repair++) {
         const cells = boardToCells(shaped);
         const slots = buildRawSlots(cells);
         stats.fillAttempts++;
+        // A fill stuck in a hard corner rarely recovers: give each attempt a
+        // slice of the budget, then move on to another shape.
+        const fillDeadline = Math.min(deadline, performance.now() + Math.max(250, budgetMs / 5));
         const res = filler.fill(cells, slots, {
           maxCandidates: 40,
           maxNodes: fillNodes,
           priority: options.priority,
-          shouldStop: () => performance.now() > deadline,
+          shouldStop: () => performance.now() > fillDeadline,
         });
         stats.fillNodes += res.nodes;
         if (res.status === "solved") {
@@ -865,18 +1202,24 @@ export function themeConstruct(
         }
         stats.repairs++;
         const next = cloneBoard(shaped);
+        const removes = planCut(next, pc, cut, options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols))) ?? [];
         next.def[cut] = 1;
-        shaped = buildShape(dict, next, { ...options.shape, rng }, pc);
+        for (const j of removes) {
+          next.def[j] = 0;
+          next.keep[j] = 1;
+        }
+        shaped = buildShape(dict, next, { ...options.shape, rng, onStuck }, pc);
       }
     }
     if (packed.placed.length === 0) break;
     // Drop the most-blamed theme word (else the lowest-priority one) and re-pack.
-    let victim = packed.placed[packed.placed.length - 1].word;
+    const lastPlaced = packed.placed[packed.placed.length - 1];
+    let victim = lastPlaced.source ?? lastPlaced.word;
     let most = 0;
     for (const [w, n] of blame) if (n > most) [victim, most] = [w, n];
     pool = pool.filter((w) => w !== victim);
     removed.push(victim);
-    packed = packThemeWords(dict, emptyBoard(rows, cols), pool, { ...options.pack, rng }, pc);
+    packed = packThemeWords(dict, emptyBoard(rows, cols), pool, packOptions, pc);
     packed.skipped.push(...removed);
   }
   stats.ms = performance.now() - t0;
