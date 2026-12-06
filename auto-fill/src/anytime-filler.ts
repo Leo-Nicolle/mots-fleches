@@ -43,6 +43,8 @@ export interface AnytimeOptions {
   maxNodes?: number;
   /** Return true to abort the search early (polled in the search loop). */
   shouldStop?: () => boolean;
+  /** Forwarded to the Filler (slot-selection ordering). Default `"mrv"`. */
+  variableOrder?: "mrv" | "longest-first";
   /** Fires for every new-best complete solution across all tiers. */
   onSolution?: (placements: Placement[], quality: number) => void;
   /** Periodic progress, throttled by the Filler (≤ ~10 Hz). */
@@ -258,6 +260,7 @@ export class AnytimeFiller {
         transposition: options.transposition,
         maxTranspositions: options.maxTranspositions,
         progressIntervalMs: options.progressIntervalMs,
+        variableOrder: options.variableOrder,
         onSolution: (placements, quality) => {
           if (!best.value || quality > best.value.quality) {
             best.value = { placements, quality };

@@ -113,4 +113,23 @@ describe('Filler', () => {
       expect(result.placements[0]?.word).toBe('CAT')
     }
   })
+
+  it('fills the longest slot first with variableOrder "longest-first"', () => {
+    // One 2-letter slot (domain 3) and one 4-letter slot (domain 4) on a single
+    // row. MRV fills the 2-letter slot first; longest-first fills the 4-letter
+    // slot first.
+    const dict = new DictionaryIndex(
+      ['AB', 'AC', 'AD', 'LION', 'CHAT', 'BIRD', 'WOLF'].map(normalize)
+    )
+    const cells = makeCells(1, 7, new Set(['2,0']))
+    const slots = buildSlots(cells, 1, 7)
+
+    const mrv = new Filler(dict).fill(cells, slots)
+    expect(mrv.status).toBe('solved')
+    if (mrv.status === 'solved') expect(mrv.placements[0].cells.length).toBe(2)
+
+    const longest = new Filler(dict).fill(cells, slots, { variableOrder: 'longest-first' })
+    expect(longest.status).toBe('solved')
+    if (longest.status === 'solved') expect(longest.placements[0].cells.length).toBe(4)
+  })
 })

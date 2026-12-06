@@ -20,6 +20,20 @@ export interface Placement {
 export interface FillOptions {
   /** Optional per-word priority (e.g. theme relevance). Higher = preferred. */
   priority?: Map<string, number>;
+  /**
+   * Which slot to fill next.
+   *
+   * - `"mrv"` (default) — fill the most-constrained slot first (fewest
+   *   remaining words), tie-broken by degree. This is the classic CSP ordering
+   *   that keeps the search tree small, and the only ordering the
+   *   proof/verification paths should use.
+   * - `"longest-first"` — fill the longest slots first (placing the big words
+   *   early and deferring the short 2-3 letter fillers), then fall back to MRV
+   *   within the same length. It can grow the search tree, so use it where the
+   *   *order* of the committed placements matters to the user (e.g. theme
+   *   filling), not where only a verdict matters.
+   */
+  variableOrder?: "mrv" | "longest-first";
   /** Max candidates tried per slot before backtracking. Lower = faster, may miss solutions. */
   maxCandidates?: number;
   /**
@@ -169,8 +183,9 @@ interface Written {
  *
  * Keeps ONE solver instance and ONE graph, and advances/rolls back with
  * incremental `setWord`/`revert` (optimization A) instead of rebuilding the
- * graph and deep-copying the grid at every node. Uses MRV + degree ordering
- * and a dead-end transposition table.
+ * graph and deep-copying the grid at every node. Uses MRV + degree ordering by
+ * default (`variableOrder: "longest-first"` opts into longest-first) and a
+ * dead-end transposition table.
  *
  * The search is bounded by `maxCandidates` (per slot) and `maxNodes` (whole
  * search). Every result reports the bounds it ran under and why it ended, so a
@@ -197,6 +212,7 @@ export class Filler {
     /** True once the search is cut short, which makes any "no fill" result a `budget`. */
     let stopped = false;
     const priority = options.priority;
+    const variableOrder = options.variableOrder ?? "mrv";
     const shouldStop = options.shouldStop ?? (() => false);
     const onPlacement = options.onPlacement;
     const onBacktrack = options.onBacktrack;
@@ -348,8 +364,13 @@ export class Filler {
       );
       if (incomplete.length === 0) return { kind: "done" };
 
-      // MRV, tie-broken by degree (more crossings first).
+      // Variable ordering: `"longest-first"` fills the big words early and
+      // defers the short fillers; `"mrv"` (default) fills the most-constrained
+      // slot first. Both fall back to MRV within the same length, then degree.
       const target = incomplete.reduce((a, b) => {
+        if (variableOrder === "longest-first" && a.length !== b.length) {
+          return a.length > b.length ? a : b;
+        }
         const da = solver.getDomainSize(a.id);
         const db = solver.getDomainSize(b.id);
         if (da !== db) return da <= db ? a : b;

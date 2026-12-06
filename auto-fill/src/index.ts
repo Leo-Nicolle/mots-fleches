@@ -40,3 +40,22 @@ export type { RawSlot, Placement, FillOptions, FillResult, FillProgress, FillRea
 export type { AnytimeOptions, AnytimeResult, AnytimeProgress, AnytimeVerdict } from './anytime-filler'
 export type { DeepOptions, DeepResult } from './deep-filler'
 export type { PlacementCandidate, PlacementScore } from './scoring'
+export { buildRawSlots, buildRuns } from './slots'
+export type { Run } from './slots'
+export { Constructor, proposeNext, applyPlacement } from './constructor'
+export type {
+  ConstructorPlacement,
+  RunOrder,
+  ConstructorOptions,
+  ConstructorSolution,
+  ConstructorProgress,
+  ConstructorReason,
+  ConstructorResult,
+  PlacementReason,
+  ConstructorCandidate,
+  ConstructorStats,
+  ProposeNextOptions,
+  ProposeNextResult,
+  ApplyPlacementOptions,
+  ApplyPlacementResult,
+} from './constructor'
