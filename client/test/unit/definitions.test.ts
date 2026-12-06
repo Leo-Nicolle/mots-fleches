@@ -250,6 +250,25 @@ describe("WordsSearch", () => {
     expect(search.getDefinitions(["ZZZZZ"])).toEqual([]);
   });
 
+  it("re-inflects a clue word with its accents (`VÉGÉTALES`, not `VEGETALES`)", () => {
+    // The reverse map must hand back the *spelled* form: the map itself is keyed
+    // by the fold, so reading that key back would strip the accents off a clue.
+    const accented = new WordsSearch();
+    accented.loadDefinitions(
+      'MATIÈRE,"TISSU VÉGÉTAL"',
+      [
+        mapLine("MATIÈRE", "MATIÈRE", "Nom commun", "feminine", "singular"),
+        mapLine("MATIÈRES", "MATIÈRE", "Nom commun", "feminine", "plural"),
+        mapLine("VÉGÉTAL", "VÉGÉTAL", "Adjectif qualificatif", "masculine", "singular"),
+        mapLine("VÉGÉTALE", "VÉGÉTAL", "Adjectif qualificatif", "feminine", "singular"),
+        mapLine("VÉGÉTALES", "VÉGÉTAL", "Adjectif qualificatif", "feminine", "plural"),
+      ].join("\n")
+    );
+    const [result] = accented.getDefinitions(["MATIERES"]);
+    expect(result.text).toBe("TISSU VÉGÉTALES");
+    expect(result.note).toBe("féminin pluriel de MATIÈRE");
+  });
+
   describe("user definitions", () => {
     it("appends user clues behind the marker and removes them again", () => {
       search.setUserDefinitions([["CHAT", ["DORT BEAUCOUP"]]]);

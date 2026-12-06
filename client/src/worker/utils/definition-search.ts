@@ -1,4 +1,11 @@
 import { normalizeWord } from "./normalize";
+import {
+  agreeFunctionWord,
+  frFr,
+  functionWordKey,
+  type LocaleProfile,
+  type Meta,
+} from "./locale-profile";
 
 /**
  * Resolution of a word's clue list, with *définition accordée*.
@@ -6,14 +13,19 @@ import { normalizeWord } from "./normalize";
  * The data files (`client/public/{locale}.zip`) are **faithful**: `dico.txt`
  * carries the accents and the spaces of composed answers, `definitions.txt`
  * keys are the faithful spelling of a form (`AALÉNIEN`, `À CONTRE-LUMIÈRE`) and
- * `morphalou-map.txt` spells its `FORM`/`LEMMA` columns the same way. The grid
- * only ever holds bare letters, so the **key** both files are looked up with is
- * the fold (`normalizeWord`): accents, apostrophes, hyphens and spaces dropped.
+ * the morphology map (`morpho-map.txt`, `morphalou-map.txt` in fr-fr) spells
+ * its `FORM`/`LEMMA` columns the same way. The grid only ever holds bare
+ * letters, so the **key** both files are looked up with is the fold
+ * (`normalizeWord`): accents, apostrophes, hyphens and spaces dropped.
  * Everything shown to the player keeps its accents.
  *
  * A form's own clues come first (they are already in that form's inflection);
  * when a form has none, the clues of its lemmas are reused and re-inflected to
  * the form's morphology, under a note like `"féminin pluriel de CHATTE"`.
+ *
+ * The language-specific half — closed-class tables, the words that bound a
+ * head noun phrase, the note wording, whether to re-inflect at all — comes from
+ * a {@link LocaleProfile}; this class is the same for every locale.
  */
 
 const userMarker = '__USER__';
@@ -26,102 +38,11 @@ type DefinitionsEntry = {
   clues: string[];
 };
 
-type Meta = {
-  /** Folded lemma: the key a lemma's clues are found with. */
-  lemma: string;
-  /** Faithful surface form (`DÉCHIFFRÉ`), what re-inflected clues must render. */
-  form: string;
-  categorie: string;
-  genre: string;
-  nombre: string;
-  mode: string;
-  temps: string;
-  personne: string;
-};
-
 export type DefinitionResult = { title: string; text: string; note?: string };
-
-/**
- * Short French description of a form's morphology, to explain why a lemma's
- * clues are shown instead ("pluriel de …", "passé simple 1re pers. de …").
- */
-function morphoLabel(m: Meta): string {
-  if (m.categorie === "Verbe") {
-    if (m.mode === "infinitive") return "infinitif";
-    if (m.mode === "participle") return m.temps === "past" ? "participe passé" : "participe présent";
-    const tense = (
-      { present: "présent", imperfect: "imparfait", future: "futur", simplePast: "passé simple", past: "passé" } as Record<string, string>
-    )[m.temps] ?? "";
-    const mode = (
-      { subjunctive: "subjonctif", conditional: "conditionnel", imperative: "impératif" } as Record<string, string>
-    )[m.mode] ?? "";
-    const person = (
-      { firstPerson: "1re pers.", secondPerson: "2e pers.", thirdPerson: "3e pers." } as Record<string, string>
-    )[m.personne] ?? "";
-    return [mode, tense, person].filter(Boolean).join(" ");
-  }
-  const parts = [];
-  if (m.genre === "feminine") parts.push("féminin");
-  else if (m.genre === "masculine") parts.push("masculin");
-  if (m.nombre === "plural") parts.push("pluriel");
-  else if (m.nombre === "singular") parts.push("singulier");
-  else if (m.nombre === "invariable") parts.push("invariable");
-  return parts.join(" ");
-}
-
-/** Prepositions that end the head noun phrase ("chien DE berger" → "de" stops). */
-const COMPLEMENTS = new Set([
-  "DE", "D", "DU", "DES", "A", "AU", "AUX", "EN", "POUR", "AVEC", "SANS",
-  "SUR", "DANS", "SOUS", "COMME", "QUI", "QUE", "DONT",
-]);
-
-/**
- * Subject pronouns that open a sentence clue ("il habite la région"). Noun-phrase
- * agreement can't handle subject-verb agreement, and would misread a finite verb
- * as a noun/adjective (`vit` → "vits", `habite` → "habitées"), so such clues are
- * left unchanged instead of being corrupted.
- */
-const SENTENCE_STARTERS = new Set([
-  "IL", "ELLE", "ILS", "ELLES", "JE", "J", "TU", "NOUS", "VOUS", "ON",
-  "CE", "C", "CA", "CELA",
-]);
 
 /** An adjective with genre "invariable" (`rouge`) agrees with any gender. */
 function genreMatches(a: string, b: string) {
   return a === b || a === "invariable" || b === "invariable";
-}
-
-/** Closed-class function words (determiners + 3rd-person pronouns) and their agreement forms. */
-type FunctionWord = { masc: string; fem: string; mascPl: string; femPl: string };
-
-const FUNCTION_WORDS: Record<string, FunctionWord> = {
-  IL: { masc: "IL", fem: "ELLE", mascPl: "ILS", femPl: "ELLES" },
-  ELLE: { masc: "IL", fem: "ELLE", mascPl: "ILS", femPl: "ELLES" },
-  ILS: { masc: "IL", fem: "ELLE", mascPl: "ILS", femPl: "ELLES" },
-  ELLES: { masc: "IL", fem: "ELLE", mascPl: "ILS", femPl: "ELLES" },
-  LE: { masc: "LE", fem: "LA", mascPl: "LES", femPl: "LES" },
-  LA: { masc: "LE", fem: "LA", mascPl: "LES", femPl: "LES" },
-  LES: { masc: "LE", fem: "LA", mascPl: "LES", femPl: "LES" },
-  UN: { masc: "UN", fem: "UNE", mascPl: "DES", femPl: "DES" },
-  UNE: { masc: "UN", fem: "UNE", mascPl: "DES", femPl: "DES" },
-  DES: { masc: "UN", fem: "UNE", mascPl: "DES", femPl: "DES" },
-  MON: { masc: "MON", fem: "MA", mascPl: "MES", femPl: "MES" },
-  MA: { masc: "MON", fem: "MA", mascPl: "MES", femPl: "MES" },
-  MES: { masc: "MON", fem: "MA", mascPl: "MES", femPl: "MES" },
-  TON: { masc: "TON", fem: "TA", mascPl: "TES", femPl: "TES" },
-  TA: { masc: "TON", fem: "TA", mascPl: "TES", femPl: "TES" },
-  TES: { masc: "TON", fem: "TA", mascPl: "TES", femPl: "TES" },
-  SON: { masc: "SON", fem: "SA", mascPl: "SES", femPl: "SES" },
-  SA: { masc: "SON", fem: "SA", mascPl: "SES", femPl: "SES" },
-  SES: { masc: "SON", fem: "SA", mascPl: "SES", femPl: "SES" },
-  CE: { masc: "CE", fem: "CETTE", mascPl: "CES", femPl: "CES" },
-  CET: { masc: "CET", fem: "CETTE", mascPl: "CES", femPl: "CES" },
-  CETTE: { masc: "CE", fem: "CETTE", mascPl: "CES", femPl: "CES" },
-  CES: { masc: "CE", fem: "CETTE", mascPl: "CES", femPl: "CES" },
-};
-
-function agreeFunctionWord(fw: FunctionWord, feminine: boolean, plural: boolean): string {
-  return plural ? (feminine ? fw.femPl : fw.mascPl) : (feminine ? fw.fem : fw.masc);
 }
 
 /** UPOS tags that are never inflected for number/gender agreement. */
@@ -130,6 +51,9 @@ const NON_INFLECTABLE = new Set([
 ]);
 
 export class WordsSearch {
+  /** Locale tables and note wording (see `locale-profile.ts`). */
+  private profile: LocaleProfile;
+
   /**
    * Every defined form, keyed by the folded form. The key is folded because the
    * grid answer is (bare letters); the entries keep the faithful spellings for
@@ -156,7 +80,8 @@ export class WordsSearch {
   /** UPOS tagger (Rust/WASM), when loaded; null falls back to heuristics. */
   private tag: ((tokens: string[]) => string[]) | null = null;
 
-  constructor() {
+  constructor(profile: LocaleProfile = frFr) {
+    this.profile = profile;
     this.userDefinitions = [];
     this.definitions = new Map();
     this.lemmaMap = new Map();
@@ -171,15 +96,17 @@ export class WordsSearch {
 
   /**
    * `definitions` is the per-form file (one line per defined form, clues in that
-   * form's own inflection, faithful spelling). `morphalouMap` is the TSV
-   * `FORM\tLEMMA\tCATEGORIE\t…` emitted by `build-definitions.mjs`; it maps an
-   * inflected form back to the lemmas whose clues to reuse.
+   * form's own inflection, faithful spelling). `morphoMap` is the TSV
+   * `FORM\tLEMMA\tCATEGORIE\t…` in the zip (`morphalou-map.txt` for fr-fr,
+   * `morpho-map.txt` for the locales built by `build-morphology.mjs`); it maps
+   * an inflected form back to the lemmas whose clues to reuse. A locale without
+   * a map simply gets no lemma fallback.
    *
    * Both are looked up by the fold, so an accented or composed form
    * (`À CONTRE-LUMIÈRE` → `ACONTRELUMIERE`) still matches the bare letters the
    * grid holds.
    */
-  loadDefinitions(definitions: string, morphalouMap?: string) {
+  loadDefinitions(definitions: string, morphoMap?: string) {
     this.definitions = new Map();
     for (const line of definitions.split('\n')) {
       const comma = line.indexOf(',');
@@ -210,8 +137,8 @@ export class WordsSearch {
 
     this.lemmaMap = new Map();
     this.lemmaTitles = new Map();
-    if (morphalouMap) {
-      for (const line of morphalouMap.split('\n')) {
+    if (morphoMap) {
+      for (const line of morphoMap.split('\n')) {
         if (!line) continue;
         const cols = line.split('\t');
         if (cols.length < 8) continue;
@@ -235,13 +162,16 @@ export class WordsSearch {
       }
     }
 
-    // Reverse index for inflection: lemma → its forms (shares `meta` objects).
+    // Reverse index for inflection: lemma → its surface forms. Not keyed by the
+    // folded form the map is indexed with: a re-inflected clue must come back
+    // *spelled* (`PEQUEÑAS`, `VÉGÉTALES`), or the answer would carry the fold's
+    // missing accents into the pane.
     this.reverse = new Map();
-    for (const [form, metas] of this.lemmaMap) {
+    for (const metas of this.lemmaMap.values()) {
       for (const m of metas) {
         const list = this.reverse.get(m.lemma);
-        if (list) list.push({ form, meta: m });
-        else this.reverse.set(m.lemma, [{ form, meta: m }]);
+        if (list) list.push({ form: m.form, meta: m });
+        else this.reverse.set(m.lemma, [{ form: m.form, meta: m }]);
       }
     }
   }
@@ -282,13 +212,12 @@ export class WordsSearch {
         const lemmaTitle = this.lemmaTitles.get(lemma) ?? entries[0].title;
         const entry = entries.find((e) => e.title === lemmaTitle) ?? entries[0];
         const target: Meta = { ...m, genre: effGenre ?? m.genre, nombre: effNombre ?? m.nombre };
-        const label = morphoLabel(target);
         const text = collectLines(this.inflectClues(entry.clues, target), seen);
         if (!text) continue;
         out.push({
           title: entry.title,
           text,
-          note: label ? `${label} de ${lemmaTitle}` : `forme de ${lemmaTitle}`,
+          note: this.profile.describe(target, lemmaTitle),
         });
       }
     }
@@ -308,6 +237,9 @@ export class WordsSearch {
   }
 
   private inflectClue(clue: string, target: Meta): string {
+    // A locale that does not re-inflect (en-en) still shows the lemma's clues;
+    // it just shows them as written.
+    if (!this.profile.inflect) return clue;
     const words = clue.split(' ');
     // The dictionary stores clues in all-caps; tag lowercased so the tagger's
     // "capitalized → proper noun" signal doesn't fire on every word.
@@ -333,14 +265,14 @@ export class WordsSearch {
     let inHead = true;
     return words.map((w, i) => {
       if (w.includes("'")) return w;
-      if (inHead && COMPLEMENTS.has(w)) { inHead = false; return w; }
+      if (inHead && this.profile.complements.has(w)) { inHead = false; return w; }
       if (!inHead) return w;
 
       const tag = tags[i];
       const metas = fwdLookup(this.lemmaMap, w);
 
       // function words (determiners/pronouns): il→elle, un→une, le→la, …
-      const fw = FUNCTION_WORDS[normalizeWord(w)];
+      const fw = this.profile.functionWords[functionWordKey(w)];
       if (fw && (tag === 'DET' || tag === 'PRON')) {
         return agreeFunctionWord(fw, feminine, plural);
       }
@@ -367,11 +299,11 @@ export class WordsSearch {
   /** Fallback when the POS tagger isn't loaded (previous heuristic behavior). */
   private inflectClueHeuristic(clue: string, target: Meta): string {
     const words = clue.split(' ');
-    if (SENTENCE_STARTERS.has(words[0])) return clue;
+    if (this.profile.sentenceStarters.has(words[0])) return clue;
     let inHead = true;
     return words.map((w) => {
       if (w.includes("'")) return w;
-      if (inHead && COMPLEMENTS.has(w)) { inHead = false; return w; }
+      if (inHead && this.profile.complements.has(w)) { inHead = false; return w; }
       if (!inHead) return w;
       const src = fwdAgreement(fwdLookup(this.lemmaMap, w));
       if (!src) return w;
@@ -540,5 +472,3 @@ function fwdAgreement(metas: Meta[] | undefined): Meta | null {
     ?? metas.find((m) => m.mode === 'participle')
     ?? null;
 }
-
-export const definitionSearch = new WordsSearch();

@@ -495,12 +495,18 @@ class WorkerController extends EventEmitter<Events> {
       })
       .then(
         (data) =>
-          new Promise<{ words: string[]; definitions: string; morphalouMap: string }>(
+          new Promise<{ words: string[]; definitions: string; morphoMap: string }>(
             (resolve, reject) => {
               fflate.unzip(new Uint8Array(data), (err, decompressed) => {
                 if (err) {
                   return reject(err);
                 }
+                // The morphology map is `morphalou-map.txt` for fr-fr (built
+                // from Morphalou) and `morpho-map.txt` for a locale built from a
+                // UD treebank (es-es, en-en). A locale without either gets no
+                // lemma fallback, which the resolver tolerates.
+                const morphoEntry =
+                  decompressed["morpho-map.txt"] ?? decompressed["morphalou-map.txt"];
                 return resolve({
                   words: new TextDecoder()
                     .decode(decompressed["dico.txt"])
@@ -509,8 +515,8 @@ class WorkerController extends EventEmitter<Events> {
                   definitions: new TextDecoder()
                     .decode(decompressed["definitions.txt"])
                     .trim(),
-                  morphalouMap: decompressed["morphalou-map.txt"]
-                    ? new TextDecoder().decode(decompressed["morphalou-map.txt"]).trim()
+                  morphoMap: morphoEntry
+                    ? new TextDecoder().decode(morphoEntry).trim()
                     : "",
                 });
               });
@@ -576,7 +582,7 @@ class WorkerController extends EventEmitter<Events> {
       api.db.getWords() as Promise<string[]>,
       api.db.getBannedWords() as Promise<string[]>,
     ])
-      .then(([{ words, definitions, morphalouMap }, userWords, bannedWords]) => {
+      .then(([{ words, definitions, morphoMap }, userWords, bannedWords]) => {
       for (let i = 0; i < userWords.length; i++) {
         words.push(userWords[i]);
       }
@@ -609,7 +615,10 @@ class WorkerController extends EventEmitter<Events> {
         this.promisifiedCall(
           {
             definitions,
-            morphalouMap,
+            morphoMap,
+            // The definition worker resolves clues per locale (closed-class
+            // tables, note wording, POS model): it needs to know which one.
+            locale: this.locale,
           },
           this.definitionWorkerId,
           "loaded"
