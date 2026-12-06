@@ -172,6 +172,13 @@ export const lang = {
         },
         unknownTitle: "Añadir al diccionario",
         unknownHint: "Una palabra añadida ya no se marca como desconocida.",
+        agreement: {
+            title: "{n} definición por concertar | {n} definiciones por concertar",
+            item: "{word} — «{clue}»",
+            morpho: "{head}: {headLabel} · {word}: {wordLabel}",
+            fix: "escribir: «{expected}»",
+            hint: "La definición concuerda con la palabra que define: FELINOS para LEONES, OLVIDARÁN para OMITIRÁN. Es una regla de estilo, no un punto bloqueante: la exportación sigue disponible.",
+        },
         exportAnyway: "Puedes exportar aunque queden puntos por resolver.",
         exportAnywayBtn: "Exportar de todos modos",
         legend: {

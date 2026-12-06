@@ -172,6 +172,13 @@ export const lang = {
     },
     unknownTitle: "Add to the dictionary",
     unknownHint: "An added word is no longer reported as unknown.",
+    agreement: {
+      title: "{n} clue to agree | {n} clues to agree",
+      item: "{word} — “{clue}”",
+      morpho: "{head}: {headLabel} · {word}: {wordLabel}",
+      fix: "write: “{expected}”",
+      hint: "A clue's head word agrees with its answer: FELINES for LIONS, THEY FORGET for OMIT. It is a style rule, not a blocking point: the export stays available.",
+    },
     exportAnyway: "You can still export with unresolved issues.",
     exportAnywayBtn: "Export anyway",
     legend: {

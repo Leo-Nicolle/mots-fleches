@@ -172,6 +172,13 @@ export const lang = {
         },
         unknownTitle: "Ajouter au dictionnaire",
         unknownHint: "Un mot ajouté n’est plus signalé comme inconnu.",
+        agreement: {
+            title: "{n} définition à accorder | {n} définitions à accorder",
+            item: "{word} — « {clue} »",
+            morpho: "{head} : {headLabel} · {word} : {wordLabel}",
+            fix: "à écrire : « {expected} »",
+            hint: "La tradition veut que le mot de tête d’une définition s’accorde avec le mot à trouver : FÉLINS pour LIONS, TAIRENT pour OMIRENT. C’est un conseil de style, pas un point bloquant : l’export reste possible.",
+        },
         exportAnyway: "L’export reste possible avec des points non réglés.",
         exportAnywayBtn: "Exporter quand même",
         legend: {
