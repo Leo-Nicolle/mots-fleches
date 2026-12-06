@@ -1,9 +1,22 @@
 # Clue curation pass (offline, LLM) — spec
 
 Status: spec only, not implemented · owner: none · part of
-[`.agents/plans/definitions-improvements.md`](../../.agents/plans/definitions-improvements.md)
-phase C (items 3–4). Mechanics of the data files:
-[`.agents/notes/definition-inflection.md`](../../.agents/notes/definition-inflection.md).
+[`../definitions-improvements.md`](../definitions-improvements.md)
+phase C (item 3) · mechanics of the data files:
+[`../../notes/definition-inflection.md`](../../notes/definition-inflection.md).
+
+The pass has **two more jobs than when it was written**, both now measured:
+
+- **Spanish shortening.** es-es ships 76 660 Wikcionario *definitions* (there is
+  no open Spanish crossword clue database), capped at 60 characters, and
+  resolves 51.2 % of its forms. Rewriting them into clues is what closes the gap
+  to the 63.9 % ceiling — the same "select and re-group, never invent" rule does
+  not apply here, since these are not piles of existing clues but single glosses
+  that have to be compressed.
+- **French residue.** The ~54 k lemmas with no clue are unchanged.
+
+English needs neither: its clues already are crossword clues (see
+[`../../notes/clue-sources.md`](../../notes/clue-sources.md)).
 
 ## Why
 
@@ -127,11 +140,14 @@ median entry (4 clues) is untouched, which is what keeps the change reviewable.
 
 ## Provider and adapter
 
-- DeepSeek `deepseek-chat`, OpenAI-compatible chat completions, JSON mode,
-  temperature 0 — the same adapter planned for B3 (missing words) and C4 (BYOK
-  in the client). Write it once as a tiny module
-  (`scripts/lib/llm.mjs`: `chat({messages, json})` + retry/backoff + error
-  surfacing) so the browser adapter can mirror its shape.
+- DeepSeek `deepseek-flash` (legacy alias `deepseek-chat`), OpenAI-compatible
+  chat completions, JSON mode, temperature 0, **thinking disabled** — the same
+  adapter B3 (missing words) and C4 (BYOK in the client) use. It is **written**:
+  `scripts/lib/llm.mjs` (`chat`/`chatJson`/`makeClient`, retry/backoff,
+  `Retry-After`, fatal 401/402/403, `extractJson`, cost estimate), with
+  `scripts/llm.test.mjs` covering it against a fake `fetch`. See
+  [`../../notes/clue-generation.md`](../../notes/clue-generation.md) for the B3
+  pass that already uses it.
 - Key from `DEEPSEEK_API_KEY` (the repo already keeps `scripts/api-key.mjs`
   ignored — same pattern), never committed.
 - Concurrency ~4–8 requests, exponential backoff on 429.
@@ -147,8 +163,10 @@ The `--threshold 20` run is ~20× cheaper.
 ## Files touched
 
 - `scripts/curate-definitions.mjs` — the pass (scope selection, prompt, cache,
-  validation, report, zip rewrite).
-- `scripts/lib/llm.mjs` — shared provider adapter (also used by B3/BYOK).
+  validation, report, zip rewrite). Model it on `scripts/generate-clues.mjs`
+  (B3, done): same shape of args (`--dry-run`/`--review`/`--write-zip`, `--limit`,
+  cache in `.cache/`), same validation-and-report discipline.
+- `scripts/lib/llm.mjs` — shared provider adapter (done, used by B3/BYOK).
 - `client/public/{locale}.zip` — `definitions.txt` rewritten in place.
 - `.cache/curation/` — git-ignored cache.
 - `.agents/notes/definition-inflection.md` — record what curation may change.

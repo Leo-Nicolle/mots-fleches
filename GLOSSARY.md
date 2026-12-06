@@ -77,8 +77,26 @@ _Avoid_: space, separator, split
 A **Clue** whose head word is inflected like the word it defines
 (`omirent → tairent`, `félines → lionnes`), as French crossword tradition
 expects. The definitions worker builds one at runtime by re-inflecting a
-lemma's **Clue** to the form's morphology.
+lemma's **Clue** to the form's morphology. How far it goes is per **Locale
+profile**: French and Spanish agree the clue, English does not.
 _Avoid_: clue agreement, accord
+
+**Morphology map**:
+The per-locale TSV that resolves an inflected form to its lemma and its
+morphology — `FORM  LEMMA  CATEGORIE  GENRE  NOMBRE  MODE  TEMPS  PERSONNE`
+(`morphalou-map.txt` in fr-fr, built from Morphalou; `morpho-map.txt` where it
+is derived from a Universal Dependencies treebank, see `build-morphology.mjs`).
+It is what makes the lemma fallback and the **Définition accordée** possible:
+without one, a form resolves only through its own **Clue**.
+_Avoid_: lemma table, inflection map
+
+**Locale profile**:
+The per-language half of clue resolution (`locale-profile.ts`): its
+closed-class agreement tables (`il→elle→ils→elles`, `el→la→los→las`), the words
+that bound a head noun phrase, the wording of the lemma note, whether to
+re-inflect at all, and which POS model to load. Everything else in the resolver
+is language-agnostic.
+_Avoid_: language config, locale settings
 
 **Clue**:
 A crossword-style definition for a **Dictionary** word, stored in

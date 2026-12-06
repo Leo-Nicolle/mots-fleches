@@ -26,6 +26,7 @@ The shipped data is **faithful**; only the lookup key is folded.
 | `dico.txt` | comma-separated word forms | **faithful**: accents and the spaces of composed answers (`À CONTRE-LUMIÈRE`) |
 | `definitions.txt` | `FORM,"clue1","clue2",…` | **per form** (clues in that form's own inflection), faithful spelling for both the form key and the clue text |
 | `morphalou-map.txt` | TSV `FORM\tLEMMA\tCATEGORIE\tGENRE\tNOMBRE\tMODE\tTEMPS\tPERSONNE` | every dictionary word → *candidate* lemmas that have clues; `FORM`/`LEMMA` are faithful spellings, the runtime looks them up by fold |
+| `morpho-map.txt` | same TSV | the same map for a locale that has no lexicon (es-en): derived from a UD treebank by `scripts/build-morphology.mjs`. Read instead of `morphalou-map.txt` when present; see [`locale-morphology.md`](./locale-morphology.md) |
 
 `definitions.txt` is **per-form**, not lemma-level. Merging onto the lemma was
 tried and reverted: it lost each form's own inflection (`BEAUCERONS → "des
@@ -139,15 +140,24 @@ noun/adjective) and `genre/nombre` (or `mode/temps/personne` for verbs):
 - **verb target** → conjugate the head (first) verb to the target's
   mode/temps/personne/nombre via the reverse map.
 - **noun/adjective target** → per token:
-  - `DET`/`PRON` → closed-class `FUNCTION_WORDS` table (`il→elle→ils→elles`,
-    `un→une→des`, `le→la→les`, `mon→ma→mes`, …).
+  - `DET`/`PRON` → the locale profile's closed-class table
+    (`il→elle→ils→elles`, `un→une→des`, `le→la→les`, `mon→ma→mes`, …; Spanish
+    `el→la→los→las`, `un→una→unos→unas`, `él→ella→ellos→ellas`, …). It is keyed
+    on the *spelled* capitals, not the fold, so Spanish keeps the article `el`
+    and the pronoun `él` apart.
   - `VERB`/`AUX` → past participle inflects like an adjective; finite verb is
     conjugated to 3rd person + number, same mode/temps.
   - `NOUN`/`PROPN`/`ADJ` → inflect via reverse map.
   - other UPOS (ADP, ADV, …) → untouched.
-- Disambiguation comes from the **Rust/WASM tagger** (`french-pos.ts`), replacing
-  the earlier category-guessing heuristics. Its input is the faithful clue text,
-  so it sees `déchiffré` and `né`, not `dechiffre` and `ne`.
+- Disambiguation comes from the **Rust/WASM tagger** (`pos-tagger.ts`, one
+  kernel + one model per locale), replacing the earlier category-guessing
+  heuristics. Its input is the faithful clue text, so it sees `déchiffré` and
+  `né`, not `dechiffre` and `ne`.
+- Everything language-specific above — the closed-class table, `complements`,
+  `sentenceStarters`, the note wording — is a **locale profile**
+  (`locale-profile.ts`); the resolver itself is the same for every locale. See
+  [`locale-morphology.md`](./locale-morphology.md) for the Spanish/English
+  story and what their data does *not* provide yet.
 
 User-written clues are appended behind the `__USER__` marker and are *not*
 re-inflected: the user wrote them for a form.
@@ -157,7 +167,10 @@ re-inflected: the user wrote them for a form.
 - **forward** `Map<folded form → Meta[]>` — from `morphalou-map.txt`; each meta
   carries the faithful surface `form` so re-inflection can render it.
 - **reverse** `Map<folded lemma → {form, meta}[]>` — built by inverting the
-  forward map; used to re-inflect (`lemma + morpho → surface form`).
+  forward map; used to re-inflect (`lemma + morpho → surface form`). It stores
+  the meta's **faithful** `form`, not the folded key it was indexed with: a
+  re-inflected clue must render `VÉGÉTALES` / `PEQUEÑAS`, and reading the key
+  back would strip the accents (fixed in phase B).
 
 ## What phase A does *not* fix: paraphrase floods and piles
 
@@ -174,7 +187,7 @@ survive, and they need knowledge of what a clue means, not string comparison:
 Measured (fr-fr): 5 792 lines have > 12 clues (median 4, max 78); 2 886 long
 lemmas reach 23 934 forms through the fallback. A build-side LLM pass that only
 *selects* and *re-groups* clues — never invents them — is specified in
-[`plans/definitions/CLUE-CURATION.md`](../../plans/definitions/CLUE-CURATION.md).
+[`plans/definitions/CLUE-CURATION.md`](../plans/definitions/CLUE-CURATION.md).
 
 ## Key decisions / known limitations
 
@@ -225,9 +238,15 @@ SALON`, `A LA BONNE FRANQUETTE`), and the placement paths write it:
 - `client/src/worker/utils/normalize.ts` — the fold, the spaced form, the map.
 - `client/src/worker/utils/dico.ts` — folded word index + `spaced()`.
 - `client/src/worker/utils/definition-search.ts` — resolution, inflection, dedupe.
-- `client/src/worker/utils/french-pos.ts` — WASM tagger loader (`tagTokens`).
-- `client/src/worker/workers/definition.ts` — loads model, awaits on first
-  search, sets the tagger.
-- `client/src/worker/index.ts` — `_fetchLocale` reads `morphalou-map.txt`;
+- `client/src/worker/utils/locale-profile.ts` — per-locale tables, note wording,
+  `inflect` switch, tagger URLs.
+- `client/src/worker/utils/pos-tagger.ts` — WASM tagger loader (`loadPos`,
+  `tagTokens`); compiles the kernel once, instantiates one model at a time.
+- `client/src/worker/workers/definition.ts` — builds the resolver for the
+  locale, loads its model, awaits on first search.
+- `client/src/worker/index.ts` — `_fetchLocale` reads `morpho-map.txt` then
+  `morphalou-map.txt`, and tells the definition worker the locale;
   `spaced()` for the main thread.
+- `scripts/build-morphology.mjs` — the UD-treebank → map build (es/en);
+  `scripts/build-morphology.test.mjs` covers it.
 - `grid/src/Grid.ts` — `setWord` writes the walls.

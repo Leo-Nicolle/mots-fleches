@@ -1,5 +1,20 @@
 # Definitions coverage + learning UI — plan
 
+> **Status (2026-12-05): parts A and B of this plan shipped, including the
+> data for all three locales.** The runtime no longer uses MiniSearch: a
+> fold-keyed `Map` resolves own clues, then a lemma's clues re-inflected to the
+> form (`client/src/worker/utils/definition-search.ts`, per locale via
+> `locale-profile.ts`). Coverage is fr **100.0 %** (B3 generated the residue),
+> es **51.2 %**, en **36.8 %**
+> — the es/en data came from Wikcionario/FreeLing/the xd corpus
+> ([`../../notes/clue-sources.md`](../../notes/clue-sources.md)). Current state:
+> [`../definitions-improvements.md`](../definitions-improvements.md#current-status-2026-12-05).
+> Still open here: **B2's fastText fallback** (superseded — the morphology map
+> covers it), the **B3 repair run** (`--max-len 48`, which recovers 99 of the 121
+> leftovers for free — see
+> [`../../notes/clue-generation.md`](../../notes/clue-generation.md)) and parts
+> **A1/A2 UI** and **D**.
+
 Scope: how to fill the missing definitions without generating one per inflected
 form, surface a word's meaning in the UI, and move definition generation to a
 cheap provider (DeepSeek) with BYOK later.
@@ -107,19 +122,36 @@ except lookup.
   fallback — not the primary tool (fastText only has vectors for 22% of the
   missing forms).
 
-### B3. Generate only the residue (LLM, DeepSeek)
+### B3. Generate only the residue (LLM, DeepSeek) — **done** (`scripts/generate-clues.mjs`)
 
-- After B1+B2, the residue is ~54k distinct lemmas. Generate these offline in a
-  batch script, in French mots-fléchés style, ≤ ~25 chars, references/wordplay
-  encouraged.
-- **DeepSeek** (`deepseek-chat`, OpenAI-compatible) instead of Claude. Reuse the
-  *prompt approach* of `XNinety9/CrossWords` `autodefs.rs`, not its Rust/Anthropic
-  code — DeepSeek is a different HTTP contract than Anthropic.
-- Order the batch by frequency (Lexique383) so the ~500 frequent words get the
-  most care; the rare tail can get a flat Wiktionary shortest-sense definition
-  instead of an LLM call if we want to save money.
-- Cache results to a file so the batch is idempotent and re-runnable.
-- Output must match `definitions.txt` format: `WORD,"clue1","clue2",...`.
+- Status 2026-12-05: **run and merged** — 124 580 lines, $2.90, 29 min, fr-fr at
+  **100.0 %** of 440 282 forms. Mechanics, the measured run and the two rule
+  repairs it exposed: [`../../notes/clue-generation.md`](../../notes/clue-generation.md).
+- **Per form, not per lemma** (the plan assumed lemmas): `morphalou-map.txt` is
+  pruned to lemmas that already have clues, so a residue form has no map row and
+  no lemma to borrow. Measured residue: **124 701 forms** (28.3 % of 440 282), of
+  which 111 566 (25.3 %) have their own clue and 204 015 (46.3 %) resolve through
+  a defined lemma.
+- **DeepSeek** `deepseek-flash` (the legacy `deepseek-chat` alias is accepted —
+  same model), OpenAI-compatible, JSON mode, `temperature 0.3`, **thinking
+  disabled** (it is on by default and would multiply the bill). The adapter is
+  `scripts/lib/llm.mjs` — the same one C3 (curation) and C4 (BYOK) reuse.
+- Ordered by FastText corpus frequency (Lexique383 is not in the repo; the 1.2 GB
+  `cc.fr.300.vec.gz` is already the accent/frequency source), so `--limit`
+  samples the words that appear in real grids first.
+- Cached per word in `.cache/llm-clues/{locale}.jsonl`: a re-run makes zero
+  requests and resumes after a crash. `--dry-run` prints scope and cost
+  (6 236 requests, ≈$3.2 off-peak for the whole residue) without a key.
+- The length window comes from the data, not taste: `--max-len 40` (shipped clues
+  run p90 31 / p95 38). The first 200-word sample at a 32-char cap lost 57 clues
+  and 4 words to "too long"; all four have a valid 33–40-char clue.
+- Output is appended to `definitions.txt` (`WORD,"clue1","clue2"`), sorted by
+  folded key, skipping keys the zip already defines — so the existing 111 k lines
+  stay byte-identical and a second `--write-zip` is a no-op.
+- Every returned clue is validated (length, format-breaking quotes, the answer or
+  a form of it inside the clue) and rejected ones are counted by reason; words
+  with nothing left are retried (`--attempts`) and then reported, not papered
+  over (`--placeholder` is opt-in filler for a strict 100 % run).
 
 ### B4. Wiring / runtime resolution
 

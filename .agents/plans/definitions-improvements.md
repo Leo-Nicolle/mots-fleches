@@ -1,8 +1,16 @@
 # Definitions improvements: coverage, reuse, inflection, and the three other locales
 
-Status: phase A done (2026-12-05), phases B and C pending · owner: none · detail: [`plans/definitions/DEFINITIONS-COVERAGE.md`](../../plans/definitions/DEFINITIONS-COVERAGE.md),
-clue curation spec: [`plans/definitions/CLUE-CURATION.md`](../../plans/definitions/CLUE-CURATION.md)
+Status: **phases A and B done** (2026-12-05) — fr, es and en each ship a clue
+list and a morphology map, and all three resolve in the worker; **French coverage
+is complete** (residue generated, `fr-fr.zip` at 100.0 % of 440 282 forms);
+**phase C continues** with curation, learning UI, checker and BYOK · owner: none
+· attribution: [`../../ATTRIBUTION.md`](../../ATTRIBUTION.md)
+· detail: [`definitions/DEFINITIONS-COVERAGE.md`](definitions/DEFINITIONS-COVERAGE.md)
+· clue curation spec: [`definitions/CLUE-CURATION.md`](definitions/CLUE-CURATION.md)
 · notes: [`.agents/notes/definition-inflection.md`](../notes/definition-inflection.md),
+[`.agents/notes/locale-morphology.md`](../notes/locale-morphology.md),
+[`.agents/notes/clue-sources.md`](../notes/clue-sources.md),
+[`.agents/notes/clue-generation.md`](../notes/clue-generation.md),
 [`.agents/notes/rust-pos-tagger.md`](../notes/rust-pos-tagger.md)
 
 ## Goal
@@ -11,214 +19,430 @@ Every dictionary word should have a definition, without shipping one clue-list p
 inflected form. Reuse the lemma's definition (via Morphalou lemmatization), store
 the map of `form → lemma + morpho`, and — for French — re-inflect the lemma's clue
 to agree with the answer (*définition accordée*). Do the same for Spanish and
-English. Along the way: keep the source data faithful (accents, word spaces) and
-dedupe the clue lists.
+English. Along the way: keep the source data faithful (accents, word boundaries)
+and dedupe the clue lists.
 
-## Current state (done)
+## Status at a glance
 
-Runtime resolution and inflection are built and working end-to-end. The approach
-**reverted from the earlier "merge onto lemma" idea**: `definitions.txt` is now
-**per-form** again (a form's own clues are already in its own inflection), and
-coverage comes from a runtime lemma fallback, not a build-time merge.
+| area | state |
+|---|---|
+| faithful data: accents in `dico.txt` / `definitions.txt` / `morphalou-map.txt` | **done** (A1) |
+| compound answers: word walls for spaces **and** hyphens in the grid | **done** (A2) |
+| clue-list dedupe, build time and runtime | **done** (A3) |
+| runtime resolution: own clues, lemma fallback, *définition accordée* | **done** |
+| ambiguous folds: one definition block per spelled reading (`NE` / `NÉ`) | **done** (follow-up) |
+| suggestions show the faithful spelling (`ÉTÉ`, `ARC-EN-CIEL`) | **done** (follow-up) |
+| POS tagger per locale (`fr` 96.79 %, `es` 95.53 %, `en` 93.39 %) | **done** (B1) |
+| morphology map per locale (Morphalou / FreeLing / Wikcionario) | **done** — fr 445 739, es 262 351, en 57 153 lines (B2) |
+| closed-class tables + note wording per locale | **done** (B3) |
+| locale-aware definition worker | **done** (B4) |
+| clue data for es/en (was 0 bytes in both) | **both shipped**: es 76 660 lines, en 200 903 |
+| forms resolvable | **fr 100.0 %** (was 71.7 %) · es 51.2 % · en 36.8 % |
+| residue generation (`generate-clues.mjs` + `lib/llm.mjs`) | **done** — 124 580 clues merged, $2.90, 29 min; 121 forms left, 99 of them recoverable and 21 are `dico.txt` artifacts (C3) |
+| clue curation (floods, piles, Spanish shortening) | **spec'd**, not built (C3) |
+| learning UI (`?` popover), checker, BYOK | **not started** (C1, C2, C4) |
+| attribution of the shipped data | **documented**, decisions open ([`ATTRIBUTION.md`](../../ATTRIBUTION.md)) |
 
-- **`scripts/build-definitions.mjs`** — emits only `morphalou-map.txt` (TSV
-  `FORM→LEMMA+CATEGORIE+GENRE+NOMBRE+MODE+TEMPS+PERSONNE`, one line per candidate
-  lemma that has clues, 445k lines / 26.9 MB). `definitions.txt` passes through
-  unchanged. 71.6% of the 440k forms resolve via own clue or a defined lemma.
-- **Runtime resolution** (`client/src/worker/utils/definition-search.ts`):
-  `getDefinitions` does **form-first** (own clues) then **lemma fallback** (the
-  lemma's clues, re-inflected to the form's morpho, under a note
-  `"féminin pluriel de L"`).
-- **Inflection (définition accordée)** — reverse map (`lemma → surface forms`) +
-  a closed-class table (`il→elle→ils→elles`, `un→une→des`, `le→la→les`,
-  `mon→ma→mes`, …) + subject/verb conjugation to 3rd person + number.
-- **Rust/WASM POS tagger** (`nlu/`) — an averaged-perceptron UPOS tagger (port of
-  spaCy's tagger), trained on `UD_French-GSD`, **96.79%** test accuracy. 71 KB
-  wasm + 8.9 MB model in `client/public/fr-upos.{wasm,bin}`. It disambiguates
-  homonyms during inflection (`vit` = VERB not noun, `habite` = VERB not
-  adjective) and replaced the hand-rolled category-guessing heuristics.
+## Current status (2026-12-05)
 
-Known limitations (need data, not code — see Phase A):
-- masculine↔feminine **noun** pairs (`habitant→habitante`) are separate lemmas in
-  Morphalou;
-- accent-stripped homonyms (`né` vs the negation `ne`) still collide where even
-  the corpus cannot separate them — phase A re-accented what it could prove
-  (`été`, `tête`, `matière`, participles) and left the coin flips alone;
-- the source data itself is inconsistent (`DÉTIENS` next to `EMPECHER`), so the
-  re-accented clue text is only as faithful as the corpus is.
+| | fr-fr | es-es | en-en |
+|---|---|---|---|
+| zip | 10.86 MB (was 8.24) | 3.62 MB | 8.98 MB |
+| `definitions.txt` | 21.98 MB, 239 068 lines (114 488 source + 124 580 generated) — *source not recorded in the repo* | 3.46 MB, 76 660 lines — Wikcionario, first sense per lemma | 17.54 MB, 200 903 lines — xd crossword corpus |
+| morphology file | `morphalou-map.txt` 27.0 MB, 445 739 lines — Morphalou 3.1 | `morpho-map.txt` 13.5 MB, 262 351 lines — FreeLing + Wikcionario | `morpho-map.txt` 2.36 MB, 57 153 lines — FreeLing |
+| **forms resolvable** | **100.0 %** (440 161; 121 left, 99 recoverable) | **51.2 %** (233 844) | **36.8 %** (208 652) |
+| clues re-inflected | yes | yes | no (`inflect: false`, see B3) |
 
-## Phase A — Store the source faithfully (cleanup + re-accent + composed words) — **done**
+Spanish and English were at **0 %** before this work: their `definitions.txt` was
+a 0-byte entry, so no word of either locale resolved anything.
 
-One refactor, three outcomes. Principle: **store the source as-is, fold
-(accent-/separator-strip) only for the grid-answer match key.**
+Verified end-to-end by loading the shipped zips in
+`client/test/unit/definitions-locales.test.ts` (own clue, gerund, plural, verb
+tense, and a word with nothing) and by inspecting `client/dist/` after a build;
+the generated French lines were re-read through the same runtime rule
+(239 068 lines, no new folded collisions, `unzip -t` clean).
+Whole suites: client 215, scripts 84, grid 108, auto-fill 180; `vite build`
+passes.
 
-Shipped (see `.agents/notes/definition-inflection.md` for the mechanics):
+**What is left:** C3 curation (Spanish glosses over 60 characters — the gap from
+51.2 % to the 63.9 % ceiling — plus the French paraphrase floods), C1/C2/C4 (the
+`?` popover, the checker, BYOK), and the two attribution decisions in
+[`ATTRIBUTION.md`](../../ATTRIBUTION.md). The French residue is generated
+(124 580 lines, $2.90 — [`notes/clue-generation.md`](../notes/clue-generation.md));
+a repair run with `--max-len 48` recovers 99 of the 121 leftovers from text
+already paid for, and the last 21 are `dico.txt` artifacts (`V1`, `J3`,
+`INSTAR À L' _ DE`).
 
-- **A1** — `definitions.txt` keys and clue text now carry accents
-  (`AALÉNIEN`, `MATIÈRE TEXTILE VÉGÉTALE`, `ÉTÉ`), and `morphalou-map.txt`'s
-  `FORM`/`LEMMA` are faithful (`DÉCHIFFRÉ`, `AIMÉE`). Accents come from the
-  source where it already had them (12k keys), else from the FastText vocabulary
-  ordered by frequency, else from `dico.txt`; an ambiguous key less than
-  `--accent-ratio` (default 4×) ahead of its runner-up keeps the source spelling
-  (`ne`/`né`, `abaisses`/`abaissés`). A participle line of the map always takes
-  the accented ending, a finite verb form never does. Only the key is folded
-  (`normalizeWord`), so the grid still matches bare letters.
-- **A2** — composed answers keep their spaces end-to-end: `dico.txt` already had
-  them (716 entries) but the fold dropped them. The dictionary now exposes the
-  spaced form (`foldSpacing`, `buildSpacedForms`, `Dico.spaced`,
-  `workerController.spaced`) and `Grid.setWord` writes a space as a **wall** on
-  the preceding cell (`spaceH`/`spaceV`) instead of consuming one — the existing
-  thicker-wall rendering. Wired into all placement paths (`Editor.onClick`,
-  `Theme.commitWord` + undo restores the walls, the suggestion worker's
-  auto-fill). A hyphen is a boundary like a space, so `WAGON-SALON` draws a wall
-  too (an apostrophe does not: `L'ENVERS`); ligatures are not folded.
-- **Ambiguous folds** — a bare answer often stands for several real words
-  (`NE` = the negation and *né*; `COTE` = *cote*, *coté*, *côte*, *côté*;
-  2 781 folds have 2–5 spelled readings). The resolver now returns **one result
-  per reading** (each with its own title and clues) instead of merging them
-  under a single title, so every reading's clues are found.
-- **A3** — dedupe on the folded clue string, keeping the accented survivor:
-  build time (124 284 source lines → 114 488 forms, 61 745 duplicate clues and
-  9 796 folded-twin lines merged) and runtime (the assembled own + lemma list,
-  across sources).
+## Shipped: the data files (fr-fr)
 
-Suggestions now **show** the faithful spelling while the slot keeps the fold
-(`ÉTÉ`, `ARC-EN-CIEL`, `À LA BONNE FRANQUETTE` in the fill/theme lists): a
-`folded → spelled` map built once per locale load (~160 ms, 32 318 entries), no
-new data file, ambiguous folds and one/two-letter answers left bare.
+Built by `scripts/build-definitions.mjs` — which now **rewrites** the files rather
+than passing them through. `node scripts/build-definitions.mjs --rewrite
+--write-zip` re-derives everything from `dico.txt` in ~50 s (≈100 s when the
+1.2 GB FastText corpus is read as the accent source; `--freq off` skips it).
 
-Also fixed on the way: `dico.txt` had ~1 100 entries glued by a missing comma
-(`ABÂTARDI\nABÂTARDIR`) — the build now splits on newlines too and rewrites a
-clean, deduped word list.
+| file | shape | today |
+|---|---|---|
+| `dico.txt` | comma-separated word forms, **faithful** | 460 587 entries → 440 308 distinct folds (716 with a space, 5 682 with a hyphen); the ~1 100 entries glued by a missing comma are split |
+| `definitions.txt` | `FORM,"clue1","clue2",…`, **per form**, faithful spelling | 114 488 lines, 14.0 MB; accented keys and clue text, fold-deduped |
+| `morphalou-map.txt` | TSV `FORM→LEMMA+CATEGORIE+GENRE+NOMBRE+MODE+TEMPS+PERSONNE` | 445 739 lines, 27.0 MB; `FORM`/`LEMMA` carry the faithful spelling (`DÉCHIFFRÉ`, `AIMÉE`) |
 
-Remaining (data, not code): the `né`/`ne` homonym (Morphalou does not conjugate
-`naître`, so a participle answer keeps the `NE` title while its clues are about
-*né*), accents the corpus and dictionary both lack, and 104 ligature words
-(`Œ`/`Æ` survive the fold — folding them would mean rebuilding the embeddings).
+**71.7 %** of the 440 308 forms resolve through their own clue or a defined lemma.
+Only the **key** is folded (`normalizeWord`), so the grid still matches bare
+letters.
 
-### Original sketch (kept for the reasoning)
+Accent policy (see the notes for the full rule): the source spelling wins where it
+already had one (12k keys, e.g. `NAÎTRE`, `CARRÉE` beside its folded twin
+`CARREE`); otherwise the FastText vocabulary ordered by frequency, but only when
+it beats the runner-up by `--accent-ratio` (default 4×), so a genuine coin flip
+(`ne`/`né`, `abaisses`/`abaissés`, `cote`/`côté`) keeps the source spelling. A
+participle line of the map always takes the accented ending (`ABAISSÉ`, `NÉ`,
+`DÉCHIFFRÉ`, `COTÉE`), a finite verb form never does (`ABAISSE`, `DECHIFFRE`).
 
-#### A1. Re-accent the dictionary + definitions + map
+## Shipped: the runtime
 
-Keep the source's accents in `dico.txt`, `definitions.txt` clue text, and the
-`LEMMA`/surface forms of `morphalou-map.txt`. Only the **lookup key** stays
-folded (grid cells hold bare letters; users type without diacritics).
+- **`definition-search.ts`** — `getDefinitions` is **form-first** (own clues) then
+  **lemma fallback** (the lemma's clues, re-inflected to the form's morpho, under
+  a note `"féminin pluriel de CHATTE"`). A fold that covers several words returns
+  **one block per spelled reading** — `NE` → `NE`, `NÉ`, and the `NAÎTRE`
+  participle through the fallback; `COTE` → *cote*, *coté*, *côte*, *côté* (2 781
+  keys have 2–5 readings) — and the assembled lines are deduped on their fold
+  across all sources and readings.
+- **Inflection (définition accordée)** — reverse map (`lemma → surface forms`,
+  which must carry the *spelled* form: reading the fold back stripped accents off
+  a re-inflected clue, fixed in phase B) + a closed-class table
+  (`il→elle→ils→elles`, `un→une→des`, `le→la→les`, `mon→ma→mes`, …) + subject/verb
+  conjugation to 3rd person + number. The table and the note wording come from the
+  locale's **profile** (phase B), so the resolver itself is language-agnostic.
+- **Rust/WASM POS tagger** (`nlu/`) — averaged-perceptron UPOS tagger (port of
+  spaCy's), trained on `UD_French-GSD`, **96.79 %** test accuracy; one 71 KB kernel
+  (`client/public/upos.wasm`, phase B: it is language-agnostic) + 8.9 MB models
+  per locale (`{fr,es,en}-upos.bin`, git-ignored — rebuild them with `nlu/`;
+  commit 7cf8e96 stopped tracking the models). It disambiguates homonyms during
+  inflection (`vit` = VERB, `habite` = VERB) and replaced the hand-rolled
+  heuristics. It now reads *accented* clue text, so it sees `déchiffré` and
+  `né`.
+- **Display** — suggestion lists show the faithful spelling while the slot keeps
+  the fold: a `folded → spelled` map built once per locale load (32 296 entries,
+  ~160 ms, no new data file; ambiguous folds and one/two-letter answers stay
+  bare). The definitions panel already shows faithful titles
+  (`À POSTERIORI`, `ÉTÉ`).
 
-- Fixes the `né`/`ne` tagger collision, and lets inflected clues render
-  `déchiffrer`/`né`/`été` instead of `dechiffrer`/`ne`/`ete`.
-- The existing `normalize`/`normalizeDictWord` (accent-strip) becomes the
-  *fold*, applied at load; the raw form is kept for display and the reverse map.
-- Caveat: the Lexique source is itself inconsistently accented (`DÉTIENS` next to
-  `EMPECHER`); "with accents" = preserve what the source has, not re-add them.
+## Shipped: compound answers on the grid
 
-#### A2. Composed words: recover spaces, draw the thicker wall
+`dico.txt` keeps the word boundaries the fold drops, and the grid draws them as
+the existing thicker wall (`spaceH`/`spaceV`, `style.grid.spaceSize`, collab-
+synced):
 
-`dico.txt` was generated by stripping spaces from multi-word answers
-(`À CONTRE-LUMIÈRE` → `ACONTRELUMIERE`). Store the spaces back and use them to
-mark word boundaries on the grid.
+- **a space** (`À LA BONNE FRANQUETTE`, 716 entries) **and a hyphen**
+  (`WAGON-SALON`, `ARC-EN-CIEL`, 5 682) are boundaries; an apostrophe is not
+  (`L'ENVERS`, `AUJOURD'HUI` stay solid). 6 226 keys, 6 684 walls.
+- `Grid.setWord` writes a space as a wall on the preceding cell instead of
+  consuming one, and clears its own direction's walls as it writes.
+- Wired into every placement path: `Editor.onClick`, `Theme.commitWord` (with undo
+  restoring the walls), the suggestion worker's auto-fill. `Dico.spaced` /
+  `workerController.spaced` return the walled form, or the bare fold when the word
+  has no boundary, so `Grid.setWord` never sees an accent or a separator.
 
-- The grid **already** renders `spaceH`/`spaceV` as a thicker wall (`spaceSize`,
-  style-configurable), collab-synced, with a manual `|`/`_` toggle. This is
-  "auto-feed a latent feature", not new rendering.
-- Change is in **placement** (`setWord` + fill/theme/autofill paths): write
-  letters into cells, and for each space set `spaceH` (horizontal) / `spaceV`
-  (vertical) on the boundary cell instead of consuming a cell.
-- Scope: **spaces only** become walls. Hyphens (`ARC-EN-CIEL`) and apostrophes
-  (`L'ENVERS`) stay folded with no wall (French convention).
-- Words list needs both forms: keep the spaced source and fold on load, or a
-  `folded → spaced` map.
+## Tests
 
-#### A3. Dedupe the clue lists
+| suite | tests | covers |
+|---|---|---|
+| `scripts/build-definitions.test.mjs` | 13 | the fr accent picker, folds, dico cleanup |
+| `scripts/build-morphology.test.mjs` | 19 | UD/FreeLing → map (EAGLES + Penn decoders), one row per reading |
+| `scripts/build-clues.test.mjs` | 11 | the clue extractor (first sense, kept lemmas, length cap) |
+| `client/test/unit/definitions.test.ts` | 26 | the fold, spaced/display maps, resolution, accents kept on re-inflection |
+| `client/test/unit/definitions-locales.test.ts` | 21 | locale profiles, Spanish agreement (`el`/`él`), English scoped down, and **seven end-to-end reads of the shipped zips** |
+| `client/test/unit/pos-tagger.test.ts` | 5 | loads the real `upos.wasm` with the es/en models and proves a language switch replaces the model (the one thing the `OnceLock` would silently break) |
+| `client/test/unit/definitions-locale.test.ts` | 9 | the real fr zip; skips without it |
+| `scripts/generate-clues.test.mjs` | 23 | the residue is the runtime's unresolvable set, clue validation, the cache, an idempotent merge |
+| `scripts/llm.test.mjs` | 13 | the DeepSeek adapter against a fake `fetch`: thinking off, retries, fatal 401, JSON salvage |
+| `grid/tests/Grid.test.ts` | +9 | composed-word placement |
 
-Two layers, both cheap `Set` passes on the **accent-folded** clue string (keep the
-accented survivor):
+Whole suites: **client 215, grid 108, auto-fill 180, scripts 84**; `vite build`
+passes, and the client type-check is unchanged from its pre-existing baseline.
+The `scripts/` suites run with `node --test scripts/*.test.mjs` (they are not in
+CI).
 
-- **build time** — dedupe each form's clue list (`CRYPTER` appears twice for
-  `CODER`). Restores the dedup the old lemma-merge build had.
-- **runtime** — dedupe the assembled `own + inflected-lemma` list, since
-  inflection re-creates collisions (two `CRYPTER` → two `cryptai`). Dedupe across
-  the *whole* result, not per source.
+## Decisions taken during phase A (vs the original sketch)
 
-Skip fuzzy "near-duplicate" collapsing (`bas rouges` ≈ `chiens bas rouges`) —
-measured to be nearly useless anyway (content-word similarity catches 1 pair in
-190 on the `NAÎTRE` block); the offline curation pass owns that problem, see
-[`plans/definitions/CLUE-CURATION.md`](../../plans/definitions/CLUE-CURATION.md).
+1. **Hyphens are walls too**, not spaces only: a suggestion shown as
+   `WAGON-SALON` must not land solid. Apostrophes still are not.
+2. **The accent source is the corpus, not the Lexique source**: `dico.txt` carries
+   a faithful spelling for only ~29 % of clue words, so the frequency-ordered
+   FastText vocabulary fills the rest — with a dominance ratio so it never
+   guesses.
+3. **The build rewrites `definitions.txt` and `dico.txt`**, rather than only
+   emitting the map (that became possible once fold-twins could be merged and the
+   glued dico entries split).
+4. **One block per reading** instead of one merged entry per fold: the merge was
+   losing which word a clue belonged to.
+5. **Display forms are built at load**, not shipped: 32 k entries cost ~160 ms
+   once per locale load and no data file, and it works for every locale (B later
+   needs no build step for it).
 
-## Phase B — Spanish + English
+## Known limitations (and where each is owned)
 
-The French machinery is locale-specific in three places; each needs a per-locale
-equivalent. The Rust tagger is language-agnostic (just retrain), so that part is
-cheap.
+- **Paraphrase floods and piles** — the source still lists many clues for one
+  sense (`NAÎTRE`, 20) and folds several words into one line (`NE`, 53 clues for
+  *né*, the letter `N`, the adverb, junk). Lexical dedupe cannot fix either
+  (content-word similarity catches 1 pair in 190 on `NAÎTRE`). Owned by **C3** →
+  [`definitions/CLUE-CURATION.md`](definitions/CLUE-CURATION.md).
+- **Masculine↔feminine noun pairs** (`habitant→habitante`) are separate lemmas in
+  Morphalou, so the fallback does not join them in fr-fr. The per-locale
+  morphology sources are in place now (B2), but Morphalou itself still lists the
+  two as different lemmas.
+- **Ligatures are not folded** (`Œ`/`Æ` survive the fold, 104 words, e.g.
+  `CLIN D'ŒIL` → key `CLINDŒIL`); folding them would mean rebuilding the
+  embeddings asset.
+- **Ambiguous folds in the *display*** stay bare (`NE`, not `NÉ`): picking one
+  would be a guess. The panel's per-reading blocks are where the readings show.
+- **Accents the corpus and the dictionary both lack** stay unaccented
+  (`VEGETALE` where neither lists `VÉGÉTALE`).
+- **Spanish clues are definitions, not clues** — Wikcionario glosses, capped at 60
+  characters, so es-es resolves 51.2 % of its forms (30.5 % at a clue-length cap
+  of 32). Shortening them is the C3 pass; there is no open Spanish crossword clue
+  database to take them from instead.
+- **English morphology is thin** — 22 821 lemmas from FreeLing's English
+  dictionary, 8.9 % of the forms, and the clue corpus already clues the inflected
+  forms, so the map reaches only 7 750 forms beyond the clues. Worth reassessing
+  once C3 touches English.
+- **English is not re-inflected** (`inflect: false`): a lemma's clues are shown as
+  written under their note (`"plural of HOUSE"`). The corpus clues every inflected
+  form anyway, so the note is an extra block rather than the only source.
+- **fr-fr's own data has no recorded source** — `dico.txt` and `definitions.txt`
+  predate this work and nothing in the repo says where they came from. See
+  [`ATTRIBUTION.md`](../../ATTRIBUTION.md).
 
-1. **B1. POS tagger** — retrain the `nlu/` perceptron on `UD_Spanish-GSD` (or
-   `AnCora`) and `UD_English-EWT` (or `GUM`). No crate changes; emit
-   `es-upos.{wasm,bin}` / `en-upos.{wasm,bin}`.
-2. **B2. Morphology map** — extract `form → lemma + morpho` per language:
-   - **Spanish**: a Morphalou equivalent (rich inflection, like French). Extract
-     form→lemma+features from the UD Spanish treebank (CoNLL-U `FEATS` column), or
-     use a Spanish lexicon (Freeling dictionary / spaCy `es_core_news` at build
-     time). Needs a reverse map for re-inflection.
-   - **English**: inflection is simple (plural `-s`, `-ed`, `-ing`). A small
-     rule-based lemmatizer/inflector + closed-class table likely suffices; assess
-     whether the lemma fallback is even needed (English dictionaries don't have the
-     conjugation explosion, so coverage may already be high).
-3. **B3. Closed-class tables + inflection rules** per language
-   (`he→she→they`, `a/an/the`, `un/una/unos/unas`, …; Spanish verb agreement).
-4. **B4. Locale-aware worker** — `definition-search.ts` currently hardcodes the
-   French `FUNCTION_WORDS` table and expects `morphalou-map.txt`. Parameterize on
-   the locale (which morphology file, which tables, which tagger model), loaded
-   from the locale zip the way `morphalou-map.txt` is today.
+## Shipped: phase B — Spanish + English
 
-Priority note: the inflection agreement matters most for French (strict
-*définition accordée*); assess after B1 whether English needs full re-inflection
-or just the lemma fallback + note.
+The French machinery was locale-specific in three places: the closed-class
+tables, the morphology file, and the tagger model. Each has a per-locale
+equivalent now, and the resolver itself is language-agnostic
+(`client/src/worker/utils/locale-profile.ts` holds the data).
 
-## Phase C — Remaining from the original plan
+**B1. POS tagger — done.** The same `nlu/` perceptron trains on any UD treebank:
+`UD_Spanish-GSD` → **95.53 %** test accuracy, `UD_English-EWT` → **93.39 %**
+(fr stays 96.79 %). No crate change, but the kernel turned out to be
+*language-agnostic*, so `fr-upos.wasm` became the single committed
+`upos.wasm` (71 KB) and a locale brings only its 8.9 MB `{locale}-upos.bin`
+(git-ignored). The loader compiles the kernel once and instantiates **one model
+at a time** — the Rust side keeps the model in a `OnceLock`, so a second
+`nlu_load` on the same instance is silently ignored.
+
+**B2. Morphology map — done, and measured.** `scripts/build-morphology.mjs`
+derives `morpho-map.txt` from up to three sources, richest morphology wins:
+a UD treebank (`--treebank`, `FEATS` → genre/nombre/mode/temps/personne), a
+**FreeLing dictionary** (`--freeling`, `form lemma TAG`, EAGLES or Penn — a
+pre-expanded paradigm list, the Morphalou equivalent), and Wikcionario
+`form_of` links (`--kaikki-forms`, lemma only). Coverage, on the shipped data:
+
+| | es-es | en-en |
+|---|---|---|
+| UD treebanks (1.5 M tokens) | 3.6 % | 5.4 % |
+| **FreeLing** | **69.3 %** | 11.1 % |
+| + Wikcionario `form_of` | **97.4 % of forms linked** | — |
+| map lines shipped | 262 351 | 57 153 |
+| **forms resolvable on the shipped zip** | **233 844 = 51.2 %** | **208 652 = 36.8 %** |
+
+A treebank alone was the wrong tool — it attests only what its corpus contains,
+while FreeLing *is* a paradigm list. Both zips now ship clues and a map: es-es
+3.62 MB, en-en 8.98 MB, fr-fr unchanged at 8.24 MB. Spanish's remaining gap is
+clue length (51.2 % at a 60-character cap, 30.5 % at 32) — C3's rewriting pass.
+English's map adds only 7 750 forms over its own clues, because the xd corpus
+clues inflected forms directly; the note ("plural of HOUSE") is an extra block,
+not a replacement. One line per `(form, lemma, reading)`: keeping `houses → house`
+as both a noun plural and a verb form is what makes that note read correctly.
+
+**B3. Closed-class tables — done.** Per locale: agreeing determiners and
+pronouns (`el→la→los→las`, `un→una→unos→unas`, `él→ella→ellos→ellas`,
+`este`/`ese`/`aquel`, `mucho`, `todo`, `algún`/`ningún`; English `this/these`,
+`that/those`), the words that close a head noun phrase (`DE`, `DEL`, `POR`… /
+`OF`, `IN`…) and those that open a clause (`ÉL`, `YO`, `HAY`… / `HE`, `THEY`…),
+and the note wording (`"femenino plural de CASA"`, `"plural of CAT"`). The
+Spanish table is keyed on the **spelled capitals**, not the fold: `el` (the) and
+`él` (he) fold alike, and agreeing one into the other would be wrong.
+
+**B4. Locale-aware worker — done.** `WordsSearch` takes a `LocaleProfile`
+(default `frFr`, so every existing caller and test is unchanged), the definition
+worker builds it from the locale it is loading, `_fetchLocale` reads
+`morpho-map.txt` then `morphalou-map.txt`, and the model is (re)loaded per locale.
+
+Decisions taken during phase B:
+
+1. **One WASM kernel, not one per locale.** The plan asked for
+   `es-upos.{wasm,bin}` / `en-upos.{wasm,bin}`; the kernel would be byte-
+   identical in all three, so `fr-upos.wasm` was renamed `upos.wasm` and only
+   the models are per locale (142 KB and two misleading copies saved).
+2. **`gerund` is a mode of its own.** A gerund never agrees (`cantando`, never
+   `*cantanda`), so `VerbForm=Ger` maps to `gerund` rather than `participle` +
+   present: the participle branch of `inflect()` must not match it.
+3. **English is scoped down: no re-inflection, no tagger.** `en-en` sets
+   `inflect: false`, so a lemma's clues are shown as written under their note
+   (`"plural of HOUSE"`). The agreement English does have is not grammatical
+   (`a`/`an` is phonetic, `the`/`this`/`that` barely agree) — and the clue corpus
+   makes it moot: it clues the inflected forms themselves (`HOUSES`, `WALKED`,
+   `RUNNING`), so the lemma block is an *extra* that reaches only the 7 750 forms
+   with no clue of their own.
+4. **A locale with no clues keeps its whole map.** French's map is pruned to
+   lemmas that have clues; a locale without clues would get an empty file from
+   the same prune, so it keeps every attested line and the build warns. All three
+   locales have clues today, so the prune applies everywhere — the branch stays
+   for the next locale.
+
+### The blocker phase B uncovered — and how it was closed
+
+**`es-es.zip` and `en-en.zip` shipped no clues**: `definitions.txt` was a 0-byte
+entry in both (the zips were added in January 2024 with the word list only), so
+no Spanish or English word resolved anything, however good the map was.
+
+The sources for that data were then found, downloaded and measured — see
+[`notes/clue-sources.md`](../notes/clue-sources.md) — and built by
+`scripts/build-clues.mjs` (clues) and `scripts/build-morphology.mjs` (morphology):
+
+| | es-es | en-en |
+|---|---|---|
+| forms linked to a lemma, UD treebanks alone (phase B as planned) | 3.6 % | 5.4 % |
+| …with FreeLing ∪ Wikcionario (shipped) | **97.4 %** | 22 821 lemmas |
+| clue keys (shipped) | 76 660 | 200 903 |
+| **forms resolvable (shipped)** | **233 844 = 51.2 %** | **208 652 = 36.8 %** |
+
+Two caveats are recorded in the notes and in
+[`ATTRIBUTION.md`](../../ATTRIBUTION.md): Wikcionario gives *definitions* (Spanish
+has no open crossword clue database), so Spanish needs the C3 shortening pass to
+get past 51.2 %; and the English clue corpus is publisher-copyrighted despite its
+MIT mirror tag, which is a decision rather than a notice.
+
+Scraping a crossword-solution site instead (FSolver and friends) was considered
+and rejected: their CGU forbids reproduction and claims the database right — and
+their definitions **come from Wiktionary anyway**, so the upstream is both legal
+and more complete. What is left is C3's rewriting pass, not a resolver change.
+
+## Phase C — Remaining
 
 1. **Part A UI** — `?` button on each candidate word in `FillStep.vue` (popover:
    own clue / "forme de LEMMA" + clues / "≈ nearest"); a one-line "meaning" under
-   the matched word in `Definition.vue`.
+   the matched word in `Definition.vue`. The suggestion lists already render the
+   faithful spelling (phase A follow-up), so this is the popover and the meaning
+   line.
 2. **Part D checker** — in `CheckStep.vue`, assert the *user-typed* clue's head
    word is inflected like the answer (advisory warning), using the same
    genre/nombre/mode/temps/personne data that drives inflection.
-3. **Clue curation + B3 residue** — DeepSeek batch over the ~54k lemmas with no
-   clue (order by Lexique383 frequency; cache; idempotent), Wiktionary
-   shortest-sense for the rare tail.
-   **Curation first** (spec: [`plans/definitions/CLUE-CURATION.md`](../../plans/definitions/CLUE-CURATION.md)):
-   phase A removed fold-duplicates, but the source still *piles* several words
-   into one line (`NE` = 53 clues for *né*, the letter `N`, the adverb…) and
-   *floods* one sense with paraphrases (`NAÎTRE` has 20 clues, of which a
-   lexical near-duplicate test catches 1 pair in 190). 5 792 lines have > 12
-   clues; 2 886 long lemmas reach 23 934 forms through the fallback. The pass
-   keeps clues verbatim (indices, so nothing is invented), splits a pile into
-   one line per spelled reading (the runtime already renders one block per
-   line), caps at ~8 per reading, and is cached/idempotent. Same provider
-   adapter as B3 and C4.
-4. **Part C BYOK** — provider + key in settings; adapter reused by the batch and
-   on-the-fly generation via `setUserDefinitions`.
+3. **Clue curation, then residue generation** (the `B3` of the coverage plan) —
+   the **generation half is done**: `scripts/generate-clues.mjs` +
+   `scripts/lib/llm.mjs` merged **124 580 clues** for the 124 701-form residue in
+   6 362 requests, **$2.90**, 29 min, taking fr-fr from 71.7 % to **100.0 %**.
+   Why per form rather than per lemma, the validation/cache design and the two
+   rule repairs the run exposed: [`notes/clue-generation.md`](../notes/clue-generation.md).
+   Registers now come in three flavours and apply to already-generated words via
+   `--redo`, which *replaces* their lines instead of appending: `flat`, `playful`
+   (one definition + one pun, temperature 1.0), and **`corpus`** — the register
+   *learned from the dictionary itself* by `scripts/learn-clue-style.mjs` (sample
+   the words with several clues, measure 851 990 clues, optionally one model
+   reading, then inject the ~3 KB profile). Measured: 5 000 most frequent words ≈
+   $0.17, everything ≈ $3.2. Know-how: the project skill
+   [`.agents/skills/mots-fleches-clues/SKILL.md`](../skills/mots-fleches-clues/SKILL.md).
+   Curation spec:
+   [`definitions/CLUE-CURATION.md`](definitions/CLUE-CURATION.md).
+   Build-side DeepSeek pass that only *selects* and *re-groups* clues (indices into
+   the input, so nothing is invented): drops paraphrase duplicates (≤ 8 per
+   reading) and splits a pile into one line per spelled reading (the runtime
+   already renders one block per line). Scope in fr-fr: 5 792 lines with > 12
+   clues, of which 706 have > 20; 2 886 long lemmas reach 23 934 forms through the
+   fallback. Cached and idempotent, `--review` by default.
+   **Curation has a second job, measured:** shorten the Spanish glosses over 60
+   characters (the gap from 51.2 % to the 63.9 % ceiling of resolvable forms). The
+   French residue generation it used to share this item with is now a pass of its
+   own (`generate-clues.mjs`) — it *writes* clues, where curation never invents.
+4. **Part C BYOK** — provider + key in settings; adapter reused by the batch (C3)
+   and on-the-fly generation via `setUserDefinitions`.
 
 ## Where the code goes
 
-- Build: `scripts/build-definitions.mjs` (done), + accent/composed-word handling.
-- Rust tagger: `nlu/` (done), retrained per locale.
-- Worker: `client/src/worker/index.ts` (locale fetch),
-  `client/src/worker/utils/definition-search.ts` (resolution + inflection),
-  `client/src/worker/utils/french-pos.ts` (tagger loader),
-  `client/src/worker/workers/definition.ts`.
-- Grid placement (spaces): `grid/src/Grid.ts` (`setWord`), fill/theme/autofill.
-- UI: `client/src/components/steps/FillStep.vue`,
+- **Build**: `scripts/build-definitions.mjs` (fr rewrite + map + dico cleanup;
+  `--morphalou`, `--rewrite`, `--freq`, `--accent-ratio`), tests in
+  `scripts/build-definitions.test.mjs`; `scripts/build-morphology.mjs` (per-locale
+  map; `--freeling` + `--tagset eagles|penn`, `--treebank`, `--kaikki-forms`),
+  tests in `scripts/build-morphology.test.mjs`; `scripts/build-clues.mjs` (clues
+  from `--kaikki` or `--xd`; `--max-len`, `--senses`, `--max-per-word`), tests in
+  `scripts/build-clues.test.mjs`; **`scripts/generate-clues.mjs`** (residue
+  generation: `--dry-run`/`--review`/`--write-zip`, `--limit`, `--words`,
+  `--batch`, `--max-clues`, `--max-len`, `--attempts`, `--placeholder`), tests in
+  `scripts/generate-clues.test.mjs`; `scripts/lib/llm.mjs` (the shared DeepSeek
+  adapter: `chat`/`chatJson`/`makeClient`, retries, JSON mode, cost estimate),
+  tests in `scripts/llm.test.mjs`. Curation will be
+  `scripts/curate-definitions.mjs` on the same adapter. Generated clues and the
+  cache land in `.cache/` (git-ignored). Downloaded sources land in `sources/`
+  (git-ignored) — see [`notes/clue-sources.md`](../notes/clue-sources.md).
+- **Rust tagger**: `nlu/` (done), one kernel (`upos.wasm`) + one model per locale.
+- **Worker**: `client/src/worker/index.ts` (locale fetch, dictionary replay,
+  `spaced()`), `client/src/worker/utils/definition-search.ts` (resolution,
+  per-reading blocks, inflection, dedupe), `client/src/worker/utils/locale-profile.ts`
+  (per-locale tables, note wording, `inflect` switch, tagger URLs),
+  `client/src/worker/utils/normalize.ts` (the fold, `foldSpacing`,
+  `buildSpacedForms`, `buildDisplayForms`), `client/src/worker/utils/dico.ts`
+  (`spaced()`), `client/src/worker/utils/pos-tagger.ts` (tagger loader),
+  `client/src/worker/workers/definition.ts` (per-locale resolver + model).
+- **Main thread**: `client/src/js/wordDisplay.ts` (display forms), placement paths
+  in `client/src/components/Editor.vue` and
+  `client/src/components/sidebars/Theme.vue`.
+- **Grid**: `grid/src/Grid.ts` (`setWord` writes walls).
+- **UI (C1/C2)**: `client/src/components/steps/FillStep.vue`,
   `client/src/components/sidebars/Definition.vue`, new popover component;
   `client/src/components/steps/CheckStep.vue` (checker).
 
 ## Done when
 
-- Accents and word spaces are preserved end-to-end; the grid draws a thicker wall
-  at composed-word boundaries; clue lists are deduped.
-- Spanish and English resolve and re-inflect like French (or, for English, are
-  explicitly scoped down after measuring coverage).
+Phase A (met):
+
+- Accents and word boundaries are preserved end-to-end; the grid draws the thicker
+  wall at every compound boundary (space or hyphen); clue lists are deduped.
+- An ambiguous fold shows every reading's clues; suggestions show the faithful
+  spelling.
+- Unit tests for the lemma map, form→lemma resolution, accent folding, the spaced
+  and display maps, and the composed-word placement; `npm run test` / `npm run
+  build` pass.
+
+Phase B (met):
+
+- Spanish re-inflects like French and English is scoped down to the lemma
+  fallback, each with its own closed-class table and note wording; a POS model is
+  built for all three locales (96.79 / 95.53 / 93.39 %).
+- Every locale ships a morphology map and logs its coverage when it is built.
+- Tests for the treebank/FreeLing → map extraction
+  (`scripts/build-morphology.test.mjs`), the clue extractor
+  (`scripts/build-clues.test.mjs`), Spanish agreement (determiners, the
+  `el`/`él` split, gerund notes), the English scoped-down path, and seven
+  end-to-end reads of the shipped zips (`definitions-locales.test.ts`).
+
+Phase B's data gap (met, after the source hunt):
+
+- **es-es and en-en have clues**: 76 660 and 200 903 lines, taking both locales
+  from 0 % to **51.2 %** and **36.8 %** of their forms resolvable, with the
+  morphology to reach them (97.4 % of Spanish forms linked to a lemma).
+- Sources, licences and the numbers behind each are in
+  [`notes/clue-sources.md`](../notes/clue-sources.md) and
+  [`notes/locale-morphology.md`](../notes/locale-morphology.md).
+
+Still open:
+
+- **Spanish clue length** — 51.2 % of forms resolve, but the clues are Wikcionario
+  definitions capped at 60 characters. Shortening them (C3) is what closes the gap
+  to the 63.9 % ceiling; the trade-off is one flag (`--max-len 32` gives 30.5 %
+  with more clue-like text).
+- **Clue curation** — no paraphrase floods, no piles: the curation report has no
+  unexplained validation failures and re-running it is a no-op.
+- **English map value** — the shipped map reaches only 7 750 forms beyond the
+  clues themselves; worth keeping or dropping once C3 rewrites English, whichever
+  way that licence decision goes.
+- **Attribution** — the two decisions in [`ATTRIBUTION.md`](../../ATTRIBUTION.md):
+  the xd clue corpus, and the GPL-3.0 FreeLing data. Also: `fr-fr`'s own
+  `dico.txt` / `definitions.txt` have no recorded source.
+- **The residue run** — the generator is built and rehearsed
+  (`.agents/notes/clue-generation.md`); what is left is spending ~$3 of DeepSeek
+  credit with `DEEPSEEK_API_KEY` set, then `--write-zip`. Expected: 71.7 % → 100 %
+  of French forms resolvable.
+- **The Spanish glosses** over 60 characters and the English licence decision —
+  still C3's curation/rewrite half.
 - `?` shows a meaning for every candidate word; the definitions panel shows a
-  short definition; the checker flags inflection mismatches as advisory warnings.
-- `build-definitions.mjs` covers all missing forms via lemma reuse and logs the
-  residue; B3 fills the rest.
-- Unit tests for the lemma-map load, form→lemma resolution, accent-folding, and
-  the tagger; existing `npm run test` / `npm run build` pass.
+  short definition; the checker flags inflection mismatches as advisory warnings;
+  BYOK (C1, C2, C4).
