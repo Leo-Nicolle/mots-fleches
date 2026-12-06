@@ -186,6 +186,17 @@ function getNavChildren() {
         h(
           RouterLink,
           {
+            to: "/faq",
+          },
+          { default: () => i18n.global.t("nav.faq") }
+        ),
+      key: "go-to-faq",
+    },
+    {
+      label: () =>
+        h(
+          RouterLink,
+          {
             to: "/changelog",
           },
           { default: () => i18n.global.t("nav.changelog") }

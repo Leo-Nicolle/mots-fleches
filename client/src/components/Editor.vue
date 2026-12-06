@@ -60,7 +60,7 @@
     <template #aside>
       <FillStep v-if="step === 'fill'" v-model:fill-mode="fillMode" v-model:method="method"
         v-model:ordering="ordering" v-model:dir="dir" :grid="grid" :focus="focus" :analysis="analysis"
-        :search-result="searchResult" :loading="isLoadingSuggestions" :progress="progress"
+        :search-result="searchResult" :loading="isLoadingSuggestions" :progress="progress" :edits="edits"
         @hover="(w) => (w ? onHover(w) : onMouseOut())" @place="onClick" @focus="focusCell"
         @definition="makeDefinition" @go="setStep" @update="onGridUpdate" @analysis="onThemeAnalysis"
         @recommend="onRecommend" />
@@ -151,6 +151,8 @@ const refreshingRun = ref(false);
 const refreshingSearch = ref(false);
 const validity = ref<GridValidity>();
 const version = ref(0);
+/** Bumped on every grid edit only (`version` also moves on analysis results). */
+const edits = ref(0);
 const exportPreview = ref<{ style: GridStyle | SolutionStyle; options: ExportOptions }>();
 const back = ref<{ to: string; text: string }>({ to: "/grids", text: t("list.myGrids") });
 
@@ -264,6 +266,7 @@ function refreshSimpleSearch() {
 const throttledRefresSimpleSearch = throttle(refreshSimpleSearch, 60);
 function onGridUpdate() {
   version.value++;
+  edits.value++;
   refreshAnalysis();
   throttledCheckGrid();
   emit("update");

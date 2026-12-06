@@ -19,8 +19,28 @@ _Avoid_: block, black cell, maze cell
 A fillable cell that holds one letter.
 _Avoid_: white cell, empty cell
 
+**Constructor**:
+The engine that builds and fills a **Grid** together: it places a word into the current **Run** and, when the word is shorter, closes the **Run** with a **Definition cell**, so the **Definition cell** pattern is derived from the placed words rather than drawn first.
+_Avoid_: generator, builder
+
+**Seed**:
+The **Definition cells** present before any word is placed. By default empty — an open grid, every **Cell** a **Letter cell**, so the **Definition cell** pattern emerges entirely from placement; custom initial **Definition cells** may be supplied instead (e.g. a long 1-Across / 1-Down).
+_Avoid_: starter pattern, initial shape
+
+**Light order**:
+The deterministic order in which the **Constructor** picks the next **Run** to fill: the **Run** whose start cell is earliest in row-major scan (top-to-bottom, then left-to-right), the horizontal **Run** first when both directions share the start cell. It is also the canonical order for numbering **Slots**.
+_Avoid_: reading order, numbering order
+
+**Shape-first / Word-first**:
+The two construction strategies. Shape-first draws the **Definition cell** pattern first and fills the fixed **Grid** afterwards (the legacy path); word-first places words first and derives the **Definition cell** pattern from them (what the **Constructor** does).
+_Avoid_: layout-first / fill-first
+
+**Run**:
+A maximal straight sequence of **Letter cells** in one direction, bounded by the **Grid** edge or **Definition cells**. The **Constructor**'s unit of placement; during construction a **Run** may still be length 1 (a length-1 run is rejected, never a **Slot**).
+_Avoid_: strip, stretch
+
 **Slot**:
-A maximal run of adjacent **Letter cells** in one direction (horizontal or vertical) that holds one word.
+A **Run** of length ≥ 2, so it holds one word; the solver's and UI's term. A length-1 **Run** is never a **Slot**.
 _Avoid_: word position, spot, bounds
 
 **Pattern**:

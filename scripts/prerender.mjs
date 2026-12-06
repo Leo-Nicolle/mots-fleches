@@ -15,6 +15,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "client", "dist");
 const PORT = 4175;
+// Copy of vite's empty index.html. nginx serves it as the SPA fallback for
+// app routes (/grid/…, /books, …) so they don't flash the prerendered landing.
+const SHELL = "app.html";
 
 // Must be set before importing Playwright so its browser registry resolves
 // the workspace-local browser install.
@@ -52,8 +55,8 @@ function startServer() {
       if (fs.existsSync(indexInDir)) {
         filePath = indexInDir;
       } else {
-        // SPA history fallback
-        filePath = path.join(DIST, "index.html");
+        // SPA history fallback (the untouched shell, like nginx does)
+        filePath = path.join(DIST, SHELL);
       }
     }
 
@@ -83,16 +86,16 @@ const ROUTES = [
       page.waitForSelector("#app #manuel", { timeout: 20000 }),
   },
   {
+    path: "/faq",
+    outFile: path.join("faq", "index.html"),
+    ready: (page) =>
+      page.waitForSelector("#app .faq-item h2", { timeout: 20000 }),
+  },
+  {
     path: "/changelog",
     outFile: path.join("changelog", "index.html"),
     ready: (page) =>
-      page.waitForFunction(
-        () => {
-          const el = document.querySelector("#app .content");
-          return el && el.children.length > 0 && el.textContent.trim().length > 0;
-        },
-        { timeout: 20000 }
-      ),
+      page.waitForSelector("#app .timeline .timeline-item", { timeout: 20000 }),
   },
 ];
 
@@ -100,6 +103,17 @@ async function main() {
   if (!fs.existsSync(path.join(DIST, "index.html"))) {
     throw new Error(
       `client/dist/index.html not found — run "npm run build:client" first.`
+    );
+  }
+
+  // Only snapshot a fresh vite build: on a re-run index.html is already
+  // prerendered, and app.html from the first run is the right shell.
+  const indexHtml = fs.readFileSync(path.join(DIST, "index.html"), "utf8");
+  if (indexHtml.includes('<div id="app"></div>')) {
+    fs.writeFileSync(path.join(DIST, SHELL), indexHtml, "utf8");
+  } else if (!fs.existsSync(path.join(DIST, SHELL))) {
+    throw new Error(
+      `client/dist/index.html is already prerendered and ${SHELL} is missing — rebuild the client.`
     );
   }
 

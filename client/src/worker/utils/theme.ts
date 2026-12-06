@@ -504,7 +504,11 @@ export function finishGrid(
   const priority = buildPriority(vectors, theme, topN, getPlacedWords(grid));
 
   const filler = new Filler(dict);
-  const result = filler.fill(cells, rawSlots, { priority, maxCandidates: 40 });
+  const result = filler.fill(cells, rawSlots, {
+    priority,
+    maxCandidates: 40,
+    variableOrder: "longest-first",
+  });
 
   return result.status === "solved"
     ? { status: "solved", placements: result.placements, deadSlots: [] }
@@ -576,9 +580,11 @@ const DEFAULT_CHECK_BUDGET_MS = 2500;
  * Step mode: propose a single next placement, biased toward theme words.
  *
  * Slot choice (phase 2 "place the theme words first"): prefer empty slots that
- * can host a theme word; among those, pick the most constrained (MRV, degree
- * tie-break). When no theme word fits anywhere, fall back to plain MRV (phase 3
- * "complete with whatever fits") and set `themeExhausted`.
+ * can host a theme word; among those, pick the longest first (fill the big
+ * words, defer the short fillers), then the most constrained (MRV, degree
+ * tie-break) within the same length. When no theme word fits anywhere, fall back
+ * to the same longest-first ordering over every empty slot (phase 3 "complete
+ * with whatever fits") and set `themeExhausted`.
  *
  * Candidates are ranked theme-relevance first, then freedom; theme words that
  * fit the slot are always included (not pruned by the freedom top-K). One
@@ -654,7 +660,12 @@ export function nextPlacement(
   const themeExhausted = !!priority && themeSlots.length === 0;
 
   const candidatesPool = themeSlots.length > 0 ? themeSlots : empty;
+  // Prefer longer slots first (fill the big words, defer the short 2-3 letter
+  // fillers the user can always place later), then MRV within the same length,
+  // then degree. Theme relevance still outranks length: `themeSlots` is the pool
+  // whenever any remaining slot can host a theme word.
   const target = candidatesPool.reduce((a, b) => {
+    if (a.length !== b.length) return a.length > b.length ? a : b;
     const da = solver.getDomainSize(a.id);
     const db = solver.getDomainSize(b.id);
     if (da !== db) return da <= db ? a : b;
@@ -837,6 +848,7 @@ export function deepenGrid(
     priority,
     timeBudgetMs,
     shouldStop,
+    variableOrder: "longest-first",
     onSolution: (placements, quality) => onSolution({ placements, quality }),
     onProgress,
   });

@@ -323,6 +323,7 @@ export const lang = {
         confirmationTitle: "Confirmer votre choix",
     },
     nav: {
+        faq: "FAQ",
         manual: "Manuel",
         main: "Principal",
         more: "Plus de liens",
@@ -724,6 +725,25 @@ export const lang = {
         billingZip: "Code postal",
         save: "Enregistrer",
     },
+    faq: {
+        title: "Questions fréquentes sur MotsFlex",
+        intro: "Tout ce qu’il faut savoir pour créer, remplir et imprimer vos grilles de mots fléchés avec MotsFlex, le générateur de mots fléchés gratuit et libre.",
+        more: "Une question sans réponse ici ? Le manuel détaille chaque étape, ou écrivez-moi sur GitHub.",
+        free: { q: "MotsFlex est-il vraiment gratuit ?", a: "Oui, entièrement, y compris le mode en ligne avec un compte. Le mode local, sans compte, restera toujours gratuit. Si la base de données en ligne devient trop lourde à héberger, je pourrai demander aux utilisatrices et utilisateurs de participer aux frais, par exemple avec une offre payante pour les comptes en ligne." },
+        account: { q: "Faut-il créer un compte ?", a: "Non. Cliquez sur « Continuer sans compte » et commencez : tout est enregistré sur cet appareil. Un compte sert seulement à retrouver vos grilles sur n’importe quel appareil, et à travailler en groupe." },
+        howto: { q: "Comment créer une grille de mots fléchés en ligne ?", a: "Choisissez la taille de la grille, puis suivez les cinq étapes : remplissez-la mot par mot ou à partir d’un thème, placez les flèches, écrivez les définitions, laissez la vérification signaler ce qui manque, et exportez en PDF." },
+        autofill: { q: "MotsFlex peut-il remplir la grille automatiquement ?", a: "Oui. À chaque emplacement, le solveur propose les mots qui tiennent, classés selon les croisements qu’ils laissent ouverts. Quand vous avez posé vos mots, « Compléter » remplit le reste de la grille sans toucher aux vôtres. Si la grille se bloque, il indique la case en cause et propose des solutions." },
+        words: { q: "Puis-je utiliser mes propres mots ?", a: "Oui. Ajoutez-les un par un dans la page Mots, ou importez un fichier texte : le solveur les propose avec le dictionnaire. Vous pouvez aussi donner un thème (« animaux », « vacances ») pour que MotsFlex place d’abord les mots qui s’y rattachent." },
+        definitions: { q: "MotsFlex propose-t-il des définitions ?", a: "Oui. Pour chaque mot, MotsFlex suggère des définitions : un clic remplit la case, que vous pouvez ensuite réécrire à votre façon. L’aperçu montre la définition à sa taille d’impression." },
+        print: { q: "Comment imprimer une grille ou l’exporter en PDF ?", a: "À la dernière étape, exportez la grille en PDF ou en SVG. MotsFlex génère aussi la page des solutions et l’index des mots. Vous pouvez rassembler plusieurs grilles en livre et tout exporter d’un coup." },
+        size: { q: "Quelles tailles de grille sont possibles ?", a: "De 3 à 50 cases de côté. Trois formats sont proposés à la création : petite (8 × 6), classique (10 × 10) et magazine (13 × 20). Vous pouvez changer le nombre de lignes et de colonnes plus tard." },
+        style: { q: "Peut-on personnaliser l’apparence de la grille ?", a: "Oui. Dans Styles, réglez les polices, l’épaisseur des traits, la couleur des cases définitions, les flèches, la taille des cases, le format de page et les marges, avec l’aperçu sous les yeux." },
+        languages: { q: "Dans quelles langues fonctionne MotsFlex ?", a: "En français, en anglais et en espagnol, pour l’interface comme pour les dictionnaires. Le dictionnaire français compte plus de 450 000 mots et expressions, formes conjuguées et accordées comprises." },
+        storage: { q: "Où sont enregistrées mes grilles ?", a: "Sans compte, dans votre navigateur, sur cet appareil : rien n’est envoyé sur un serveur. Avec un compte, vos grilles sont sauvegardées en ligne et vous les retrouvez partout." },
+        pro: { q: "Peut-on utiliser MotsFlex pour une publication ou en classe ?", a: "Oui. Des autrices, des graphistes et de petites maisons d’édition l’utilisent déjà pour des cahiers de mots fléchés imprimés et diffusés. Le format PDF, les solutions et l’index sont pensés pour l’impression." },
+        crossword: { q: "Quelle différence entre mots fléchés et mots croisés ?", a: "Dans les mots croisés, les définitions sont listées à côté de la grille et repérées par des numéros. Dans les mots fléchés, elles sont écrites dans la grille même, dans des cases dont une flèche indique le sens du mot. MotsFlex est pensé pour les mots fléchés : il gère les cases définitions et les flèches pour vous." },
+        opensource: { q: "MotsFlex est-il open source ?", a: "Oui, sous licence MIT. Le code est sur GitHub : vous pouvez le lire, signaler un bug ou proposer une amélioration." },
+    },
     landing: {
         hero: {
             eyebrow: "Libre, gratuit, sans compte",
@@ -809,6 +829,15 @@ export const lang = {
             source: "Code source sur GitHub",
             beer: "Payer une bière à l’auteur",
         },
+        showcase: {
+            eyebrow: "Réalisé avec MotsFlex",
+            title: "Des grilles composées ici, publiées sur papier.",
+            text: "Autrices, graphistes et petites maisons d’édition utilisent MotsFlex pour composer de vrais cahiers de mots fléchés, imprimés et diffusés.",
+            visit: "Voir la publication",
+            motsflex: { kind: "Fanzine · Bruxelles, 2022", text: "Un cahier de mots fléchés en écriture inclusive, 36 pages tirées à 246 exemplaires. MotsFlex a été écrit pour lui." },
+            matiere: { kind: "Revue de mots fléchés", text: "Le premier numéro d’une revue de grilles écrites avec leurs propres mots et définitions, avec index des mots et solutions." },
+            grille: { kind: "Mots fléchés en ligne", text: "Des mots fléchés modernes et inédits : une grille gratuite chaque semaine, des duels entre joueur·ses et une boutique." },
+        },
         final: {
             title: "Ça va croiser sévère !",
         },
@@ -845,7 +874,7 @@ export const lang = {
         },
         welcome: {
             title: 'Bienvenue dans MotsFlex!',
-            p: 'MotsFlex est un outil OpenSource pour générer des grilles de mots croisés.',
+            p: 'MotsFlex est un outil OpenSource pour générer des grilles de mots fléchés.',
         },
         hero: {
             eyebrow: "Libre, gratuit, sans compte",
@@ -862,7 +891,7 @@ export const lang = {
             check: "Mots inconnus, flèches oubliées, colonnes impossibles : chaque point dit sa cause et ses issues.",
             export: "PDF ou SVG, avec la page de solutions et l’index des mots.",
         },
-        wcid: `MotsFlex est un outil de création de mots croisés.
+        wcid: `MotsFlex est un outil de création de mots fléchés.
         Il vous permet de remplir des grilles sans éfforts,
         et ensuite de les exporter en PDF. Il peut même générer l'index des mots
         et les solutions pour vous.`

@@ -324,6 +324,7 @@ export const lang = {
     stripeHint: "Payment happens at the next step, on Stripe’s secure page.",
   },
   nav: {
+    faq: "FAQ",
     manual: "Manual",
     main: "Main",
     more: "More links",
@@ -747,6 +748,25 @@ export const lang = {
     billingZip: "ZIP Code",
     save: "Save",
   },
+  faq: {
+    title: "MotsFlex frequently asked questions",
+    intro: "Everything you need to know to create, fill and print arrow-word grids with MotsFlex, the free and open-source arrow-word generator.",
+    more: "Question not answered here? The manual covers every step, or write to me on GitHub.",
+    free: { q: "Is MotsFlex really free?", a: "Yes, completely, including the online mode with an account. The local mode, without an account, will always stay free. If the online database becomes too costly to host, I may ask users to chip in, for example with a paid plan for online accounts." },
+    account: { q: "Do I need an account?", a: "No. Click “Continue without an account” and start: everything is saved on this device. An account only lets you find your grids on any device, and work in a group." },
+    howto: { q: "How do I create an arrow-word grid online?", a: "Pick the grid size, then follow the five steps: fill it word by word or from a theme, place the arrows, write the clues, let the check list what is missing, and export to PDF." },
+    autofill: { q: "Can MotsFlex fill the grid automatically?", a: "Yes. For each slot, the solver suggests the words that fit, ranked by the crossings they leave open. Once your own words are placed, “Complete” fills the rest of the grid without touching them. If the grid gets stuck, it shows the cell at fault and suggests ways out." },
+    words: { q: "Can I use my own words?", a: "Yes. Add them one by one on the Words page, or import a text file: the solver suggests them alongside the dictionary. You can also give a theme (“animals”, “holidays”) so MotsFlex places related words first." },
+    definitions: { q: "Does MotsFlex suggest clues?", a: "Yes. For each word, MotsFlex suggests clues: one click fills the cell, and you can then rewrite it your own way. The preview shows the clue at print size." },
+    print: { q: "How do I print a grid or export it to PDF?", a: "At the last step, export the grid to PDF or SVG. MotsFlex also generates the solutions page and the word index. You can gather several grids into a book and export them all at once." },
+    size: { q: "What grid sizes are possible?", a: "From 3 to 50 cells per side. Three formats are offered when you create a grid: small (8 × 6), classic (10 × 10) and magazine (13 × 20). You can change the number of rows and columns later." },
+    style: { q: "Can I customise how the grid looks?", a: "Yes. In Styles, set the fonts, line thickness, clue-cell colour, arrows, cell size, page format and margins, with a live preview." },
+    languages: { q: "Which languages does MotsFlex support?", a: "French, English and Spanish, for both the interface and the dictionaries." },
+    storage: { q: "Where are my grids saved?", a: "Without an account, in your browser on this device: nothing is sent to a server. With an account, your grids are backed up online and available everywhere." },
+    pro: { q: "Can I use MotsFlex for a publication or in class?", a: "Yes. Authors, graphic designers and small publishers already use it for printed arrow-word booklets. The PDF export, solutions and index are designed for print." },
+    crossword: { q: "What is the difference between arrow words and crosswords?", a: "In crosswords, the clues are listed next to the grid and referenced by numbers. In arrow words, they are written inside the grid itself, in cells where an arrow shows the word’s direction. MotsFlex is built for arrow words: it handles clue cells and arrows for you." },
+    opensource: { q: "Is MotsFlex open source?", a: "Yes, under the MIT licence. The code is on GitHub: you can read it, report a bug or suggest an improvement." },
+  },
   landing: {
     hero: {
       eyebrow: "Free, open source, no account",
@@ -832,6 +852,15 @@ export const lang = {
       source: "Source code on GitHub",
       beer: "Buy the author a beer",
     },
+    showcase: {
+      eyebrow: "Made with MotsFlex",
+      title: "Grids composed here, published on paper.",
+      text: "Authors, graphic designers and small publishers use MotsFlex to compose real arrow-word booklets, printed and distributed.",
+      visit: "See the publication",
+      motsflex: { kind: "Fanzine · Brussels, 2022", text: "An arrow-word booklet written in gender-inclusive French, 36 pages printed in 246 copies. MotsFlex was written for it." },
+      matiere: { kind: "Arrow-word magazine", text: "The first issue of a magazine of grids written with their own words and clues, with a word index and solutions." },
+      grille: { kind: "Arrow words online", text: "Modern, original arrow words: a free grid every week, player duels and a shop." },
+    },
     final: {
       title: "Let’s get crossing!",
     },
@@ -868,11 +897,11 @@ export const lang = {
     },
     welcome: {
       title: "Welcome to MotsFlex!",
-      p: "MotsFlex is an open source tool to help you create and print Crosswords",
+      p: "MotsFlex is an open source tool to help you create and print arrow-word puzzles",
     },
     hero: {
       eyebrow: "Free, no account needed",
-      title: "Build your crossword puzzles. The solver tracks every crossing.",
+      title: "Build your arrow-word puzzles. The solver tracks every crossing.",
       subtitle: "MotsFlex suggests words that keep the grid open, tells you where it gets stuck and why, then prints it with your styles, solutions and index included.",
       ctaPrimary: "Create my first grid",
       ctaManual: "Read the manual",
@@ -885,7 +914,7 @@ export const lang = {
       check: "Unknown words, missing arrows, impossible columns: each issue names its cause and its options.",
       export: "PDF or SVG, with the solutions page and the word index.",
     },
-    wcid: `MotsFlex is a Crosswords creation tool. It helps you filling up
+    wcid: `MotsFlex is an arrow-word puzzle creation tool. It helps you filling up
             the grid with words, and then export it as a PDF file. It can even
             generate words index and solution pages for you.`,
     gridfilling: `MotsFlex has a powefull suggestion engine, which helps you filling
@@ -897,7 +926,7 @@ export const lang = {
     checkmode: `Once you are in check mode, MotsFlex will look for errors in your
         grid: incomplete or unknown words, words without a definition,
         etc.`,
-    styling: `You can customize the style of your crossword, by changing the
+    styling: `You can customize the style of your arrow-word grids, by changing the
         colors, fonts, line width etc. Pretty much everything !`,
     printing: `MotsFlex allows you to print your grids as SVG or PDF. It also
         generates a solution page for you, with the grids and the words
@@ -990,9 +1019,9 @@ export const lang = {
     the code
     <a href="https://github.com/Leo-Nicolle/mots-fleches"> here</a>.`,
     why: `
-    It all started with a friend wanting to create crossword puzzles. When I saw her doing it
-    by hand, I started too look on internet for a tool to generate crosswords. I was surprised to see tat
-    there were only paying solutions, or small free tools that would create sparse crosswords or withoout
+    It all started with a friend wanting to create arrow-word puzzles. When I saw her doing it
+    by hand, I started too look on internet for a tool to generate arrow-word puzzles. I was surprised to see tat
+    there were only paying solutions, or small free tools that would create sparse grids or withoout
     printing features etc. Well there were clearly a lack of tool in that field.
     So I started to create MotsFlex, as a suggestions engine at first. A few months later,
     I injured myself doing woodworking. I was stuck at home with a hand in a cast, and I needed

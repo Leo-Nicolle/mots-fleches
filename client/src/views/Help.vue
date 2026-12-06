@@ -4,7 +4,7 @@
       <main class="help">
         <!-- Five steps -->
         <section class="steps" aria-labelledby="five-steps">
-          <h2 id="five-steps">{{ $t("home.fiveSteps") }}</h2>
+          <h1 id="five-steps">{{ $t("home.fiveSteps") }}</h1>
           <div class="step-grid">
             <div v-for="(s, i) in stepList" :key="s" class="step-card">
               <span class="step-num mf-mono">{{ i + 1 }}</span>
@@ -83,6 +83,7 @@
         <footer class="help-footer">
           <span>{{ $t("landing.footer.license") }}</span>
           <a href="https://github.com/Leo-Nicolle/mots-fleches">{{ $t("help.source") }}</a>
+          <router-link to="/faq">{{ $t("nav.faq") }}</router-link>
           <router-link to="/changelog">{{ $t("nav.changelog") }}</router-link>
           <a href="https://www.buymeacoffee.com/nicolleleo">{{ $t("help.support") }}</a>
         </footer>
@@ -164,7 +165,7 @@ onMounted(() => {
   gap: 18px;
 }
 
-.steps h2 {
+.steps h1 {
   margin: 0;
   font-size: 28px;
   font-weight: 800;

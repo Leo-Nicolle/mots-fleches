@@ -21,7 +21,7 @@
   </div>
 
   <!-- Par thème -->
-  <Theme v-if="fillMode === 'theme'" ref="themeRef" :grid="grid" :focus="focus" :dir="dir"
+  <Theme v-if="fillMode === 'theme'" ref="themeRef" :grid="grid" :focus="focus" :dir="dir" :edits="edits"
     @place="emit('update')" @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)"
     @finish-manual="emit('update:fillMode', 'heatmap')" />
 
@@ -169,6 +169,8 @@ const props = defineProps<{
   searchResult: string[];
   loading: boolean;
   progress: GridProgress;
+  /** Grid edit counter from the editor, so the theme panel follows manual edits. */
+  edits: number;
 }>();
 const emit = defineEmits<{
   (event: "update:fillMode", value: "heatmap" | "theme"): void;

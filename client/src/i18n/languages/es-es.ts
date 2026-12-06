@@ -323,6 +323,7 @@ export const lang = {
         confirmationTitle: "Confirmar su elección",
     },
     nav: {
+        faq: "Preguntas frecuentes",
         manual: "Manual",
         main: "Principal",
         more: "Más enlaces",
@@ -726,6 +727,25 @@ export const lang = {
         billingZip: "Código postal",
         save: "Guardar",
     },
+    faq: {
+        title: "Preguntas frecuentes sobre MotsFlex",
+        intro: "Todo lo que necesitas saber para crear, rellenar e imprimir autodefinidos con MotsFlex, el generador de autodefinidos gratuito y libre.",
+        more: "¿Tu pregunta no está aquí? El manual detalla cada paso, o escríbeme en GitHub.",
+        free: { q: "¿MotsFlex es realmente gratuito?", a: "Sí, por completo, incluido el modo en línea con cuenta. El modo local, sin cuenta, seguirá siendo siempre gratuito. Si la base de datos en línea llega a ser demasiado costosa de alojar, podría pedir a los usuarios que participen en los gastos, por ejemplo con una oferta de pago para las cuentas en línea." },
+        account: { q: "¿Hace falta crear una cuenta?", a: "No. Haz clic en «Continuar sin cuenta» y empieza: todo se guarda en este dispositivo. Una cuenta solo sirve para encontrar tus autodefinidos en cualquier dispositivo y trabajar en grupo." },
+        howto: { q: "¿Cómo crear un autodefinido en línea?", a: "Elige el tamaño de la cuadrícula y sigue los cinco pasos: rellénala palabra a palabra o a partir de un tema, coloca las flechas, escribe las definiciones, deja que la revisión señale lo que falta y exporta a PDF." },
+        autofill: { q: "¿Puede MotsFlex rellenar la cuadrícula automáticamente?", a: "Sí. En cada hueco, el solucionador propone las palabras que caben, ordenadas según los cruces que dejan abiertos. Cuando has colocado tus palabras, «Completar» rellena el resto sin tocar las tuyas. Si la cuadrícula se bloquea, indica la casilla culpable y propone salidas." },
+        words: { q: "¿Puedo usar mis propias palabras?", a: "Sí. Añádelas una a una en la página Palabras, o importa un archivo de texto: el solucionador las propone junto al diccionario. También puedes dar un tema («animales», «vacaciones») para que MotsFlex coloque primero las palabras relacionadas." },
+        definitions: { q: "¿MotsFlex propone definiciones?", a: "Sí. Para cada palabra, MotsFlex sugiere definiciones: un clic rellena la casilla, que luego puedes reescribir a tu manera. La vista previa muestra la definición a tamaño de impresión." },
+        print: { q: "¿Cómo imprimir un autodefinido o exportarlo a PDF?", a: "En el último paso, exporta la cuadrícula a PDF o SVG. MotsFlex también genera la página de soluciones y el índice de palabras. Puedes reunir varios autodefinidos en un libro y exportarlos todos a la vez." },
+        size: { q: "¿Qué tamaños de cuadrícula son posibles?", a: "De 3 a 50 casillas por lado. Al crear un autodefinido se proponen tres formatos: pequeño (8 × 6), clásico (10 × 10) y revista (13 × 20). Puedes cambiar el número de filas y columnas más tarde." },
+        style: { q: "¿Se puede personalizar el aspecto de la cuadrícula?", a: "Sí. En Estilos, ajusta las fuentes, el grosor de las líneas, el color de las casillas de definición, las flechas, el tamaño de las casillas, el formato de página y los márgenes, con la vista previa a la vista." },
+        languages: { q: "¿En qué idiomas funciona MotsFlex?", a: "En francés, inglés y español, tanto la interfaz como los diccionarios." },
+        storage: { q: "¿Dónde se guardan mis autodefinidos?", a: "Sin cuenta, en tu navegador, en este dispositivo: no se envía nada a un servidor. Con una cuenta, tus autodefinidos se guardan en línea y los encuentras en todas partes." },
+        pro: { q: "¿Puedo usar MotsFlex para una publicación o en clase?", a: "Sí. Autoras, diseñadoras gráficas y pequeñas editoriales ya lo usan para cuadernos de autodefinidos impresos y distribuidos. La exportación a PDF, las soluciones y el índice están pensados para la impresión." },
+        crossword: { q: "¿Qué diferencia hay entre autodefinidos y crucigramas clásicos?", a: "En los crucigramas clásicos, las definiciones aparecen junto a la cuadrícula, con números. En los autodefinidos, se escriben dentro de la cuadrícula, en casillas donde una flecha indica la dirección de la palabra. MotsFlex está pensado para autodefinidos: gestiona las casillas de definición y las flechas por ti." },
+        opensource: { q: "¿MotsFlex es de código abierto?", a: "Sí, con licencia MIT. El código está en GitHub: puedes leerlo, informar de un error o proponer una mejora." },
+    },
     landing: {
         hero: {
             eyebrow: "Libre, gratis, sin cuenta",
@@ -811,6 +831,15 @@ export const lang = {
             source: "Código fuente en GitHub",
             beer: "Invitar una cerveza al autor",
         },
+        showcase: {
+            eyebrow: "Hecho con MotsFlex",
+            title: "Autodefinidos compuestos aquí, publicados en papel.",
+            text: "Autoras, diseñadoras gráficas y pequeñas editoriales usan MotsFlex para componer cuadernos de autodefinidos reales, impresos y distribuidos.",
+            visit: "Ver la publicación",
+            motsflex: { kind: "Fanzine · Bruselas, 2022", text: "Un cuaderno de autodefinidos en francés inclusivo, 36 páginas con una tirada de 246 ejemplares. MotsFlex se escribió para él." },
+            matiere: { kind: "Revista de autodefinidos", text: "El primer número de una revista de autodefinidos escritos con sus propias palabras y definiciones, con índice de palabras y soluciones." },
+            grille: { kind: "Autodefinidos en línea", text: "Autodefinidos modernos e inéditos: un autodefinido gratis cada semana, duelos entre jugadores y una tienda." },
+        },
         final: {
             title: "¡Esto va a cruzarse fuerte!",
         },
@@ -847,11 +876,11 @@ export const lang = {
         },
         welcome: {
             title: 'Bienvenido a MotsFlex!',
-            p: 'MotsFlex es una herramienta de código abierto para ayudarte a crear e imprimir crucigramas',
+            p: 'MotsFlex es una herramienta de código abierto para ayudarte a crear e imprimir autodefinidos',
         },
         hero: {
             eyebrow: "Libre, gratuito, sin cuenta",
-            title: "Compón tus palabras cruzadas. El solucionador sigue cada cruce.",
+            title: "Compón tus autodefinidos. El solucionador sigue cada cruce.",
             subtitle: "MotsFlex propone las palabras que dejan la cuadrícula abierta, te dice dónde se bloquea y por qué, y luego la imprime con tus estilos, soluciones e índice incluidos.",
             ctaPrimary: "Crear mi primera cuadrícula",
             ctaManual: "Leer el manual",
@@ -864,7 +893,7 @@ export const lang = {
             check: "Palabras desconocidas, flechas olvidadas, columnas imposibles: cada punto dice su causa y sus opciones.",
             export: "PDF o SVG, con la página de soluciones y el índice de palabras.",
         },
-        wcid: `MotsFlex es una herramienta de creación de crucigramas. 
+        wcid: `MotsFlex es una herramienta de creación de autodefinidos. 
         Te ayuda a llenar la cuadrícula con palabras y luego exportarla como un archivo PDF.
         Incluso puede generar índices de palabras y páginas de soluciones para usted.`,
         gridfilling: `MotsFlex  tiene un potente motor de sugerencias, que te ayuda a llenar
@@ -875,7 +904,7 @@ export const lang = {
         checkmode: `Una vez que esté en modo de verificación, MotsFlex buscará errores en su
         cuadrícula: palabras incompletas o desconocidas, palabras sin definición,
         etc.`,
-        styling: `Puede personalizar el estilo de su crucigrama, cambiando los colores,
+        styling: `Puede personalizar el estilo de sus autodefinidos, cambiando los colores,
         fuentes, ancho de línea, etc. ¡Casi todo!`,
         printing: `MotsFlex le permite imprimir sus cuadrículas como SVG o PDF. También
         genera una página de solución para usted, con las cuadrículas y el índice
@@ -961,9 +990,9 @@ export const lang = {
         about: `Mots flex es un proyecto de código abierto (licencia MIT). Puedes encontrar
         el código <a href="https://github.com/Leo-Nicolle/mots-fleches"> aquí </a>.`,
         why: `
-        Todo comenzó con una amiga que quería crear crucigramas. Cuando la vi haciendo eso
-        a mano, comencé a buscar en Internet una herramienta para generar crucigramas. Me sorprendió ver que
-        solo había soluciones de pago, o pequeñas herramientas gratuitas que crearían crucigramas dispersos o sin
+        Todo comenzó con una amiga que quería crear autodefinidos. Cuando la vi haciendo eso
+        a mano, comencé a buscar en Internet una herramienta para generar autodefinidos. Me sorprendió ver que
+        solo había soluciones de pago, o pequeñas herramientas gratuitas que crearían cuadrículas dispersas o sin
         funciones de impresión, etc. Bueno, claramente faltaban herramientas en ese campo.
         Así que comencé a crear MotsFlex, como un motor de sugerencias al principio. Unos meses después,
         Me lastimé haciendo carpintería. Estuve atrapado en casa con una mano enyesada, y necesitaba

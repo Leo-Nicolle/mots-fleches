@@ -64,7 +64,7 @@ const emit = defineEmits<{
 const presets = [
   { key: "small", cols: 8, rows: 6 },
   { key: "classic", cols: 10, rows: 10 },
-  { key: "magazine", cols: 13, rows: 9 },
+  { key: "magazine", cols: 13, rows: 20 },
 ];
 const rows = ref(10);
 const cols = ref(10);

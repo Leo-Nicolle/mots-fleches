@@ -240,6 +240,28 @@
           </div>
         </section>
 
+        <!-- Showcase: publications made with MotsFlex -->
+        <section class="l-sec l-sec--white" aria-labelledby="showcase-title">
+          <div class="l-wrap l-showcase">
+            <div class="l-copy l-copy--wide">
+              <span class="l-eyebrow">{{ $t("landing.showcase.eyebrow") }}</span>
+              <h2 id="showcase-title">{{ $t("landing.showcase.title") }}</h2>
+              <p>{{ $t("landing.showcase.text") }}</p>
+            </div>
+            <ul class="l-pubs">
+              <li v-for="p in publications" :key="p.k" class="l-card l-pub">
+                <img v-if="p.cover" class="l-pub__cover" :src="p.cover" :alt="p.title" loading="lazy" />
+                <span class="l-pub__kind">{{ $t(`landing.showcase.${p.k}.kind`) }}</span>
+                <h3 class="l-pub__title">{{ p.title }}</h3>
+                <span class="l-pub__by">{{ p.by }}</span>
+                <p class="l-pub__text">{{ $t(`landing.showcase.${p.k}.text`) }}</p>
+                <a class="l-pub__link" :href="p.href" target="_blank" rel="noopener">{{ $t("landing.showcase.visit") }}
+                  <span aria-hidden="true">↗</span></a>
+              </li>
+            </ul>
+          </div>
+        </section>
+
         <!-- Final CTA -->
         <section class="l-final">
           <div class="l-wrap l-final__inner">
@@ -258,6 +280,7 @@
             <span>{{ $t("landing.footer.license") }}</span>
             <span class="l-footer__spacer"></span>
             <router-link to="/help">{{ $t("nav.manual") }}</router-link>
+            <router-link to="/faq">{{ $t("nav.faq") }}</router-link>
             <router-link to="/changelog">{{ $t("nav.changelog") }}</router-link>
             <a href="https://github.com/Leo-Nicolle/mots-fleches">GitHub</a>
           </div>
@@ -282,6 +305,33 @@ type DemoCell = {
   down?: boolean;
   lock?: boolean;
 };
+
+/**
+ * Published work composed with MotsFlex. Titles and names are proper nouns,
+ * so they live here rather than in i18n. `cover` is optional: drop an image
+ * in public/showcase/ (with the publisher's permission) and reference it.
+ */
+type Publication = { k: string; title: string; by: string; href: string; cover?: string };
+const publications: Publication[] = [
+  {
+    k: "motsflex",
+    title: "Les Mots Flex",
+    by: "Chloé Horta",
+    href: "https://typo-inclusive.net/fontsinuse/les-mots-flex/",
+  },
+  {
+    k: "matiere",
+    title: "Matière Grise 1",
+    by: "Matière Grasse",
+    href: "https://www.matieregrasse.fr/shop/matieregrise1",
+  },
+  {
+    k: "grille",
+    title: "On s’en grille une ?",
+    by: "Athéna Sol",
+    href: "https://www.onsengrilleune.fr/",
+  },
+];
 
 const COLS = 8;
 const ROWS = 6;
@@ -1403,7 +1453,84 @@ const stepList = ["fill", "arrows", "definitions", "check", "export"] as const;
   color: var(--mf-paper);
 }
 
+/* ---------- Showcase ---------- */
+.l-showcase {
+  padding-top: 96px;
+  padding-bottom: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.l-pubs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 20px;
+}
+
+.l-pub {
+  gap: 8px;
+  padding: 26px;
+}
+
+.l-pub__cover {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 8px;
+}
+
+.l-pub__kind {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--mf-primary);
+}
+
+.l-pub__title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -.02em;
+}
+
+.l-pub__by {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--mf-ink-2);
+}
+
+.l-pub__text {
+  margin: 4px 0 0;
+  flex: 1;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--mf-ink-2);
+}
+
+.l-pub__link {
+  margin-top: 8px;
+  font-weight: 600;
+  color: var(--mf-magenta-strong);
+  text-decoration: none;
+}
+
+.l-pub__link:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
+  .l-showcase {
+    padding-top: 64px;
+    padding-bottom: 64px;
+  }
+
   .l-demo__gridbox {
     width: 294px;
     height: 221px;

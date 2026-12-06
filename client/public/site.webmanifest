@@ -1,7 +1,7 @@
 {
   "name": "MotsFlex — Générateur de mots fléchés",
   "short_name": "MotsFlex",
-  "description": "Générateur de mots fléchés et de mots croisés en ligne : remplissage automatique, édition des définitions, export PDF et SVG.",
+  "description": "Générateur de mots fléchés en ligne : remplissage automatique, édition des définitions, export PDF et SVG.",
   "lang": "fr",
   "start_url": "/",
   "display": "standalone",

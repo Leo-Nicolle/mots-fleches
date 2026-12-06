@@ -242,6 +242,8 @@ const props = defineProps<{
   grid: Grid;
   focus: Cell;
   dir: Direction;
+  /** Grid edit counter from the editor: bumps on every edit, ours included. */
+  edits: number;
 }>();
 const emit = defineEmits<{
   (event: "place"): void;
@@ -467,7 +469,7 @@ function onCandKeydown(evt: KeyboardEvent) {
 
 /** A fix from the solver was applied: save, then ask for the next placement. */
 function onUnblocked() {
-  emit("place");
+  emitPlace();
   skipped.value = [];
   requestNext();
 }
@@ -479,6 +481,34 @@ watch(
   (n) => {
     if (candidateIndex.value >= n) candidateIndex.value = 0;
     if (themeStep.value === "suggestions" && !placing.value) previewActive();
+  }
+);
+
+/**
+ * Our own placements reach the editor as a grid update, which bumps `edits`
+ * once each: count them so the watcher below only reacts to manual edits.
+ */
+let ownEdits = 0;
+function emitPlace() {
+  ownEdits++;
+  emit("place");
+}
+
+// A manual edit in the grid changes what fits: ask for the next placement
+// again, once typing settles. Not while a placement or the solver is running.
+let editTimer: ReturnType<typeof setTimeout> | undefined;
+watch(
+  () => props.edits,
+  (now, before) => {
+    const delta = now - before;
+    const external = delta - ownEdits;
+    ownEdits = Math.max(0, ownEdits - delta);
+    if (external <= 0) return;
+    clearTimeout(editTimer);
+    editTimer = setTimeout(() => {
+      if (placing.value || deepening.value) return;
+      requestNext();
+    }, 200);
   }
 );
 
@@ -530,7 +560,7 @@ function onPlaceResult(result: PlaceResult) {
   pending.value = null;
   if (result.status === "solved" && p) {
     commitWord(p.word, p.start, p.direction, false);
-    emit("place");
+    emitPlace();
     skipped.value = [];
     requestNext();
     return;
@@ -575,7 +605,7 @@ function undo() {
     props.grid.setText({ x, y }, prev);
     props.grid.getCell({ x, y })[wall] = wasWall;
   }
-  emit("place");
+  emitPlace();
   requestNext();
 }
 
@@ -624,7 +654,7 @@ function accept() {
     commitWord(p.word, { x: p.cells[0].x, y: p.cells[0].y }, p.direction, false);
   }
   clearPreview();
-  emit("place");
+  emitPlace();
   deepenBest.value = null;
   requestNext();
 }
@@ -634,7 +664,7 @@ function acceptOne() {
   if (!p) return;
   commitWord(p.word, { x: p.cells[0].x, y: p.cells[0].y }, p.direction, false);
   clearPreview();
-  emit("place");
+  emitPlace();
   requestNext();
 }
 
@@ -648,6 +678,7 @@ onMounted(() => {
   requestNext();
 });
 onBeforeUnmount(() => {
+  clearTimeout(editTimer);
   workerController.off("next-result", onNextResult);
   workerController.off("place-result", onPlaceResult);
   workerController.off("deepen-solution", onDeepenSolution);

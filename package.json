@@ -22,7 +22,7 @@
     "build:server": "turbo run build --filter=motsflex-api",
     "build:dashboard": "cd dashboard && npm run build",
     "dev:dashboard": "cd dashboard && npm run dev",
-    "predeploy:client": "npm run build:client",
+    "predeploy:client": "npm run build:client && npm run prerender",
     "deploy:client": "node scripts/deploy.mjs -w",
     "deploy:server": "node scripts/deploy.mjs -s",
     "deploy:config": "node scripts/deploy.mjs -c",
