@@ -59,3 +59,21 @@ export type {
   ApplyPlacementOptions,
   ApplyPlacementResult,
 } from './constructor'
+export {
+  themeConstruct,
+  packThemeWords,
+  buildShape,
+  firstDeadRun,
+  arrowsAssignable,
+  emptyBoard,
+  PatternCounter,
+} from './theme-pack'
+export type {
+  Board,
+  ThemePlacement,
+  PackOptions,
+  PackResult,
+  ShapeOptions,
+  ConstructOptions,
+  ConstructResult,
+} from './theme-pack'
