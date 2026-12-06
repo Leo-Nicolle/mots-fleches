@@ -32,8 +32,25 @@ server/api/src/routes/plausible.ts
 server/api/src/middleware/admin.ts
 server/api/src/services/grid-progress.ts
 nlu/target/
+# UD treebanks used to train the tagger and derive the morphology maps
+# (download commands in .agents/notes/rust-pos-tagger.md).
+nlu/data/
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 
-# Trained UPOS model (rebuild it locally; see nlu/)
-client/public/fr-upos.bin
+# Backup written by `build-definitions.mjs --write-zip` / `build-morphology.mjs`.
+client/public/*.zip.bak
+
+# Trained UPOS models: ~8.9 MB each, rebuild them locally (see nlu/). The 71 KB
+# kernel (`upos.wasm`) is committed — it is the same for every language.
+client/public/*-upos.bin
+nlu/*-upos.bin
+
+# Downloaded clue/definition sources (large, rebuild by re-running the URLs in
+# .agents/notes/clue-sources.md). Not committed.
+/sources/
+
+# LLM clue passes (scripts/generate-clues.mjs; the curation pass uses the same
+# shape): the generation cache, its reports and the generated lines are all
+# regenerable and huge. See .agents/notes/clue-generation.md.
+/.cache/
