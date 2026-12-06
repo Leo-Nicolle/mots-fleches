@@ -36,6 +36,16 @@ function lionWolfVectors(): ThemeVectors {
   return { dim, words, index, matrix };
 }
 
+/** Only the 2-letter word AB is on-theme (relevance 1). */
+function abThemeVectors(): ThemeVectors {
+  const words = ["AB", "LION", "CHAT", "BIRD", "WOLF"];
+  const index = new Map(words.map((w, i) => [w, i]));
+  const dim = 2;
+  const matrix = new Int8Array(words.length * dim);
+  matrix[0 * dim + 0] = 127; // AB = [127, 0]
+  return { dim, words, index, matrix };
+}
+
 /** Vectors where every word is as relevant as the query word THEME. */
 function everyWordOnTheme(words: string[]): ThemeVectors {
   const all = ["THEME", ...words];
@@ -99,13 +109,14 @@ describe("nextPlacement (step API)", () => {
     expect(res.stuck).toBe(true);
   });
 
-  it("returns the most-constrained slot (MRV) with ranked candidates", () => {
+  it("recommends the most constrained among equal-length slots (MRV + degree)", () => {
     const grid = bridgeGrid();
     const dict = new DictionaryIndex(WORDS);
     const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
 
     expect(res.hasDeadEnd).toBe(false);
-    // The vertical bridge is the most constrained (2 domains after AC-3,
+    // All three slots are length 3, so the longest-first tie falls through to
+    // MRV: the vertical bridge is the most constrained (2 domains after AC-3,
     // highest degree), so it is recommended first.
     expect(res.slot).not.toBeNull();
     expect(res.slot!.direction).toBe("vertical");
@@ -124,7 +135,8 @@ describe("nextPlacement (step API)", () => {
     const dict = new DictionaryIndex(WORDS);
     const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50, [2]);
 
-    // Bridge is skipped → top horizontal (domain 4) is chosen over bottom (6).
+    // Bridge is skipped → top horizontal (domain 4) is chosen over bottom (6);
+    // both are length 3, so the longest-first tie falls through to MRV.
     expect(res.slot!.id).toBe(0);
     expect(res.slot!.direction).toBe("horizontal");
   });
@@ -157,21 +169,31 @@ describe("nextPlacement (step API)", () => {
     expect(res.hasDeadEnd).toBe(false);
   });
 
-  it("prefers a slot that hosts a theme word over plain MRV", () => {
-    // One 2-letter slot (domain 3) and one 4-letter slot (domain 4). MRV would
-    // pick the 2-letter slot, but the theme word LION only fits the 4-letter
-    // slot, so that must be recommended first.
+  it("prefers the longest slot first when no theme is set", () => {
+    // One 2-letter slot (domain 3) and one 4-letter slot (domain 4). Plain MRV
+    // would pick the 2-letter slot; longest-first picks the 4-letter slot and
+    // defers the short filler.
     const grid = new Grid(1, 7);
     grid.cells[0][2].definition = true;
     const dict = new DictionaryIndex(["AB", "AC", "AD", "LION", "CHAT", "BIRD", "WOLF"]);
 
-    // Sanity: without a theme, MRV picks the 2-letter slot.
-    const plain = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
-    expect(plain.slot!.length).toBe(2);
-
-    const res = nextPlacement(dict, lionVectors(), "lion", JSON.stringify(grid.serialize()), 50);
+    const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
     expect(res.slot!.length).toBe(4);
-    expect(res.candidates[0].word).toBe("LION");
+    expect(res.slot!.direction).toBe("horizontal");
+    expect(res.themeExhausted).toBe(false);
+  });
+
+  it("prefers a theme-hosting slot over a longer non-theme slot", () => {
+    // AB is on-theme and fits the 2-letter slot, while LION/CHAT/BIRD/WOLF fit
+    // the longer 4-letter slot but are off-theme. Theme relevance outranks
+    // length, so the short theme slot must be recommended first.
+    const grid = new Grid(1, 7);
+    grid.cells[0][2].definition = true;
+    const dict = new DictionaryIndex(["AB", "AC", "AD", "LION", "CHAT", "BIRD", "WOLF"]);
+
+    const res = nextPlacement(dict, abThemeVectors(), "ab", JSON.stringify(grid.serialize()), 50);
+    expect(res.slot!.length).toBe(2);
+    expect(res.candidates[0].word).toBe("AB");
     expect(res.candidates[0].relevance).toBeGreaterThan(0);
     expect(res.themeExhausted).toBe(false);
   });
