@@ -10,6 +10,7 @@ import {
   type ThemeVectors,
 } from "../utils/theme";
 import { analyzeHand, resetHand } from "../utils/hand";
+import { themeVocabulary, constructTheme } from "../utils/theme-construct";
 
 // Bump this token to force a new hashed chunk filename (evicts clients that
 // immutable-cached this worker before the COEP headers were fixed).
@@ -63,6 +64,13 @@ onmessage = function (e) {
       type: "next-result",
       data: nextPlacement(dict, vectors, theme ?? "", grid, topN ?? 50, skipped ?? []),
     });
+  }
+  if (type === "vocab") {
+    const { theme, rows, cols, n } = JSON.parse(data);
+    postMessage({ type: "vocab-result", data: themeVocabulary(dict, vectors, theme, rows, cols, n ?? 40) });
+  }
+  if (type === "construct") {
+    postMessage({ type: "construct-result", data: constructTheme(dict, vectors, JSON.parse(data)) });
   }
   if (type === "deepen") {
     const { grid, theme, topN, budget } = JSON.parse(data);

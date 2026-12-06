@@ -19,6 +19,11 @@ import type {
   DeepenResult,
 } from "./utils/theme";
 import type { HandAnalysis } from "./utils/hand";
+import type {
+  VocabularyWord,
+  ConstructThemeRequest,
+  ConstructThemeResult,
+} from "./utils/theme-construct";
 
 export type Events = {
   "run-result": CellProba[][];
@@ -39,6 +44,8 @@ export type Events = {
   "deepen-progress": DeepenProgress;
   "deepen-solution": DeepenSolution;
   "deepen-result": DeepenResult;
+  "vocab-result": [VocabularyWord[]];
+  "construct-result": ConstructThemeResult;
 };
 
 class WorkerController extends EventEmitter<Events> {
@@ -287,6 +294,20 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
+  /** The theme's vocabulary for a `rows × cols` grid (near-duplicates removed). */
+  themeVocabulary(theme: string, rows: number, cols: number, n = 40) {
+    this.loadingPromise.then(() => {
+      this._postMessage("vocab", JSON.stringify({ theme, rows, cols, n }), this.themeWorkerId);
+    });
+  }
+
+  /** Build a grid around the picked theme words (pack → shape → proven fillable). */
+  constructTheme(request: ConstructThemeRequest) {
+    this.loadingPromise.then(() => {
+      this._postMessage("construct", JSON.stringify(request), this.themeWorkerId);
+    });
+  }
+
   /**
    * Prove whether the grid can be filled at all — the deep, complete-search
    * answer, split across the worker pool (`solver-completeness.md` phases 5-6).
@@ -449,6 +470,12 @@ class WorkerController extends EventEmitter<Events> {
     }
     if (type === "deepen-result") {
       this.emit("deepen-result", data);
+    }
+    if (type === "vocab-result") {
+      this.emit("vocab-result", data);
+    }
+    if (type === "construct-result") {
+      this.emit("construct-result", data);
     }
     const queue = this.queues[workerId];
     const job = queue.shift();

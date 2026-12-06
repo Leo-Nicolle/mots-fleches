@@ -70,7 +70,54 @@
 
     <!-- ── 2. Suggestions ───────────────────────────────────────────────── -->
     <template v-else-if="themeStep === 'suggestions'">
-      <p v-if="loading" class="step-empty">{{ $t("theme.checking") }}</p>
+      <!-- Empty grid: pick theme words, the grid is drawn around them. -->
+      <template v-if="constructMode">
+        <section class="theme-build" :aria-label="$t('theme.build.title')">
+          <h3 class="theme-build-title">{{ $t("theme.build.title") }}</h3>
+          <p class="step-note">{{ $t("theme.build.intro", { n: capacity }) }}</p>
+          <p v-if="vocabLoading" class="step-empty">{{ $t("theme.checking") }}</p>
+          <p v-else-if="!vocabulary.length" class="step-empty">{{ $t("theme.noResults") }}</p>
+          <div v-else class="theme-build-chips" role="group" :aria-label="$t('theme.build.pick')">
+            <button
+              v-for="v in vocabulary"
+              :key="v.word"
+              type="button"
+              class="theme-build-chip"
+              :class="{ picked: picks.includes(v.word), placed: placedSet.has(v.word) }"
+              :aria-pressed="picks.includes(v.word)"
+              @click="togglePick(v.word)"
+            >
+              <span v-if="picks.includes(v.word)" class="theme-build-rank">{{ picks.indexOf(v.word) + 1 }}</span>
+              {{ displayWord(v.word) }}
+            </button>
+          </div>
+          <p class="theme-build-count">{{ $t("theme.build.count", { n: picks.length, k: capacity }, picks.length) }}</p>
+        </section>
+
+        <template v-if="buildResult">
+          <p v-if="buildResult.status === 'solved'" class="theme-build-summary" role="status">
+            {{ $t("theme.build.placed", { n: buildResult.themeWords.length }, buildResult.themeWords.length) }}
+            <template v-if="buildResult.picksDropped.length">
+              · {{ $t("theme.build.dropped", { words: buildResult.picksDropped.map(displayWord).join(", ") }) }}
+            </template>
+          </p>
+          <p v-else class="theme-deadend" role="alert">{{ $t("theme.build.failed") }}</p>
+        </template>
+
+        <div class="theme-spacer"></div>
+        <div class="theme-actions">
+          <button type="button" class="mf-btn mf-btn--primary theme-cta" :disabled="building || vocabLoading" @click="build">
+            <n-spin v-if="building" :size="14" />
+            {{ buildResult?.status === "solved" ? $t("theme.build.again") : $t("theme.build.cta") }}
+          </button>
+          <button v-if="buildResult?.status === 'solved'" type="button" class="mf-btn" :disabled="building" @click="keepBuild">
+            {{ $t("theme.build.keep") }}
+          </button>
+        </div>
+        <button type="button" class="link-btn theme-build-manual" @click="leaveConstruct">{{ $t("theme.build.manual") }}</button>
+      </template>
+
+      <p v-else-if="loading" class="step-empty">{{ $t("theme.checking") }}</p>
 
       <!-- Nothing from the previous list while the next one is computed. -->
       <template v-else>
@@ -237,6 +284,7 @@ import type {
   DeepenResult,
   ThemeHeat,
 } from "../../worker/utils/theme";
+import type { VocabularyWord, ConstructThemeResult } from "../../worker/utils/theme-construct";
 
 const props = defineProps<{
   grid: Grid;
@@ -320,7 +368,11 @@ const activeCandidate = computed<StepCandidate | null>(
 
 /** Words of the theme already fully written in the grid. */
 const placedThemeWords = computed(() => {
-  const wanted = new Set(themeWords.value.map((w) => w.toUpperCase()));
+  // The theme's own words, plus every word a build placed (locked).
+  const wanted = new Set([
+    ...themeWords.value.map((w) => w.toUpperCase()),
+    ...placementLog.value.filter((p) => p.locked).map((p) => p.word.toUpperCase()),
+  ]);
   if (!wanted.size) return [] as string[];
   const found = new Set<string>();
   for (const dir of (["horizontal", "vertical"] as Direction[])) {
@@ -376,7 +428,8 @@ const examples = computed(() => {
   if (themeStep.value !== "theme") return [] as string[];
   // Reuse the theme words that the solver kept in the recommended slot, when available.
   const placed = new Set(placedThemeWords.value);
-  const words = candidates.value.map((c) => c.word).filter((w) => !placed.has(w.toUpperCase()));
+  const source = gridIsEmpty.value ? vocabulary.value : candidates.value;
+  const words = source.map((c) => c.word).filter((w) => !placed.has(w.toUpperCase()));
   return words.slice(0, 7);
 });
 const offThemeWords = computed(() =>
@@ -399,7 +452,10 @@ function isDone(key: ThemeStep): boolean {
 
 function go(key: ThemeStep) {
   themeStep.value = key;
-  if (key === "suggestions") requestNext();
+  if (key === "suggestions" && (constructMode.value || gridIsEmpty.value)) {
+    constructMode.value = true;
+    requestVocabulary();
+  } else if (key === "suggestions") requestNext();
   else if (key === "theme") clearPreview();
   else if (key === "complete" && !deepening.value) clearPreview();
 }
@@ -411,16 +467,31 @@ function addWord() {
   if (themeWords.value.some((x) => x.toUpperCase() === w.toUpperCase())) return;
   themeWords.value.push(w);
   postEvent("theme-autocomplete");
-  requestNext();
+  refreshSuggestions();
 }
 function removeWord(w: string) {
   themeWords.value = themeWords.value.filter((x) => x !== w);
-  requestNext();
+  refreshSuggestions();
+}
+
+/**
+ * An empty grid will be built around the theme: fetch its vocabulary (fast)
+ * rather than the slot analysis, which would queue ahead of it in the worker.
+ */
+function refreshSuggestions() {
+  if (gridIsEmpty.value) requestVocabulary();
+  else requestNext();
 }
 
 function seeSuggestions() {
   if (!themeWords.value.length) return;
   themeStep.value = "suggestions";
+  // An empty grid is drawn around the chosen words; otherwise fill its shape.
+  if (gridIsEmpty.value || constructMode.value) {
+    constructMode.value = true;
+    requestVocabulary();
+    return;
+  }
   requestNext();
 }
 
@@ -609,6 +680,97 @@ function undo() {
   requestNext();
 }
 
+// ── Construire autour du thème (empty grid) ──────────────────────────────
+/**
+ * On an empty grid the user picks theme words and the grid is drawn around
+ * them (`worker/utils/theme-construct.ts`): the Definition pattern follows the
+ * words, and the worker proves the rest can be filled.
+ */
+const constructMode = ref(false);
+const vocabulary = ref<VocabularyWord[]>([]);
+const vocabLoading = ref(false);
+const picks = ref<string[]>([]);
+const building = ref(false);
+const buildResult = ref<ConstructThemeResult | null>(null);
+let buildSeed = 1;
+
+const gridIsEmpty = computed(() => props.grid.cells.every((row) => row.every((c) => c.definition || !c.text)));
+/** How many theme words a grid this size holds, roughly (~6 % of its cells). */
+const capacity = computed(() => Math.max(3, Math.round((props.grid.rows * props.grid.cols) / 16)));
+const placedSet = computed(() => new Set(buildResult.value?.themeWords.map((p) => p.word) ?? []));
+
+let vocabularyKey = "";
+function requestVocabulary() {
+  const key = `${theme.value}|${props.grid.rows}x${props.grid.cols}`;
+  if (key === vocabularyKey && (vocabLoading.value || vocabulary.value.length)) return;
+  vocabularyKey = key;
+  vocabLoading.value = true;
+  workerController.themeVocabulary(theme.value, props.grid.rows, props.grid.cols, 40);
+}
+
+function onVocabResult(words: VocabularyWord[]) {
+  vocabLoading.value = false;
+  vocabulary.value = words;
+  // Keep the picks that still belong to the (possibly broadened) theme.
+  const known = new Set(words.map((w) => w.word));
+  picks.value = picks.value.filter((w) => known.has(w));
+}
+
+function togglePick(word: string) {
+  picks.value = picks.value.includes(word) ? picks.value.filter((w) => w !== word) : [...picks.value, word];
+}
+
+function build() {
+  if (building.value) return;
+  building.value = true;
+  postEvent("theme-construct");
+  workerController.constructTheme({
+    rows: props.grid.rows,
+    cols: props.grid.cols,
+    theme: theme.value,
+    picks: picks.value,
+    seed: buildSeed++,
+  });
+}
+
+function onConstructResult(result: ConstructThemeResult) {
+  building.value = false;
+  buildResult.value = result;
+  if (result.status !== "solved") return;
+  if (result.rows !== props.grid.rows || result.cols !== props.grid.cols) return;
+  // Redraw the whole grid: the Definition pattern follows the theme words.
+  clearPreview();
+  emit("recommend", []);
+  props.grid.cells.forEach((row, y) =>
+    row.forEach((cell, x) => {
+      props.grid.setDefinition({ x, y }, result.definitions[y][x]);
+      cell.spaceH = false;
+      cell.spaceV = false;
+    })
+  );
+  placementLog.value = [];
+  for (const p of result.themeWords) commitWord(p.word, { x: p.x, y: p.y }, p.direction, true);
+  emitPlace();
+  // The worker's proof of fillability is the first completion on offer.
+  deepenResult.value = null;
+  deepenBest.value = { placements: result.fill, quality: 0 };
+  previewBest();
+}
+
+/** Keep the built grid: its theme words stay locked, the rest is offered as a completion. */
+function keepBuild() {
+  constructMode.value = false;
+  themeStep.value = "complete";
+  previewBest();
+}
+
+/** Back to placing theme words one at a time in the current shape. */
+function leaveConstruct() {
+  constructMode.value = false;
+  clearPreview();
+  requestNext();
+}
+
 // ── Compléter (whole-grid deepen solver) ─────────────────────────────────
 function startDeepen() {
   if (deepening.value) return;
@@ -674,6 +836,8 @@ onMounted(() => {
   workerController.on("deepen-solution", onDeepenSolution);
   workerController.on("deepen-progress", onDeepenProgress);
   workerController.on("deepen-result", onDeepenResult);
+  workerController.on("vocab-result", onVocabResult);
+  workerController.on("construct-result", onConstructResult);
   // Initial analysis so the constraint heatmap shows even before a theme is entered.
   requestNext();
 });
@@ -684,6 +848,8 @@ onBeforeUnmount(() => {
   workerController.off("deepen-solution", onDeepenSolution);
   workerController.off("deepen-progress", onDeepenProgress);
   workerController.off("deepen-result", onDeepenResult);
+  workerController.off("vocab-result", onVocabResult);
+  workerController.off("construct-result", onConstructResult);
 });
 
 /** "Compléter le reste" from FillStep: land on Compléter and run the solver. */
@@ -1109,6 +1275,79 @@ defineExpose({ startCompletion });
 .theme-done p b {
   font-family: var(--mf-font-mono);
   font-weight: 600;
+}
+
+/* Construire autour du thème */
+.theme-build {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theme-build-title {
+  margin: 0;
+  font-size: 15px;
+}
+
+.theme-build-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.theme-build-chip {
+  font: inherit;
+  cursor: pointer;
+  font-family: var(--mf-font-mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 4px 9px;
+  border-radius: 14px;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line);
+  color: var(--mf-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.theme-build-chip:hover {
+  border-color: var(--mf-magenta-strong);
+}
+
+.theme-build-chip.picked {
+  background: var(--mf-magenta-soft);
+  border-color: var(--mf-magenta-strong);
+  color: var(--mf-magenta-strong);
+  font-weight: 600;
+}
+
+.theme-build-chip.placed:not(.picked) {
+  border-style: dashed;
+  border-color: var(--mf-magenta-strong);
+}
+
+.theme-build-rank {
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--mf-magenta-strong);
+  color: #fff;
+  font-size: 10.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.theme-build-count,
+.theme-build-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.theme-build-manual {
+  align-self: flex-start;
 }
 
 .theme-placed-chips {

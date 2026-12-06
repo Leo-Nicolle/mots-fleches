@@ -105,7 +105,10 @@ function inside(b: Board, x: number, y: number): boolean {
 /** Memoised "how many dictionary words match this pattern". */
 export class PatternCounter {
   private cache = new Map<string, number>();
-  constructor(private dict: DictionaryIndex) {}
+  private dict: DictionaryIndex;
+  constructor(dict: DictionaryIndex) {
+    this.dict = dict;
+  }
   count(pattern: string): number {
     let n = this.cache.get(pattern);
     if (n === undefined) {

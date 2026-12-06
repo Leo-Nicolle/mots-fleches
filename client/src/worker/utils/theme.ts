@@ -336,7 +336,7 @@ export function resolveTheme(
  */
 const REDUNDANCY_PENALTY = 1;
 
-function buildPriority(
+export function buildPriority(
   vectors: ThemeVectors | null,
   theme: string | null,
   topN: number,

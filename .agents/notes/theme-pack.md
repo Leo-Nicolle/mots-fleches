@@ -60,3 +60,39 @@ suggestions (stem-deduplicated), sliced to the pool size.
 `npx vite-node auto-fill/bench/theme-pack.ts` (env: `SIZES`, `KS`, `SEEDS`,
 `BUDGET`, `THEMES`, `VERBOSE`, `FAILS`). Use `npm test` in `auto-fill`, not
 bare `npx vitest` (resolves a stale v0.29 that fails every suite).
+
+## Clue cells that feed nothing
+
+A clue cell feeds a word only if a 2+ run starts right of it or below it.
+Mandatory clue cells are marked with `keep` on the Definition cell (staircase,
+theme-word closures). `buildShape` turns a non-mandatory idle clue cell back
+into a letter **only when both merged runs stay ≤ `maxLen` and match a word**.
+Uncutting unconditionally regressed solve rate to 94 % and made 5× more shape
+attempts. Packing also penalises closures on the last row/column. Result: ~0.35 idle clue cells per
+13×13 grid (mostly the staircase cell on the bottom row, which is mandatory).
+
+## Client integration (Theme sidebar, "Par thème")
+
+- Worker: `client/src/worker/utils/theme-construct.ts`. `themeVocabulary`
+  (embedding rank → dictionary words that fit → `dedupeNear`), `buildPool`
+  (picks first, then near-duplicate-free top-up, sliced to `poolSize`),
+  `constructTheme` → `{ definitions, themeWords, fill, picksPlaced,
+  picksDropped }`. Messages `vocab` / `construct` on the theme worker.
+- Near-duplicates: shared prefix ≥ max(4, shorter − 1); ≤ 3 letters: plural
+  only. Catches CUISINE/CUISINES/CUISINIERE, MER/MERS, JARDIN/JARDINIER; false
+  positive accepted: CHAT/CHATON.
+- `Theme.vue`: on an **empty** grid the Suggestions step becomes "Construire
+  la grille autour du thème": vocabulary chips (numbered in pick order), build
+  (redraws Definition cells, writes theme words as locked placements, previews
+  the proven fill as the Compléter "best"), "Une autre grille" (new seed),
+  "Garder cette grille" → Compléter, where "Accepter" applies the fill.
+  Non-empty grids keep the old slot-by-slot flow.
+- Worker queue gotcha: jobs are serialized per worker, so a slow `next`
+  (slot analysis) delays `vocab` by seconds. On an empty grid, adding a theme
+  word asks for the vocabulary instead (`refreshSuggestions`).
+- Measured in the app: build 0.5–1.0 s (10×10, 20×13), vocabulary ready when
+  the user opens Suggestions.
+- Testing alongside other agents: run a private dev server with `hmr: false`
+  and `watch.ignored: ["**/*"]`, and restart it after each edit (no watch =
+  stale modules). Also `npm run build` in `auto-fill` before the client sees
+  new exports, plus `--force` once to drop Vite's pre-bundled copy.
