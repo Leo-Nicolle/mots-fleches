@@ -32,7 +32,9 @@ import { BitSet, popcountAnd } from "./bitset";
 /**
  * Mutable construction state. A cell is a Definition (`def`), a Letter cell
  * with a known letter (`txt`), a Letter cell that must stay a Letter cell
- * (`keep`), or free (none of those: may still become either).
+ * (`keep`), or free (none of those: may still become either). On a Definition
+ * cell, `keep` means it is mandatory (staircase, or closing a theme word) and
+ * must not be removed.
  */
 export interface Board {
   rows: number;
@@ -40,7 +42,7 @@ export interface Board {
   def: Uint8Array;
   /** Letter or "" — index y * cols + x. */
   txt: string[];
-  /** 1 = must stay a Letter cell (staircase neighbours, theme letters). */
+  /** 1 = must stay as it is: a Letter cell (staircase neighbours, theme letters) or a mandatory Definition. */
   keep: Uint8Array;
 }
 
@@ -64,14 +66,14 @@ export function emptyBoard(rows: number, cols: number): Board {
   // cells between them are Letter cells, and so are the cells just below /
   // right of those (otherwise they would be one-letter islands).
   for (let x = 0; x < cols; x++) {
-    if (x % 2 === 0) b.def[x] = 1;
+    if (x % 2 === 0) b.def[x] = b.keep[x] = 1;
     else {
       b.keep[x] = 1;
       if (rows > 1) b.keep[cols + x] = 1;
     }
   }
   for (let y = 0; y < rows; y++) {
-    if (y % 2 === 0) b.def[y * cols] = 1;
+    if (y % 2 === 0) b.def[y * cols] = b.keep[y * cols] = 1;
     else {
       b.keep[y * cols] = 1;
       if (cols > 1) b.keep[y * cols + 1] = 1;
@@ -238,7 +240,8 @@ function applyMove(b: Board, m: Move): void {
     b.txt[i] = m.p.word[k];
     b.keep[i] = 1;
   });
-  for (const i of m.newDefs) b.def[i] = 1;
+  // The clue cells closing a theme word are as fixed as the word itself.
+  for (const i of m.newDefs) b.def[i] = b.keep[i] = 1;
 }
 
 /** After applying `m` to `b`, is every letter segment it touched still alive? */
@@ -314,8 +317,17 @@ export function packThemeWords(
         for (let x = 0; x < b.cols; x++) {
           const m = planMove(b, word, x, y, dir);
           if (!m) continue;
+          // A clue on the last row/column can barely feed a word: it would
+          // mostly sit there unused.
+          const edgeDefs = m.newDefs.filter(
+            (i) => i % b.cols === b.cols - 1 || Math.floor(i / b.cols) === b.rows - 1
+          ).length;
           const score =
-            crossWeight * m.crossings - contactPenalty * m.contacts - 0.5 * m.newDefs.length + rng();
+            crossWeight * m.crossings -
+            contactPenalty * m.contacts -
+            0.5 * m.newDefs.length -
+            1.5 * edgeDefs +
+            rng();
           moves.push({ m, score });
         }
       }
@@ -373,6 +385,24 @@ function runsOf(b: Board): RunInfo[] {
     }
   }
   return runs;
+}
+
+/**
+ * Clue cells that can feed no word: no run of ≥ 2 letters starts right of
+ * them or below them (the only cells a clue's arrows can reach).
+ */
+export function idleClues(b: Board, runs: RunInfo[]): number[] {
+  const starts = new Set<number>();
+  for (const r of runs) if (r.cells.length >= 2) starts.add(r.cells[0]);
+  const out: number[] = [];
+  for (let i = 0; i < b.def.length; i++) {
+    if (!b.def[i]) continue;
+    const x = i % b.cols;
+    const feedsRight = x + 1 < b.cols && starts.has(i + 1);
+    const feedsDown = i + b.cols < b.def.length && starts.has(i + b.cols);
+    if (!feedsRight && !feedsDown) out.push(i);
+  }
+  return out;
 }
 
 /** Every Letter cell belongs to a run of ≥ 2 letters. */
@@ -548,7 +578,7 @@ export function buildShape(
   const total = b.rows * b.cols;
   const cuttable = (i: number) => !b.def[i] && !b.txt[i] && !b.keep[i];
 
-  for (let iter = 0; iter < total; iter++) {
+  for (let iter = 0; iter < 2 * total; iter++) {
     const runs = runsOf(b);
     const defs = b.def.reduce((a, v) => a + v, 0);
     const bad = runs.filter(
@@ -558,6 +588,25 @@ export function buildShape(
     );
     if (bad.length === 0 && defs / total >= density) {
       if (covered(b, runs) && arrowsAssignable(b, runs)) {
+        // A clue cell that feeds no word is wasted: turn it back into a
+        // Letter cell (for good, so it is never cut again) and re-validate.
+        // Only when both merged runs stay legal, so it never costs a reshape.
+        let pruned = false;
+        for (const i of idleClues(b, runs)) {
+          if (b.keep[i]) continue;
+          b.def[i] = 0;
+          const x = i % b.cols;
+          const y = Math.floor(i / b.cols);
+          const ok = (["horizontal", "vertical"] as Direction[]).every((dir) => {
+            const piece = pieceFrom(b, x, y, dir, () => false);
+            return piece.length < 2 || (piece.length <= maxLen && pc.count(piece.pattern) > 0);
+          });
+          if (ok) {
+            b.keep[i] = 1;
+            pruned = true;
+          } else b.def[i] = 1;
+        }
+        if (pruned) continue;
         if (!propagate) return b;
         const dead = firstDeadRun(dict, b);
         if (!dead) return b;
