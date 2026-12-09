@@ -67,6 +67,7 @@ export {
   arrowsAssignable,
   cluesAssignable,
   wallClues,
+  lettersConnected,
   clueFeeds,
   inflections,
   emptyBoard,
@@ -85,3 +86,5 @@ export type {
 } from './theme-pack'
 export { gridQuality, gridScore, algebraicConnectivity, GRID_SCORE_WEIGHTS } from './grid-quality'
 export type { GridQuality } from './grid-quality'
+export { gridLayout } from './grid-layout'
+export type { GridLayout } from './grid-layout'

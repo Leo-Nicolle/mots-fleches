@@ -9,6 +9,8 @@ import { readFileSync } from "node:fs";
 import { DictionaryIndex } from "../src/dictionary-index";
 import { themeConstruct } from "../src/theme-pack";
 import { gridQuality } from "../src/grid-quality";
+import { gridLayout } from "../src/grid-layout";
+import type { GridLayout } from "../src/grid-layout";
 import type { GridQuality } from "../src/grid-quality";
 import type { GridCell } from "../src/ac3-solver";
 import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
@@ -61,6 +63,7 @@ for (const g of grids) {
 const longest = Math.max(...grids.flatMap((g) => gridLongest(g)));
 for (const [size, qs] of bySize) row(`users ${size}`, qs);
 const profiles: string[] = [];
+const layouts: [string, GridCell[][][]][] = [["users", grids]];
 profiles.push(profile("users", grids));
 row("users all", [...bySize.values()].flat(), `   longest word ${longest}`);
 
@@ -126,7 +129,42 @@ for (const size of bySize.keys()) {
   }
   all.push(...qs);
   profiles.push(profile(`ours ${size}`, built));
+  layouts.push([`ours ${size}`, built]);
   row(`ours  ${size}`, qs, `   solved ${qs.length}/${themes.length * seeds}, theme words ${(themeN / Math.max(1, qs.length)).toFixed(1)}, longest ${longestOurs}`);
 }
 row("ours  all", all);
 for (const p of profiles) console.log(p);
+
+const lkeys: [keyof GridLayout, string, number][] = [
+  ["touchingShare", "touch%", 100],
+  ["clarkEvans", "R", 1],
+  ["blockCV", "blockCV", 1],
+  ["largestOpenSquare", "openSq", 1],
+  ["islands", "islands", 1],
+  ["components", "comps", 1],
+  ["cutWords", "cutW", 1],
+  ["bridges", "bridges", 1],
+  ["seamCrossings", "seamX", 1],
+  ["seamShare", "seam%", 100],
+  ["seamConductance", "seamφ", 1],
+];
+console.log(`\n${"layout".padEnd(16)} ${"n".padStart(3)} ` + lkeys.map(([, h]) => h.padStart(8)).join(" "));
+for (const [label, gs] of layouts) {
+  const ls = gs.map(gridLayout);
+  const worst = Math.min(...ls.map((l) => l.seamConductance));
+  console.log(
+    `${label.padEnd(16)} ${String(ls.length).padStart(3)} ` +
+      lkeys.map(([k, , sc]) => ((ls.reduce((a, l) => a + (l[k] as number), 0) / Math.max(1, ls.length)) * sc).toFixed(sc === 100 ? 0 : 2).padStart(8)).join(" ") +
+      `   worst seamφ ${worst.toFixed(2)}`
+  );
+}
+if (process.env.SHOW_SEAM) {
+  for (const [label, gs] of [layouts[0], layouts[1]]) {
+    const ls = gs.map(gridLayout);
+    const k = ls.reduce((b, l, i) => (l.seamConductance < ls[b].seamConductance ? i : b), 0);
+    const side = new Set(ls[k].seamCells);
+    const g = gs[k];
+    console.log(`\n${label}: weakest seam — ${ls[k].seamCrossings} crossings hold ${ls[k].seamWords} words (lowercase)`);
+    console.log(g.map((r, y) => r.map((c, x) => (c.definition ? "■" : side.has(y * r.length + x) ? c.text.toLowerCase() : c.text)).join(" ")).join("\n"));
+  }
+}

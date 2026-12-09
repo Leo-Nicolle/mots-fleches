@@ -103,3 +103,29 @@ Same sizes (10×13, 9×9, 11×15), 6 themes × 2 seeds.
 - So "short words are bad" is not how published grids are judged; the
   short-word penalty should not be pushed further. Long showcase words on
   the top-left lines are the visible signature.
+
+## Layout: spacing and connectivity (2026-12-09)
+
+`src/grid-layout.ts` (`gridLayout`), reported by `bench/reference-grids.ts`.
+Spacing counts clue cells off the row-0 / column-0 staircase.
+
+| | touching | Clark–Evans R | 3×3 block CV | open square | islands | cut words | bridges | seam crossings | seam φ (worst) |
+|---|---|---|---|---|---|---|---|---|---|
+| users (11) | 21 % | 1.29 | 0.55 | 3.1 | 1.00 | 2.1 | 2.5 | 6.9 | 0.09 (0.03) |
+| ours 10×13, before | 6 % | 1.28 | 0.73 | 3.6 | **1.08** | 1.4 | 1.5 | 4.8 | 0.07 (0.00) |
+| ours 10×13 | 4 % | 1.29 | 0.73 | 3.8 | 1.00 | 0.8 | 1.0 | 6.0 | 0.08 (0.06) |
+| ours 9×9 | 12 % | 1.21 | 0.57 | 3.3 | 1.00 | 0.8 | 0.6 | 7.3 | 0.17 (0.08) |
+| ours 11×15 | 8 % | 1.37 | 0.55 | 3.3 | 1.00 | 1.6 | 1.6 | 6.3 | 0.07 (0.03) |
+
+- **Islands were a real bug**: 1 grid in 12 at 10×13 was two separate grids.
+  Now a hard rule (`lettersConnected` in packing moves, cuts and the final
+  check); 0 audit failures, 100 % solved, ~10–30 % slower median.
+- **Spacing** is as even as the user grids (R ≈ 1.2–1.4: spread out, not
+  clustered; same open squares). Ours rarely put clue cells side by side
+  (4–12 % vs 21 %) because of the touching penalty — stricter than needed.
+  Region-to-region evenness (block CV) is a little worse at 10×13.
+- **Connectivity**: ours have fewer cut words and bridges than the user
+  grids, and seams of similar strength. The weakest user grid (VOYAGEAMES)
+  hangs its bottom third on 2 crossings.
+- Full-length top-left anchors improve the seams further (10×13: 0.12 vs
+  0.08, cut words 0.5).

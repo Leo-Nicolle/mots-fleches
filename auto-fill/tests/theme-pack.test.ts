@@ -9,6 +9,7 @@ import {
   arrowsAssignable,
   cluesAssignable,
   wallClues,
+  lettersConnected,
   inflections,
   themeConstruct,
   PatternCounter,
@@ -138,6 +139,15 @@ describe('wallClues / cluesAssignable', () => {
   })
 })
 
+describe('lettersConnected', () => {
+  it('rejects a board split in two by a line of clue cells', () => {
+    const b = emptyBoard(5, 5)
+    expect(lettersConnected(b)).toBe(true)
+    for (let x = 0; x < 5; x++) b.def[at(b, x, 2)] = 1
+    expect(lettersConnected(b)).toBe(false)
+  })
+})
+
 describe('inflections', () => {
   it('offers plural, singular and suffix feminines found in the dictionary', () => {
     const dict = new DictionaryIndex(['PIRATE', 'PIRATES', 'PIRATEE', 'CHEVAL', 'CHEVAUX', 'BOULANGER', 'BOULANGERE', 'RHUM', 'RHUME'])
@@ -208,5 +218,6 @@ describe('buildShape + themeConstruct', () => {
     }))
     expect(wallClues(b)).toEqual([])
     expect(cluesAssignable(b, runsInfo(b))).toBe(true)
+    expect(lettersConnected(b)).toBe(true)
   })
 })

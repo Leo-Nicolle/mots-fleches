@@ -11,7 +11,7 @@
  *   SIZES=9x9,13x13 KS=4,8,12 SEEDS=5 BUDGET=3000 npx vite-node auto-fill/bench/theme-pack.ts
  */
 import { DictionaryIndex } from "../src/dictionary-index";
-import { themeConstruct, fillFail, shapeFail, cluesAssignable, wallClues } from "../src/theme-pack";
+import { themeConstruct, fillFail, shapeFail, cluesAssignable, wallClues, lettersConnected } from "../src/theme-pack";
 import { buildRuns } from "../src/slots";
 import type { GridCell } from "../src/ac3-solver";
 import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
@@ -55,6 +55,7 @@ function audit(cells: GridCell[][], dictSet: Set<string>) {
     keep: new Uint8Array(rows * cols),
   };
   const rr = buildRuns(cells).map((r) => ({ dir: r.direction, cells: r.cells.map(({ x, y }) => y * cols + x), pattern: r.pattern }));
+  if (!lettersConnected(board)) errors.push("islands");
   const walls = wallClues(board).length;
   if (walls > 0) errors.push(`walls ${walls}`);
   if (!cluesAssignable(board, rr)) errors.push("clues");

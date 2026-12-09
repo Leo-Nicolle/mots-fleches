@@ -49,12 +49,13 @@ export interface GridQuality {
   cornerDown: number;
 }
 
-interface Word {
+export interface Word {
   cells: number[];
   horizontal: boolean;
 }
 
-function wordsOf(cells: GridCell[][]): Word[] {
+/** Words (runs of ≥ 2 letters) as row-major cell indices, across first. */
+export function wordsOf(cells: GridCell[][]): Word[] {
   const rows = cells.length;
   const cols = cells[0]?.length ?? 0;
   const out: Word[] = [];
@@ -78,9 +79,15 @@ function wordsOf(cells: GridCell[][]): Word[] {
   return out;
 }
 
-/** Eigenvalues of a symmetric matrix (cyclic Jacobi). Fine up to a few hundred nodes. */
-function symmetricEigenvalues(a: Float64Array, n: number): number[] {
+/**
+ * Eigen-decomposition of a symmetric n×n matrix (cyclic Jacobi), ascending.
+ * `vectors[k]` is the unit eigenvector of `values[k]`. Fine up to a few
+ * hundred nodes.
+ */
+export function symmetricEigen(a: Float64Array, n: number): { values: number[]; vectors: Float64Array[] } {
   const m = Float64Array.from(a);
+  const v = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) v[i * n + i] = 1;
   for (let sweep = 0; sweep < 60; sweep++) {
     let off = 0;
     for (let p = 0; p < n; p++) for (let q = p + 1; q < n; q++) off += m[p * n + q] ** 2;
@@ -105,31 +112,45 @@ function symmetricEigenvalues(a: Float64Array, n: number): number[] {
           m[p * n + k] = c * apk - s * aqk;
           m[q * n + k] = s * apk + c * aqk;
         }
+        for (let k = 0; k < n; k++) {
+          const vkp = v[k * n + p];
+          const vkq = v[k * n + q];
+          v[k * n + p] = c * vkp - s * vkq;
+          v[k * n + q] = s * vkp + c * vkq;
+        }
       }
     }
   }
-  const out: number[] = [];
-  for (let i = 0; i < n; i++) out.push(m[i * n + i]);
-  return out.sort((x, y) => x - y);
+  const order = Array.from({ length: n }, (_, i) => i).sort((x, y) => m[x * n + x] - m[y * n + y]);
+  return {
+    values: order.map((i) => m[i * n + i]),
+    vectors: order.map((i) => Float64Array.from({ length: n }, (_, k) => v[k * n + i])),
+  };
 }
 
-/** λ₂ of the normalised Laplacian I − D^-½ A D^-½ (0 when disconnected). */
-export function algebraicConnectivity(n: number, edges: [number, number][]): number {
-  if (n < 2) return 0;
+/** The normalised Laplacian I − D^-½ A D^-½ of a graph, and its degrees. */
+export function normalizedLaplacian(n: number, edges: [number, number][]): { l: Float64Array; deg: Float64Array } {
   const deg = new Float64Array(n);
   for (const [u, v] of edges) {
     deg[u]++;
     deg[v]++;
   }
-  if (deg.some((d) => d === 0)) return 0;
   const l = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) l[i * n + i] = 1;
+  for (let i = 0; i < n; i++) if (deg[i] > 0) l[i * n + i] = 1;
   for (const [u, v] of edges) {
     const w = 1 / Math.sqrt(deg[u] * deg[v]);
     l[u * n + v] -= w;
     l[v * n + u] -= w;
   }
-  return Math.max(0, symmetricEigenvalues(l, n)[1]);
+  return { l, deg };
+}
+
+/** λ₂ of the normalised Laplacian I − D^-½ A D^-½ (0 when disconnected). */
+export function algebraicConnectivity(n: number, edges: [number, number][]): number {
+  if (n < 2) return 0;
+  const { l, deg } = normalizedLaplacian(n, edges);
+  if (deg.some((d) => d === 0)) return 0;
+  return Math.max(0, symmetricEigen(l, n).values[1]);
 }
 
 export function gridQuality(cells: GridCell[][]): GridQuality {

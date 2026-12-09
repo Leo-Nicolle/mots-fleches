@@ -324,6 +324,7 @@ function applyMove(b: Board, m: Move): void {
 function moveAlive(b: Board, pc: PatternCounter, m: Move): boolean {
   // Its clue cells must each define a word, and leave every clue cell nearby
   // able to define one (free cells may still become letters), with no 2×2 block.
+  if (m.newDefs.length > 0 && !lettersConnected(b)) return false;
   for (const i of m.newDefs) {
     if (inDefBlock(b, i)) return false;
     for (const j of defsAround(b, i, 2)) if (clueFeeds(b, j) === 0) return false;
@@ -623,10 +624,49 @@ export function planCut(b: Board, pc: PatternCounter, i: number, maxLen: number)
     // The removal must not leave another clue cell (or the new one) useless.
     if (ok && clueFeeds(b, i) === 0) ok = false;
     if (ok) for (const j of defsAround(b, i, 3)) if (clueFeeds(b, j) === 0) ok = false;
+    if (ok && !lettersConnected(b)) ok = false;
     for (const j of removes) b.def[j] = 1;
-  }
+  } else if (ok && !lettersConnected(b)) ok = false;
   b.def[i] = 0;
   return ok ? removes : null;
+}
+
+/**
+ * Do the letter cells (free cells count as letters) form one piece? A grid
+ * split into islands is invalid; it also hides itself well, since each island
+ * can be valid on its own.
+ */
+export function lettersConnected(b: Board): boolean {
+  const n = b.rows * b.cols;
+  let start = -1;
+  let letters = 0;
+  for (let i = 0; i < n; i++) {
+    if (b.def[i]) continue;
+    letters++;
+    if (start < 0) start = i;
+  }
+  if (letters === 0) return true;
+  const seen = new Uint8Array(n);
+  const stack = [start];
+  seen[start] = 1;
+  let reached = 1;
+  while (stack.length) {
+    const i = stack.pop()!;
+    const x = i % b.cols;
+    const y = Math.floor(i / b.cols);
+    const visit = (j: number) => {
+      if (!seen[j] && !b.def[j]) {
+        seen[j] = 1;
+        reached++;
+        stack.push(j);
+      }
+    };
+    if (x > 0) visit(i - 1);
+    if (x + 1 < b.cols) visit(i + 1);
+    if (y > 0) visit(i - b.cols);
+    if (y + 1 < b.rows) visit(i + b.cols);
+  }
+  return reached === letters;
 }
 
 /**
@@ -940,6 +980,7 @@ export function buildShape(
         }
         if (pruned) continue;
         if (wallClues(b).length > 0) return fail("wall");
+        if (!lettersConnected(b)) return fail("islands");
         if (!cluesAssignable(b, runs)) return fail("clues");
         if (!propagate) return b;
         const dead = firstDeadRun(dict, b);
