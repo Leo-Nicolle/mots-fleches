@@ -26,6 +26,7 @@ import type { DictionaryIndex } from "./dictionary-index";
 import type { Direction, GridCell } from "./ac3-solver";
 import { buildRawSlots } from "./slots";
 import { BitSet, hasOverlap } from "./bitset";
+import { gridQuality, gridScore } from "./grid-quality";
 
 // ─── Board ───────────────────────────────────────────────────────────────
 
@@ -95,6 +96,35 @@ export function inflections(dict: DictionaryIndex, word: string, max = 6): strin
     if (out.length >= max) break;
   }
   return out;
+}
+
+/** Long runs reserved before packing; lengths, 0 = none. */
+export interface Anchors {
+  /** Across and down runs ending in the bottom-right corner. */
+  corner?: number;
+  /** Across run on row 1 and down run on column 1, from the top-left. */
+  topLeft?: number;
+}
+
+/**
+ * {@link emptyBoard} with anchor runs whose cells can never become clue cells:
+ * the shaper must build around them, so the grid gets long words there.
+ * French grids are easiest to finish from the bottom-right corner, where
+ * words end (E, S, R, T…).
+ */
+export function anchoredBoard(rows: number, cols: number, anchors: Anchors = {}): Board {
+  const b = emptyBoard(rows, cols);
+  const corner = Math.min(anchors.corner ?? 0, cols - 2, rows - 2);
+  for (let k = 0; k < corner; k++) {
+    b.keep[(rows - 1) * cols + cols - 1 - k] = 1;
+    b.keep[(rows - 1 - k) * cols + cols - 1] = 1;
+  }
+  const topLeft = Math.min(anchors.topLeft ?? 0, cols - 1, rows - 1);
+  for (let k = 1; k <= topLeft; k++) {
+    b.keep[cols + k] = 1;
+    b.keep[k * cols + 1] = 1;
+  }
+  return b;
 }
 
 export function emptyBoard(rows: number, cols: number): Board {
@@ -342,6 +372,7 @@ export interface PackOptions {
   variants?: (word: string) => string[];
   /** Score penalty of placing an inflection instead of the word. Default 1.5. */
   variantPenalty?: number;
+
 }
 
 export interface PackResult {
@@ -374,6 +405,7 @@ export function packThemeWords(
   let letters = b.txt.filter(Boolean).length;
 
   const variantPenalty = options.variantPenalty ?? 1.5;
+
   const written = new Set<string>();
   for (const word of words) {
     if (placed.length >= maxWords || letters / total >= maxCoverage) {
@@ -744,7 +776,24 @@ export interface ShapeOptions {
   propagate?: boolean;
   /** Called with the cells of the runs it could not fix when shaping gives up. */
   onStuck?: (cells: number[]) => void;
+  /** Weights of the cut score (grid quality). See {@link CutWeights}. */
+  weights?: Partial<CutWeights>;
 }
+
+/**
+ * How a cut is scored, i.e. what grid the shaper aims for. Measured with
+ * `bench/grid-quality.ts`.
+ */
+export interface CutWeights {
+  /**
+   * Score of a 2-letter piece, relative to a 4–7 letter one (1). Negative: a
+   * cut that leaves one must beat every alternative by a margin. 0.15 → −1
+   * took 2-letter words from 20 % to 14 % of theme grids, at no cost.
+   */
+  two: number;
+}
+
+export const DEFAULT_CUT_WEIGHTS: CutWeights = { two: -1 };
 
 /** Run lengths the shape aims for: short-to-medium words fill easily. */
 function lengthWeight(len: number): number {
@@ -838,6 +887,8 @@ export function firstDeadRun(dict: DictionaryIndex, b: Board, maxSteps = 4000): 
  * Bench-only instrumentation (`bench/theme-pack.ts` reads and resets them).
  */
 export const shapeFail: Record<string, number> = {};
+/** Bench-only: why the shaper cut each clue cell it added (`long`, `dead`, `propagate`, `density`). */
+export const cutReasons: Record<string, number> = {};
 export const fillFail: Record<string, number> = {};
 const fail = (why: string): null => {
   shapeFail[why] = (shapeFail[why] ?? 0) + 1;
@@ -855,9 +906,11 @@ export function buildShape(
   const maxLen = options.maxLen ?? Math.min(9, Math.max(b.rows, b.cols));
   const density = options.density ?? 0;
   const propagate = options.propagate ?? true;
+  const w: CutWeights = { ...DEFAULT_CUT_WEIGHTS, ...options.weights };
   const total = b.rows * b.cols;
   const cuttable = (i: number) => !b.def[i] && !b.txt[i] && !b.keep[i];
 
+  let cutReason = "";
   for (let iter = 0; iter < 2 * total; iter++) {
     const runs = runsOf(b);
     const defs = b.def.reduce((a, v) => a + v, 0);
@@ -896,9 +949,11 @@ export function buildShape(
         const near = new Set(dead.cells);
         for (const r of runs) if (r.cells.some((i) => near.has(i))) bad.push(r);
         bad.push(dead);
+        cutReason = "propagate";
       }
     }
     // Candidate cuts: free cells of bad runs, else of any run ≥ 4.
+    if (!cutReason) cutReason = bad.some((r) => r.cells.length > maxLen) ? "long" : bad.length ? "dead" : "density";
     const pool = bad.length > 0 ? bad : runs.filter((r) => r.cells.length >= 4);
     const cands = new Set<number>();
     for (const r of pool) for (const i of r.cells) if (cuttable(i)) cands.add(i);
@@ -914,7 +969,7 @@ export function buildShape(
     // taken once nothing ranked below it can beat it.
     const ranked: { i: number; s: number }[] = [];
     for (const i of cands) {
-      const sc = scoreCut(b, pc, i, maxLen);
+      const sc = scoreCut(b, pc, i, maxLen, [], w);
       if (sc !== -Infinity) ranked.push({ i, s: sc + rng() * 1.5 });
     }
     ranked.sort((p, q) => q.s - p.s);
@@ -929,9 +984,9 @@ export function buildShape(
         best = c.i;
         break;
       }
-      const full = scoreCut(b, pc, c.i, maxLen, removes);
+      const full = scoreCut(b, pc, c.i, maxLen, removes, w);
       if (full === -Infinity) continue;
-      const s = c.s + (full - scoreCut(b, pc, c.i, maxLen));
+      const s = c.s + (full - scoreCut(b, pc, c.i, maxLen, [], w));
       if (!move || s > move.s) move = { i: c.i, s, removes };
     }
     if (best < 0 && move) {
@@ -943,6 +998,8 @@ export function buildShape(
       return fail(bad.length > 0 ? "no-legal-cut-bad" : "no-legal-cut-density");
     }
     b.def[best] = 1;
+    cutReasons[cutReason] = (cutReasons[cutReason] ?? 0) + 1;
+    cutReason = "";
     for (const j of bestRemoves) {
       b.def[j] = 0;
       b.keep[j] = 1; // moved for good: never cut again
@@ -956,7 +1013,14 @@ export function buildShape(
  * legal (no uncovered cell, no dead pattern), short-to-medium lengths and
  * well-supported patterns score higher.
  */
-function scoreCut(b: Board, pc: PatternCounter, i: number, maxLen: number, removes: number[] = []): number {
+function scoreCut(
+  b: Board,
+  pc: PatternCounter,
+  i: number,
+  maxLen: number,
+  removes: number[] = [],
+  w: CutWeights = DEFAULT_CUT_WEIGHTS
+): number {
   const x = i % b.cols;
   const y = Math.floor(i / b.cols);
   // Scored with the moved clue cells already removed. The clue rules
@@ -995,7 +1059,8 @@ function scoreCut(b: Board, pc: PatternCounter, i: number, maxLen: number, remov
       }
       // Length preference dominates; support only breaks near-ties (dividing
       // it by length would make 2-letter pieces win every time).
-      score += 2 * lengthWeight(Math.min(piece.length, maxLen + 1)) + 0.1 * Math.min(Math.log2(1 + n), 10);
+      const lw = piece.length === 2 ? w.two : lengthWeight(Math.min(piece.length, maxLen + 1));
+      score += 2 * lw + 0.1 * Math.min(Math.log2(1 + n), 10);
       if (piece.length > maxLen) score -= 0.5;
     } else {
       score += 2 * lengthWeight(piece.length);
@@ -1048,15 +1113,17 @@ export function bestCut(
   pc: PatternCounter,
   cells: Iterable<number>,
   rng: () => number,
-  maxLen: number
+  maxLen: number,
+  weights: Partial<CutWeights> = {}
 ): number {
+  const w: CutWeights = { ...DEFAULT_CUT_WEIGHTS, ...weights };
   let best = -1;
   let bestScore = -Infinity;
   for (const i of cells) {
     if (b.def[i] || b.txt[i] || b.keep[i]) continue;
     const removes = planCut(b, pc, i, maxLen);
     if (!removes) continue;
-    const s = scoreCut(b, pc, i, maxLen, removes);
+    const s = scoreCut(b, pc, i, maxLen, removes, w);
     if (s === -Infinity) continue;
     const noisy = s + rng() * 1.5;
     if (noisy > bestScore) {
@@ -1095,6 +1162,19 @@ export interface ConstructOptions {
   pack?: PackOptions;
   shape?: ShapeOptions;
   priority?: Map<string, number>;
+  /**
+   * Long runs reserved before packing (see {@link anchoredBoard}). Default: a
+   * corner pair of min(6, 60 % of the short side), no top-left pair (it cost
+   * theme words).
+   */
+  anchors?: Anchors;
+  /**
+   * Keep building other grids until this much time has passed, and return the
+   * best by {@link gridScore}. Default 0: the first grid found.
+   */
+  qualityMs?: number;
+  /** Most grids compared when `qualityMs` > 0. Default 8. */
+  maxCandidates?: number;
 }
 
 export interface ConstructResult {
@@ -1105,7 +1185,19 @@ export interface ConstructResult {
   dropped: string[];
   cells: GridCell[][] | null;
   fill: Placement[];
-  stats: { packMs: number; packed: number; repairs: number; shapeAttempts: number; fillAttempts: number; fillNodes: number; ms: number };
+  stats: {
+    packMs: number;
+    packed: number;
+    repairs: number;
+    shapeAttempts: number;
+    fillAttempts: number;
+    fillNodes: number;
+    ms: number;
+    /** Complete grids built and compared (best kept). */
+    candidates?: number;
+    /** {@link gridScore} of the grid returned. */
+    score?: number;
+  };
 }
 
 /**
@@ -1121,6 +1213,50 @@ export function themeConstruct(
   cols: number,
   words: string[],
   options: ConstructOptions = {}
+): ConstructResult {
+  const t0 = performance.now();
+  const budgetMs = options.budgetMs ?? 3000;
+  const qualityMs = options.qualityMs ?? 0;
+  const maxCandidates = options.maxCandidates ?? 8;
+  let best: ConstructResult | null = null;
+  let last: ConstructResult | null = null;
+  let firstMs = 0;
+  let candidates = 0;
+  for (;;) {
+    const elapsed = performance.now() - t0;
+    const left = budgetMs - elapsed;
+    if (left <= 0) break;
+    // Later attempts must not eat the budget the first one did not need.
+    const res = constructOnce(dict, rows, cols, words, { ...options, budgetMs: best ? Math.min(left, 2 * firstMs + 200) : left });
+    last = res;
+    if (res.status === "solved") {
+      if (!best) firstMs = res.stats.ms;
+      candidates++;
+      res.stats.score = scoreConstruct(res, rows, cols);
+      if (!best || res.stats.score > best.stats.score!) best = res;
+    }
+    if (!best || candidates >= maxCandidates || performance.now() - t0 >= qualityMs) break;
+  }
+  const out = best ?? last!;
+  out.stats.ms = performance.now() - t0;
+  out.stats.candidates = candidates;
+  return out;
+}
+
+function scoreConstruct(res: ConstructResult, rows: number, cols: number): number {
+  const theme = new Set<number>();
+  for (const p of res.placed) {
+    for (let k = 0; k < p.word.length; k++) theme.add((p.y + DY[p.direction] * k) * cols + p.x + DX[p.direction] * k);
+  }
+  return gridScore(gridQuality(res.cells!), theme.size / (rows * cols));
+}
+
+function constructOnce(
+  dict: DictionaryIndex,
+  rows: number,
+  cols: number,
+  words: string[],
+  options: ConstructOptions
 ): ConstructResult {
   const t0 = performance.now();
   const rng = options.rng ?? Math.random;
@@ -1141,7 +1277,9 @@ export function themeConstruct(
     return v;
   };
   const packOptions = { variants, ...options.pack, rng };
-  let packed = packThemeWords(dict, emptyBoard(rows, cols), pool, packOptions, pc);
+  const anchors = options.anchors ?? { corner: Math.min(6, Math.round(0.6 * Math.min(rows, cols))) };
+  const start = () => anchoredBoard(rows, cols, anchors);
+  let packed = packThemeWords(dict, start(), pool, packOptions, pc);
   stats.packMs = performance.now() - t0;
   stats.packed = packed.placed.length;
 
@@ -1192,7 +1330,7 @@ export function themeConstruct(
         const first = firstDeadRun(dict, shaped);
         if (!first) break;
         const dead = new Set<number>(first.cells);
-        const cut = bestCut(shaped, pc, dead, rng, options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols)));
+        const cut = bestCut(shaped, pc, dead, rng, options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols)), options.shape?.weights);
         if (cut < 0) {
           for (const i of dead) {
             const w = owner.get(i);
@@ -1219,7 +1357,7 @@ export function themeConstruct(
     for (const [w, n] of blame) if (n > most) [victim, most] = [w, n];
     pool = pool.filter((w) => w !== victim);
     removed.push(victim);
-    packed = packThemeWords(dict, emptyBoard(rows, cols), pool, packOptions, pc);
+    packed = packThemeWords(dict, start(), pool, packOptions, pc);
     packed.skipped.push(...removed);
   }
   stats.ms = performance.now() - t0;

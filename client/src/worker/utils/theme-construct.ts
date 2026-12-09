@@ -112,6 +112,8 @@ export interface ConstructThemeRequest {
   /** Vary to get another grid for the same picks. */
   seed?: number;
   budgetMs?: number;
+  /** Time spent building alternative grids to keep the best one. Default 1000 ms. */
+  qualityMs?: number;
 }
 
 export interface ConstructThemeResult {
@@ -168,6 +170,9 @@ export function constructTheme(
   const res = themeConstruct(dict, rows, cols, pool, {
     rng: mulberry32(req.seed ?? 1),
     budgetMs: req.budgetMs ?? 3000,
+    // Build a few grids and keep the best by grid quality (fewer short words,
+    // more crossings, more theme letters): see auto-fill/bench/GRID-QUALITY.md.
+    qualityMs: req.qualityMs ?? 1000,
     priority,
   });
   const ms = performance.now() - t0;

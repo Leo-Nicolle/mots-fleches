@@ -109,3 +109,17 @@ pairs were the main source of walls.
   and `watch.ignored: ["**/*"]`, and restart it after each edit (no watch =
   stale modules). Also `npm run build` in `auto-fill` before the client sees
   new exports, plus `--force` once to drop Vite's pre-bundled copy.
+
+## Grid quality (2026-12-09)
+
+Metrics in `auto-fill/src/grid-quality.ts`, tuning log in
+`auto-fill/bench/GRID-QUALITY.md`. Lessons:
+
+- Measure before weighting: most "obvious" penalties did nothing because the
+  defect came from another stage (unchecked letters: half are the staircase;
+  2-letter words: mostly the shaper cutting beside fixed theme letters).
+- The checked rate must leave out row 0 / column 0 (single by design).
+- The cheapest real gains: a negative 2-letter cut weight, and best-of-N
+  selection by `gridScore` (the engine is fast enough to build several grids).
+- Corner anchors (`anchoredBoard`) give long bottom-right words for free; the
+  top-left pair costs a theme word.

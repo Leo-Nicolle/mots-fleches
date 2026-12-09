@@ -10,12 +10,11 @@
  *   npx vite-node auto-fill/bench/theme-pack.ts
  *   SIZES=9x9,13x13 KS=4,8,12 SEEDS=5 BUDGET=3000 npx vite-node auto-fill/bench/theme-pack.ts
  */
-import { readFileSync } from "node:fs";
-import { unzipSync } from "fflate";
 import { DictionaryIndex } from "../src/dictionary-index";
 import { themeConstruct, fillFail, shapeFail, cluesAssignable, wallClues } from "../src/theme-pack";
 import { buildRuns } from "../src/slots";
 import type { GridCell } from "../src/ac3-solver";
+import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
 
 /** Independent check of a finished grid + quality numbers. */
 function audit(cells: GridCell[][], dictSet: Set<string>) {
@@ -60,75 +59,6 @@ function audit(cells: GridCell[][], dictSet: Set<string>) {
   if (walls > 0) errors.push(`walls ${walls}`);
   if (!cluesAssignable(board, rr)) errors.push("clues");
   return { errors, density: defs / (rows * cols), words, twos, avgLen: lenSum / words, ratio: words / defs, touching };
-}
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const norm = (w: string) =>
-  w.trim().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[ '-]/g, "").toUpperCase();
-
-function loadWords(locale: string): string[] {
-  const zip = unzipSync(new Uint8Array(readFileSync(new URL(`../../client/public/${locale}.zip`, import.meta.url))));
-  return new TextDecoder().decode(zip["dico.txt"]).trim().split(",").map(norm).filter((w) => w.length >= 2);
-}
-
-interface Vectors {
-  dim: number;
-  words: string[];
-  index: Map<string, number>;
-  matrix: Int8Array;
-}
-
-function loadVectors(locale: string): Vectors {
-  const buf = readFileSync(new URL(`../../client/public/${locale}.vec.bin`, import.meta.url));
-  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  let off = 6;
-  const dim = view.getUint32(off, true);
-  off += 4;
-  const count = view.getUint32(off, true);
-  off += 4;
-  const words: string[] = new Array(count);
-  const index = new Map<string, number>();
-  const matrix = new Int8Array(count * dim);
-  const dec = new TextDecoder();
-  for (let i = 0; i < count; i++) {
-    const len = view.getUint16(off, true);
-    off += 2;
-    words[i] = dec.decode(buf.subarray(off, off + len));
-    off += len;
-    index.set(words[i], i);
-    for (let d = 0; d < dim; d++) matrix[i * dim + d] = view.getInt8(off + d);
-    off += dim;
-  }
-  return { dim, words, index, matrix };
-}
-
-function themeWords(v: Vectors, theme: string, dictSet: Set<string>, maxLen: number, n: number): string[] {
-  const acc = new Float32Array(v.dim);
-  for (const tok of theme.split(/\s+/)) {
-    const i = v.index.get(norm(tok));
-    if (i === undefined) continue;
-    for (let d = 0; d < v.dim; d++) acc[d] += v.matrix[i * v.dim + d];
-  }
-  const scored: { w: string; s: number }[] = [];
-  for (let i = 0; i < v.words.length; i++) {
-    const w = v.words[i];
-    if (w.length < 3 || w.length > maxLen || !/^[A-Z]+$/.test(w) || !dictSet.has(w)) continue;
-    let dot = 0;
-    for (let d = 0; d < v.dim; d++) dot += v.matrix[i * v.dim + d] * acc[d];
-    scored.push({ w, s: dot });
-  }
-  scored.sort((a, b) => b.s - a.s);
-  return scored.slice(0, n).map((e) => e.w);
 }
 
 const env = (k: string, d: string) => process.env[k] || d;

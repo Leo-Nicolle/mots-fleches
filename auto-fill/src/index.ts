@@ -70,6 +70,7 @@ export {
   clueFeeds,
   inflections,
   emptyBoard,
+  DEFAULT_CUT_WEIGHTS,
   PatternCounter,
 } from './theme-pack'
 export type {
@@ -78,6 +79,9 @@ export type {
   PackOptions,
   PackResult,
   ShapeOptions,
+  CutWeights,
   ConstructOptions,
   ConstructResult,
 } from './theme-pack'
+export { gridQuality, gridScore, algebraicConnectivity, GRID_SCORE_WEIGHTS } from './grid-quality'
+export type { GridQuality } from './grid-quality'
