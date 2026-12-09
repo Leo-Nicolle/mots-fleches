@@ -75,3 +75,31 @@ not have offline. The other metrics drive the tuning.
   cells next to 2-letter words and refill locally (cheap with the proven fill).
 - **Reference grids**: a handful of published grids typed in would give
   targets for checked % / clues % / flow instead of the no-theme baseline.
+
+## Against user grids (2026-12-09)
+
+`npx vite-node auto-fill/bench/reference-grids.ts [file]` (default:
+`grids-sample.md` at the repo root, not committed: 12 grids typed in by
+users, one duplicate; in 9 of them row 0 had one leading space too many,
+fixed by the staircase rule — dictionary hit rate confirms it).
+
+| | clues | checked | avgLen | 2-let | ≤3 | BR≤3 | BR→/↓ | words ≥ 10 | row 1 / col 1 longest |
+|---|---|---|---|---|---|---|---|---|---|
+| users (11) | 22 % | 94 % | 4.32 | 27 % | 49 % | 41 % | 3.5 / 4.3 | 2.1 / grid | 95 % / 86 % |
+| ours, defaults | 20 % | 93 % | 4.72 | 11 % | 31 % | 24 % | 7.6 / 7.2 | 0.5 | ~60 % |
+| ours, full top-left anchors | 19 % | 92 % | 4.95 | 12 % | 34 % | 24 % | 7.5 / 7.1 | 2.2–2.6 | 100 % |
+
+Same sizes (10×13, 9×9, 11×15), 6 themes × 2 seeds.
+
+- On the tuned metrics our grids already beat the user grids: fewer clue
+  cells, longer average words, far fewer short words. The user grids lean on
+  short words (abbreviations, initials, proper names: PC, BTS, RSA,
+  HENNEBONT…) — our dictionary knows only ~75–85 % of their words.
+- What they have and we lacked: **full-length words on row 1 and column 1**
+  (REAPPROUVE / VERMICELLERIE…) and ~2 words of 10+ letters per grid. Ours
+  were capped by the shaper's 9-letter limit. Full-length top-left anchors
+  (`anchors: { topLeft: 14 }`) reproduce it, at a cost of ~1–2 theme words
+  (10×13: 7.3 → 6.4, 11×15: 9.2 → 7.2) and one 9×9 failure in 12.
+- So "short words are bad" is not how published grids are judged; the
+  short-word penalty should not be pushed further. Long showcase words on
+  the top-left lines are the visible signature.

@@ -119,11 +119,10 @@ export function anchoredBoard(rows: number, cols: number, anchors: Anchors = {})
     b.keep[(rows - 1) * cols + cols - 1 - k] = 1;
     b.keep[(rows - 1 - k) * cols + cols - 1] = 1;
   }
-  const topLeft = Math.min(anchors.topLeft ?? 0, cols - 1, rows - 1);
-  for (let k = 1; k <= topLeft; k++) {
-    b.keep[cols + k] = 1;
-    b.keep[k * cols + 1] = 1;
-  }
+  const across = Math.min(anchors.topLeft ?? 0, cols - 1);
+  const down = Math.min(anchors.topLeft ?? 0, rows - 1);
+  for (let k = 1; k <= across; k++) b.keep[cols + k] = 1;
+  for (let k = 1; k <= down; k++) b.keep[k * cols + 1] = 1;
   return b;
 }
 
