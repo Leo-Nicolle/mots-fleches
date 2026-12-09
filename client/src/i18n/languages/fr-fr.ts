@@ -661,7 +661,17 @@ export const lang = {
         finishManual: "Finir à la main",
         build: {
             title: "Construire la grille autour du thème",
-            intro: "Choisissez les mots que vous voulez voir : la grille se dessine autour d'eux. Elle en accueille environ {n} ; on complète avec d'autres mots du thème si besoin.",
+            intro: "Choisissez les mots du thème, des plus longs aux plus courts : la grille se dessine autour d'eux. Elle en accueille environ {n} ; on complète avec d'autres mots du thème si besoin.",
+            bands: { long: "Longs", medium: "Moyens", short: "Courts" },
+            letters: "{min} à {max} lettres",
+            lettersOne: "{n} lettres",
+            hints: {
+                long: "Les plus longs mots du thème structurent la grille : choisissez-en jusqu'à {k}.",
+                medium: "L'ossature de la grille : environ {k}.",
+                short: "Pour finir : environ {k}. S'il en manque, on ajoute d'autres mots du thème.",
+            },
+            next: "Suivant : {band}",
+            bandEmpty: "Aucun mot du thème à cette longueur : passez à la suite.",
             pick: "Mots du thème à placer",
             count: "Aucun mot choisi — on prend les meilleurs du thème | {n} mot choisi · environ {k} rentrent | {n} mots choisis · environ {k} rentrent",
             placed: "{n} mot du thème placé | {n} mot du thème placé | {n} mots du thème placés",

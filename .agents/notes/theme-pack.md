@@ -123,3 +123,14 @@ Metrics in `auto-fill/src/grid-quality.ts`, tuning log in
   selection by `gridScore` (the engine is fast enough to build several grids).
 - Corner anchors (`anchoredBoard`) give long bottom-right words for free; the
   top-left pair costs a theme word.
+
+## Picking by word length (2026-12-09)
+
+The build panel picks in three steps, longest first (`worker/utils/length-bands.ts`):
+long (8 → max, lower on small grids), medium (5–7), short (3–4). The worker
+returns up to 15 words per band from the top 4000 of the theme ranking
+(`themeVocabulary(…, perBand)`, ~200–300 ms): long theme words are rare near
+the top, so a top-40 list almost never offered any. Picks go to the packer
+longest band first. Suggested picks per band: 2 long, ~40 % medium, rest
+short (`bandQuotas`). Next: put a picked long word on the full-length row 1 /
+column 1 (engine `anchorWords`, not done).

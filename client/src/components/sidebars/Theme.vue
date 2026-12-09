@@ -75,11 +75,33 @@
         <section class="theme-build" :aria-label="$t('theme.build.title')">
           <h3 class="theme-build-title">{{ $t("theme.build.title") }}</h3>
           <p class="step-note">{{ $t("theme.build.intro", { n: capacity }) }}</p>
-          <p v-if="vocabLoading" class="step-empty">{{ $t("theme.checking") }}</p>
-          <p v-else-if="!vocabulary.length" class="step-empty">{{ $t("theme.noResults") }}</p>
-          <div v-else class="theme-build-chips" role="group" :aria-label="$t('theme.build.pick')">
+
+          <!-- Longest words first: they structure the grid. -->
+          <nav class="theme-bands" :aria-label="$t('theme.build.pick')">
             <button
-              v-for="v in vocabulary"
+              v-for="(b, i) in bands"
+              :key="b.key"
+              type="button"
+              class="theme-band"
+              :class="{ active: i === bandStep }"
+              :aria-current="i === bandStep ? 'step' : undefined"
+              @click="bandStep = i"
+            >
+              <span class="theme-band-num">{{ i + 1 }}</span>
+              <span class="theme-band-label">
+                {{ $t(`theme.build.bands.${b.key}`) }}
+                <small>{{ b.min === b.max ? $t("theme.build.lettersOne", { n: b.min }) : $t("theme.build.letters", { min: b.min, max: b.max }) }}</small>
+              </span>
+              <span v-if="picksPerBand[i]" class="theme-band-picked">{{ picksPerBand[i] }}</span>
+            </button>
+          </nav>
+
+          <p class="step-note theme-band-hint">{{ $t(`theme.build.hints.${currentBand.key}`, { k: quotas[currentBand.key] }) }}</p>
+          <p v-if="vocabLoading" class="step-empty">{{ $t("theme.checking") }}</p>
+          <p v-else-if="!bandWords.length" class="step-empty">{{ $t("theme.build.bandEmpty") }}</p>
+          <div v-else class="theme-build-chips" role="group" :aria-label="$t(`theme.build.bands.${currentBand.key}`)">
+            <button
+              v-for="v in bandWords"
               :key="v.word"
               type="button"
               class="theme-build-chip"
@@ -87,11 +109,14 @@
               :aria-pressed="picks.includes(v.word)"
               @click="togglePick(v.word)"
             >
-              <span v-if="picks.includes(v.word)" class="theme-build-rank">{{ picks.indexOf(v.word) + 1 }}</span>
+              <span v-if="picks.includes(v.word)" class="theme-build-rank">{{ orderedPicks.indexOf(v.word) + 1 }}</span>
               {{ displayWord(v.word) }}
             </button>
           </div>
           <p class="theme-build-count">{{ $t("theme.build.count", { n: picks.length, k: capacity }, picks.length) }}</p>
+          <button v-if="bandStep < bands.length - 1" type="button" class="mf-btn theme-band-next" @click="bandStep++">
+            {{ $t("theme.build.next", { band: $t(`theme.build.bands.${bands[bandStep + 1].key}`) }) }} →
+          </button>
         </section>
 
         <template v-if="buildResult">
@@ -285,6 +310,7 @@ import type {
   ThemeHeat,
 } from "../../worker/utils/theme";
 import type { VocabularyWord, ConstructThemeResult } from "../../worker/utils/theme-construct";
+import { lengthBands, bandIndex, bandQuotas } from "../../worker/utils/length-bands";
 
 const props = defineProps<{
   grid: Grid;
@@ -699,13 +725,29 @@ const gridIsEmpty = computed(() => props.grid.cells.every((row) => row.every((c)
 const capacity = computed(() => Math.max(3, Math.round((props.grid.rows * props.grid.cols) / 16)));
 const placedSet = computed(() => new Set(buildResult.value?.themeWords.map((p) => p.source ?? p.word) ?? []));
 
+/** Picking goes by word length, longest first (`worker/utils/length-bands.ts`). */
+const bands = computed(() => lengthBands(props.grid.rows, props.grid.cols));
+const bandStep = ref(0);
+const currentBand = computed(() => bands.value[bandStep.value]);
+const quotas = computed(() => bandQuotas(capacity.value));
+const bandWords = computed(() => {
+  const { min, max } = currentBand.value;
+  return vocabulary.value.filter((v) => v.word.length >= min && v.word.length <= max);
+});
+/** Picks sent to the packer: longest band first (placed first), then pick order. */
+const orderedPicks = computed(() =>
+  bands.value.flatMap((_, i) => picks.value.filter((w) => bandIndex(bands.value, w) === i))
+);
+const picksPerBand = computed(() => bands.value.map((_, i) => picks.value.filter((w) => bandIndex(bands.value, w) === i).length));
+
 let vocabularyKey = "";
 function requestVocabulary() {
   const key = `${theme.value}|${props.grid.rows}x${props.grid.cols}`;
   if (key === vocabularyKey && (vocabLoading.value || vocabulary.value.length)) return;
   vocabularyKey = key;
   vocabLoading.value = true;
-  workerController.themeVocabulary(theme.value, props.grid.rows, props.grid.cols, 40);
+  bandStep.value = 0;
+  workerController.themeVocabulary(theme.value, props.grid.rows, props.grid.cols, 40, 15);
 }
 
 function onVocabResult(words: VocabularyWord[]) {
@@ -728,7 +770,7 @@ function build() {
     rows: props.grid.rows,
     cols: props.grid.cols,
     theme: theme.value,
-    picks: picks.value,
+    picks: orderedPicks.value,
     seed: buildSeed++,
   });
 }
@@ -1348,6 +1390,90 @@ defineExpose({ startCompletion });
 
 .theme-build-manual {
   align-self: flex-start;
+}
+
+.theme-bands {
+  display: flex;
+  gap: 4px;
+}
+
+.theme-band {
+  font: inherit;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--mf-line);
+  background: var(--mf-paper);
+  color: var(--mf-ink-2);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.theme-band.active {
+  border-color: var(--mf-magenta-strong);
+  color: var(--mf-ink);
+  font-weight: 600;
+}
+
+.theme-band-num {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 9px;
+  border: 1px solid currentColor;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+}
+
+.theme-band.active .theme-band-num {
+  background: var(--mf-magenta-strong);
+  border-color: var(--mf-magenta-strong);
+  color: #fff;
+}
+
+.theme-band-label {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.theme-band-label small {
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--mf-ink-2);
+  font-size: 11px;
+}
+
+.theme-band-picked {
+  position: absolute;
+  top: -6px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--mf-magenta-soft);
+  color: var(--mf-magenta-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.theme-band-hint {
+  margin: 0;
+}
+
+.theme-band-next {
+  align-self: stretch;
 }
 
 .theme-placed-chips {

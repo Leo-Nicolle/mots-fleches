@@ -663,7 +663,17 @@ export const lang = {
         finishManual: "Terminar a mano",
         build: {
             title: "Construir la cuadrícula en torno al tema",
-            intro: "Elija las palabras que quiere ver: la cuadrícula se dibuja a su alrededor. Caben unas {n}; completamos con otras palabras del tema si hace falta.",
+            intro: "Elija las palabras del tema, de las más largas a las más cortas: la cuadrícula se dibuja a su alrededor. Caben unas {n}; completamos con otras palabras del tema si hace falta.",
+            bands: { long: "Largas", medium: "Medianas", short: "Cortas" },
+            letters: "de {min} a {max} letras",
+            lettersOne: "{n} letras",
+            hints: {
+              long: "Las palabras más largas del tema estructuran la cuadrícula: elija hasta {k}.",
+              medium: "La base de la cuadrícula: unas {k}.",
+              short: "Para terminar: unas {k}. Si faltan, completamos con otras palabras del tema.",
+            },
+            next: "Siguiente: {band}",
+            bandEmpty: "Ninguna palabra del tema de esta longitud: pase al paso siguiente.",
             pick: "Palabras del tema a colocar",
             count: "Ninguna palabra elegida: tomamos las mejores del tema | {n} palabra elegida · caben unas {k} | {n} palabras elegidas · caben unas {k}",
             placed: "{n} palabra del tema colocada | {n} palabra del tema colocada | {n} palabras del tema colocadas",

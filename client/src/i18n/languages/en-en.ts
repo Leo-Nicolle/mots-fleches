@@ -665,7 +665,17 @@ export const lang = {
     finishManual: "Finish by hand",
     build: {
       title: "Build the grid around the theme",
-      intro: "Pick the words you want to see: the grid is drawn around them. It holds about {n}; we top up with other theme words if needed.",
+      intro: "Pick theme words, longest first: the grid is drawn around them. It holds about {n}; we top up with other theme words if needed.",
+      bands: { long: "Long", medium: "Medium", short: "Short" },
+      letters: "{min} to {max} letters",
+      lettersOne: "{n} letters",
+      hints: {
+        long: "The theme's longest words shape the grid: pick up to {k}.",
+        medium: "The grid's backbone: about {k}.",
+        short: "To finish: about {k}. We top up with other theme words if needed.",
+      },
+      next: "Next: {band}",
+      bandEmpty: "No theme word of this length: move on to the next step.",
       pick: "Theme words to place",
       count: "No word picked — we take the theme's best | {n} word picked · about {k} fit | {n} words picked · about {k} fit",
       placed: "{n} theme word placed | {n} theme word placed | {n} theme words placed",

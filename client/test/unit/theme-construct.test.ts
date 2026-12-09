@@ -89,6 +89,14 @@ describe("themeVocabulary / constructTheme", () => {
     expect(vocab).not.toContain("LIONS");
   });
 
+  it("balances the vocabulary across length bands with perBand", () => {
+    const many = ["FLIBUSTIER", "CORSAIRE", "PIRATE", "GALION", "RHUM", "ILE", ...words];
+    const dict = new DictionaryIndex(many);
+    const vocab = themeVocabulary(dict, vectors(many), "flibustier", 13, 13, 2, 1).map((v) => v.word);
+    // One per band, longest band first, even though n = 2.
+    expect(vocab).toEqual(["FLIBUSTIER", "PIRATE", "RHUM"]);
+  });
+
   it("reports an unsolved result (no throw) without a dictionary", () => {
     const res = constructTheme(null, vecs, { rows: 9, cols: 9, theme: "lion", picks: ["LION"] });
     expect(res.status).toBe("unsolved");

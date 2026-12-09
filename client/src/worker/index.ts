@@ -294,10 +294,13 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
-  /** The theme's vocabulary for a `rows × cols` grid (near-duplicates removed). */
-  themeVocabulary(theme: string, rows: number, cols: number, n = 40) {
+  /**
+   * The theme's vocabulary for a `rows × cols` grid (near-duplicates removed):
+   * the top `n`, or with `perBand` up to that many words per length band.
+   */
+  themeVocabulary(theme: string, rows: number, cols: number, n = 40, perBand = 0) {
     this.loadingPromise.then(() => {
-      this._postMessage("vocab", JSON.stringify({ theme, rows, cols, n }), this.themeWorkerId);
+      this._postMessage("vocab", JSON.stringify({ theme, rows, cols, n, perBand }), this.themeWorkerId);
     });
   }
 

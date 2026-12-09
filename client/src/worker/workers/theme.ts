@@ -66,8 +66,8 @@ onmessage = function (e) {
     });
   }
   if (type === "vocab") {
-    const { theme, rows, cols, n } = JSON.parse(data);
-    postMessage({ type: "vocab-result", data: themeVocabulary(dict, vectors, theme, rows, cols, n ?? 40) });
+    const { theme, rows, cols, n, perBand } = JSON.parse(data);
+    postMessage({ type: "vocab-result", data: themeVocabulary(dict, vectors, theme, rows, cols, n ?? 40, perBand ?? 0) });
   }
   if (type === "construct") {
     postMessage({ type: "construct-result", data: constructTheme(dict, vectors, JSON.parse(data)) });

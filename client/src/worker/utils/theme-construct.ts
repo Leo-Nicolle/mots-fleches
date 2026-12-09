@@ -9,6 +9,10 @@
 import { themeConstruct } from "auto-fill";
 import type { DictionaryIndex, Placement, ThemePlacement } from "auto-fill";
 import { buildPriority, embedQuery, rankCandidates, normalizeWord, type ThemeVectors } from "./theme";
+import { lengthBands, maxThemeLength } from "./length-bands";
+
+export { lengthBands, maxThemeLength } from "./length-bands";
+export type { LengthBand, LengthBandKey } from "./length-bands";
 
 export interface VocabularyWord {
   word: string;
@@ -49,14 +53,17 @@ function inDictionary(dict: DictionaryIndex, word: string): boolean {
   return !!bits && !bits.isEmpty();
 }
 
-/** Longest theme word worth offering: it must fit a row or column, clue included. */
-export function maxThemeLength(rows: number, cols: number): number {
-  return Math.max(rows, cols) - 1;
-}
+
+/** How deep to look into the theme ranking: long theme words are rare near the top. */
+const VOCAB_DEPTH = 4000;
 
 /**
  * The theme's vocabulary for a `rows × cols` grid: dictionary words, ranked by
  * similarity to the theme, that fit the grid, without near-duplicates.
+ *
+ * With `perBand`, up to that many words of each {@link lengthBands} band (each
+ * band ranked by relevance), so the long words are not crowded out by the
+ * short ones; otherwise the top `n` overall.
  */
 export function themeVocabulary(
   dict: DictionaryIndex | null,
@@ -64,16 +71,24 @@ export function themeVocabulary(
   theme: string,
   rows: number,
   cols: number,
-  n = 40
+  n = 40,
+  perBand = 0
 ): VocabularyWord[] {
   if (!dict || !vectors) return [];
   const query = embedQuery(vectors, theme);
   if (!query) return [];
   const maxLen = maxThemeLength(rows, cols);
-  const ranked = rankCandidates(vectors, query, Math.max(400, n * 10)).filter(
-    ({ word }) => word.length >= 3 && word.length <= maxLen && isLetters(word) && inDictionary(dict, word)
+  const depth = perBand ? VOCAB_DEPTH : Math.max(400, n * 10);
+  const ranked = dedupeNear(
+    rankCandidates(vectors, query, depth).filter(
+      ({ word }) => word.length >= 3 && word.length <= maxLen && isLetters(word) && inDictionary(dict, word)
+    ),
+    (r) => r.word
   );
-  return dedupeNear(ranked, (r) => r.word).slice(0, n);
+  if (!perBand) return ranked.slice(0, n);
+  return lengthBands(rows, cols).flatMap((band) =>
+    ranked.filter(({ word }) => word.length >= band.min && word.length <= band.max).slice(0, perBand)
+  );
 }
 
 /**
