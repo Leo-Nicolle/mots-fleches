@@ -11,13 +11,18 @@ import {
 } from "../utils/theme";
 import { analyzeHand, resetHand } from "../utils/hand";
 import { themeVocabulary, constructTheme } from "../utils/theme-construct";
+import { AutoDictionary, spelledWords } from "../utils/auto-dictionary";
+import { Grid } from "grid";
 
 // Bump this token to force a new hashed chunk filename (evicts clients that
 // immutable-cached this worker before the COEP headers were fixed).
 (globalThis as unknown as Record<string, string>).__workerBuild = "coep-1";
 
 let vectors: ThemeVectors | null = null;
+/** Full dictionary: the "by hand" analysis offers every word. */
 let dict: DictionaryIndex | null = null;
+/** What the machine places by itself: no offensive words (`offensiveWords`). */
+let auto: AutoDictionary | null = null;
 
 onmessage = function (e) {
   if (e.data && e.data.buffer) {
@@ -32,6 +37,7 @@ onmessage = function (e) {
       return true;
     });
     dict = new DictionaryIndex(normalized);
+    auto = new AutoDictionary(normalized, ((e.data.autoBanned as string[]) || []).map(normalizeWord));
     resetHand();
     return postMessage({ type: "loaded" });
   }
@@ -42,39 +48,39 @@ onmessage = function (e) {
   }
   if (type === "resolve") {
     const { theme, grid, topN } = JSON.parse(data);
-    postMessage({ type: "theme-result", data: resolveTheme(dict, vectors, theme, grid, topN ?? 50) });
+    postMessage({ type: "theme-result", data: resolveTheme(autoFor(grid), vectors, theme, grid, topN ?? 50) });
   }
   if (type === "place") {
     const { grid, word, start, direction, theme, topN } = JSON.parse(data);
     postMessage({
       type: "place-result",
-      data: canPlace(dict, vectors, grid, word, start, direction, theme ?? null, topN ?? 50),
+      data: canPlace(autoFor(grid, word), vectors, grid, word, start, direction, theme ?? null, topN ?? 50),
     });
   }
   if (type === "finish") {
     const { grid, theme, topN } = JSON.parse(data);
-    if (!dict) {
+    if (!auto) {
       return postMessage({ type: "finish-result", data: { status: "unsolved", placements: [], deadSlots: [] } });
     }
-    postMessage({ type: "finish-result", data: finishGrid(dict, vectors, grid, theme ?? null, topN ?? 50) });
+    postMessage({ type: "finish-result", data: finishGrid(autoFor(grid)!, vectors, grid, theme ?? null, topN ?? 50) });
   }
   if (type === "next") {
     const { grid, theme, topN, skipped } = JSON.parse(data);
     postMessage({
       type: "next-result",
-      data: nextPlacement(dict, vectors, theme ?? "", grid, topN ?? 50, skipped ?? []),
+      data: nextPlacement(autoFor(grid), vectors, theme ?? "", grid, topN ?? 50, skipped ?? []),
     });
   }
   if (type === "vocab") {
     const { theme, rows, cols, n, perBand } = JSON.parse(data);
-    postMessage({ type: "vocab-result", data: themeVocabulary(dict, vectors, theme, rows, cols, n ?? 40, perBand ?? 0) });
+    postMessage({ type: "vocab-result", data: themeVocabulary(autoFor(null), vectors, theme, rows, cols, n ?? 40, perBand ?? 0) });
   }
   if (type === "construct") {
-    postMessage({ type: "construct-result", data: constructTheme(dict, vectors, JSON.parse(data)) });
+    postMessage({ type: "construct-result", data: constructTheme(autoFor(null), vectors, JSON.parse(data)) });
   }
   if (type === "deepen") {
     const { grid, theme, topN, budget } = JSON.parse(data);
-    if (!dict) {
+    if (!auto) {
       // No dictionary: the ladder never ran, so `reason` is `"budget"`
       // (inconclusive) — never a dead end, which would claim the grid cannot
       // be finished.
@@ -86,7 +92,7 @@ onmessage = function (e) {
     postMessage({
       type: "deepen-result",
       data: deepenGrid(
-        dict,
+        autoFor(grid),
         vectors,
         grid,
         theme ?? null,
@@ -98,3 +104,14 @@ onmessage = function (e) {
     });
   }
 };
+
+/**
+ * The machine's dictionary for a grid (JSON), keeping the banned words the
+ * user already wrote there, plus `extra` (a word the user asked to place).
+ */
+function autoFor(grid: string | null, extra?: string): DictionaryIndex | null {
+  if (!auto) return null;
+  const spelled = grid ? spelledWords(Grid.unserialize(grid)) : new Set<string>();
+  if (extra) spelled.add(normalizeWord(extra));
+  return auto.forWords(spelled);
+}

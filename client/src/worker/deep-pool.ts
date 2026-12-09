@@ -14,6 +14,8 @@ import {
 export interface DeepDictionary {
   words: string[];
   bannedWords: string[];
+  /** Words the machine never places by itself (`offensiveWords`). */
+  autoBanned: string[];
 }
 
 /**
@@ -486,6 +488,7 @@ export class DeepPool {
         worker.postMessage({
           words: dictionary.words,
           bannedWords: dictionary.bannedWords,
+          autoBanned: dictionary.autoBanned,
         });
       } catch (err) {
         cleanup();

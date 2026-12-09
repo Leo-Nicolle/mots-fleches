@@ -134,3 +134,14 @@ the top, so a top-40 list almost never offered any. Picks go to the packer
 longest band first. Suggested picks per band: 2 long, ~40 % medium, rest
 short (`bandQuotas`). Next: put a picked long word on the full-length row 1 /
 column 1 (engine `anchorWords`, not done).
+
+## Offensive words: machine only (2026-12-10)
+
+`worker/utils/offensive-words.ts` lists slurs and crude words per locale, in
+every inflected form (expanded from lemmas with the morphology maps; innocent
+homographs such as BRANLE, NIQUE, FUELLE left out). They stay in the
+dictionary: hand mode, search and suggestions still offer them. The theme
+worker (vocabulary, construction, resolve, place, finish, next, deepen) and the
+deep worker search an `AutoDictionary` without them. The hand analysis keeps the
+full index. A banned word the user wrote in full in the grid stays allowed for
+that grid, so finishing works around it (index rebuilt, ~65 ms, cached).

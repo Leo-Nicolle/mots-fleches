@@ -24,6 +24,7 @@ import type {
   ConstructThemeRequest,
   ConstructThemeResult,
 } from "./utils/theme-construct";
+import { offensiveWords } from "./utils/offensive-words";
 
 export type Events = {
   "run-result": CellProba[][];
@@ -619,7 +620,7 @@ class WorkerController extends EventEmitter<Events> {
       // The deep pool, when it exists, must index the same dictionary as the
       // always-on workers. A pool that has not been created yet reads this on
       // creation, so a session that never asks for a proof never pays for it.
-      this.dictionary = { words, bannedWords };
+      this.dictionary = { words, bannedWords, autoBanned: offensiveWords(locale) };
       this.spacedForms = buildSpacedForms(words);
       this.displayForms = buildDisplayForms(words);
       setDisplayForms(this.displayForms);
@@ -676,6 +677,7 @@ class WorkerController extends EventEmitter<Events> {
           return this.emit("locale-changed");
         });
     })
+            autoBanned: this.dictionary.autoBanned,
       .catch((err) => {
         // Anything above (dictionary fetch, getWords, or a worker that never
         // reported "loaded") ends up here. Always settle loadingPromise and
@@ -790,7 +792,7 @@ class WorkerController extends EventEmitter<Events> {
    * for their acks. The definition worker has no dictionary, so it is skipped.
    */
   private _replayDictionary(dictionary: DeepDictionary): Promise<void> {
-    const { words, bannedWords } = dictionary;
+    const { words, bannedWords, autoBanned } = dictionary;
     return Promise.all([
       this.promisifiedCall({ words, bannedWords }, this.searchWorkerId, "loaded"),
       this.promisifiedCall(
@@ -798,7 +800,7 @@ class WorkerController extends EventEmitter<Events> {
         this.suggestionWorkerId,
         "loaded"
       ),
-      this.promisifiedCall({ words, bannedWords }, this.themeWorkerId, "loaded"),
+      this.promisifiedCall({ words, bannedWords, autoBanned }, this.themeWorkerId, "loaded"),
     ]).then(() => {
       // Reloads an existing pool, or feeds the dictionary a lazily created one
       // will read. AC-3 domains in the panel come from these workers, so the

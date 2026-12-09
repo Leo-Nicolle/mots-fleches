@@ -147,7 +147,7 @@ class FakeWorker {
 }
 
 const grid = { serialize: () => ({ rows: 3, cols: 3 }) } as unknown as Grid;
-const dictionary = { words: ["CAT"], bannedWords: [] };
+const dictionary = { words: ["CAT"], bannedWords: [], autoBanned: [] };
 
 function fakePool() {
   return new DeepPool(() => dictionary);

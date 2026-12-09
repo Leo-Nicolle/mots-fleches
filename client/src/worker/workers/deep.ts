@@ -19,6 +19,7 @@ import type {
 import { Grid } from "grid";
 import type { GridState } from "grid";
 import { buildRawSlots, normalizeWord, toCells } from "../utils/theme";
+import { AutoDictionary } from "../utils/auto-dictionary";
 import type {
   DeepReply,
   DeepRequest,
@@ -30,7 +31,12 @@ import type {
 // workers/theme.ts), so clients that cached an older worker get the new one.
 (globalThis as unknown as Record<string, string>).__workerBuild = "deep-1";
 
-let dict: DictionaryIndex | null = null;
+/**
+ * Everything here places words by itself (proofs, unblocking suggestions), so
+ * it searches the machine's dictionary: no offensive words, except those the
+ * user already wrote in the grid (`AutoDictionary`).
+ */
+let auto: AutoDictionary | null = null;
 
 /**
  * Deep-search worker (`solver-completeness.md` §5, phases 5-6).
@@ -53,7 +59,7 @@ onmessage = function (e) {
       seen.add(w);
       return true;
     });
-    dict = new DictionaryIndex(normalized);
+    auto = new AutoDictionary(normalized, ((e.data.autoBanned as string[]) || []).map(normalizeWord));
     return postMessage({ type: "loaded" });
   }
   try {
@@ -78,7 +84,7 @@ function handle(msg: DeepRequest) {
       const { plan } = splitPlan(msg.grid, msg.options);
       const [start, end] = msg.range;
       const options = deepOptions(msg.options);
-      const filler = new DeepFiller(dictionary());
+      const filler = new DeepFiller(dictionary(msg.grid));
       const results: DeepResult[] = [];
       for (let i = start; i < end && i < plan.jobs.length; i++) {
         const job = plan.jobs[i];
@@ -99,7 +105,7 @@ function handle(msg: DeepRequest) {
     case "plan-edits": {
       const grid = Grid.unserialize(msg.grid);
       const candidates: UnblockCandidate[] = planUnblockEdits(
-        dictionary(),
+        dictionary(grid),
         toCells(grid),
         buildRawSlots(grid),
         exploreOptions(msg.options)
@@ -114,8 +120,9 @@ function handle(msg: DeepRequest) {
       // every `verifyUnblockCandidate`, so a slow candidate cannot eat the
       // budget of the ones behind it in this batch.
       const options = exploreOptions(msg.options);
+      const dict = dictionary(grid);
       const solutions = msg.candidates.map((candidate) =>
-        verifyUnblockCandidate(dictionary(), cells, rawSlots, candidate, options)
+        verifyUnblockCandidate(dict, cells, rawSlots, candidate, options)
       );
       return reply(msg.id, solutions);
     }
@@ -126,7 +133,7 @@ function handle(msg: DeepRequest) {
     case "explore": {
       const grid = Grid.unserialize(msg.grid);
       const solutions: UnblockSolution[] = exploreUnblocks(
-        dictionary(),
+        dictionary(grid),
         toCells(grid),
         buildRawSlots(grid),
         exploreOptions(msg.options)
@@ -145,7 +152,7 @@ function handle(msg: DeepRequest) {
 function splitPlan(grid: GridState, options?: { rootSlotId?: number; maxJobs?: number }) {
   const parsed = Grid.unserialize(grid);
   const plan = planSplitRoot(
-    dictionary(),
+    dictionary(parsed),
     toCells(parsed),
     buildRawSlots(parsed),
     options
@@ -188,9 +195,9 @@ function exploreOptions(options: DeepRequestOptions = {}): ExploreOptions {
   };
 }
 
-function dictionary(): DictionaryIndex {
-  if (!dict) throw new Error("deep worker: dictionary not loaded");
-  return dict;
+function dictionary(grid: Grid | GridState): DictionaryIndex {
+  if (!auto) throw new Error("deep worker: dictionary not loaded");
+  return auto.forGrid(grid);
 }
 
 function reply<T>(id: number, result: T) {

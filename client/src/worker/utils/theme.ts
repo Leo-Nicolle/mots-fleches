@@ -9,6 +9,7 @@ import type {
   PlacementCandidate,
 } from "auto-fill";
 import { normalizeWord } from "./normalize";
+import { spelledWords } from "./auto-dictionary";
 
 /** A parsed per-locale embedding asset (see scripts/build-embeddings.mjs). */
 export interface ThemeVectors {
@@ -195,17 +196,7 @@ export function buildRawSlots(grid: Grid): RawSlot[] {
 }
 
 /** Words already fully placed in the grid (used to penalize redundancy). */
-function getPlacedWords(grid: Grid): Set<string> {
-  const placed = new Set<string>();
-  (["horizontal", "vertical"] as Direction[]).forEach((direction) => {
-    grid.getWords(direction).forEach((b) => {
-      if (b.length < 2) return;
-      if (b.cells.some(({ x, y }) => !grid.cells[y][x].text.length)) return;
-      placed.add(b.cells.map(({ x, y }) => grid.cells[y][x].text).join(""));
-    });
-  });
-  return placed;
-}
+const getPlacedWords = spelledWords;
 
 /**
  * Grid cells in the shape AC3Solver expects (`cells[y][x]`), shared with the
