@@ -25,7 +25,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
 import Layout from "../layouts/Main.vue";
 import axios from "axios";
 
@@ -33,7 +34,7 @@ type Entry = { date: string; title: string; bullets: string[] };
 
 const entries = ref<Entry[]>([]);
 
-/** Parse `public/changelog.md` (`### DD/MM/YYYY` blocks) into dated entries. */
+/** Parse `public/changelog.<locale>.md` (`### DD/MM/YYYY` blocks) into dated entries. */
 function parseChangelog(md: string): Entry[] {
   const out: Entry[] = [];
   for (const block of md.split(/^###\s*/m).slice(1)) {
@@ -43,18 +44,25 @@ function parseChangelog(md: string): Entry[] {
     const bullets: string[] = [];
     for (const line of lines) {
       if (line.startsWith("- ")) bullets.push(line.slice(2));
-      else if (!title) title = line.replace(/:\s*$/, "");
+      else if (!title) title = line.replace(/\s*:\s*$/, "");
     }
     out.push({ date, title, bullets });
   }
   return out;
 }
 
-onMounted(() => {
-  axios.get("/changelog.md").then((res) => {
-    entries.value = parseChangelog(res.data);
-  });
-});
+const LOCALES = ["fr-fr", "en-en", "es-es"];
+const { locale } = useI18n();
+watch(
+  locale,
+  (l) => {
+    const file = LOCALES.includes(l) ? l : "fr-fr";
+    axios.get(`/changelog.${file}.md`).then((res) => {
+      entries.value = parseChangelog(res.data);
+    });
+  },
+  { immediate: true }
+);
 </script>
 
 <style>

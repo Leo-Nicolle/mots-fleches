@@ -1,7 +1,7 @@
 <template>
   <div class="step-head">
     <div class="step-head-text">
-      <span class="step-eyebrow">{{ total ? $t("check.eyebrow", { n: total }, total) : $t("check.allGood") }}</span>
+      <span class="step-eyebrow">{{ eyebrow }}</span>
       <h2>{{ $t("steps.check") }}</h2>
     </div>
   </div>
@@ -11,7 +11,7 @@
   <p v-if="!validity" class="step-empty">{{ $t("check.running") }}</p>
 
   <template v-else>
-    <p v-if="!total" class="callout step-note">{{ $t("check.nothing") }}</p>
+    <p v-if="!total && !agreements.length" class="callout step-note">{{ $t("check.nothing") }}</p>
 
     <!-- Bloquant: mot impossible -->
     <template v-for="(d, i) in dead" :key="`dead-${i}`">
@@ -56,6 +56,21 @@
     </section>
   </template>
 
+  <!-- Advisory: *définition accordée*, never a blocking point (see the note). -->
+  <section v-if="agreements.length" class="step-section">
+    <h3>{{ $t("check.agreement.title", { n: agreements.length }, agreements.length) }}</h3>
+    <button v-for="a in agreements" :key="a.id" type="button" class="issue"
+      v-on="hoverOn([cellMention(a.cell, a.dir), slotMention(a.bounds, a.dir)])" @click="onRow(a)">
+      <span class="issue-title agreement-title">{{ $t("check.agreement.item", { word: a.word, clue: a.clue }) }}</span>
+      <span class="step-meta agreement-morpho">
+        {{ $t("check.agreement.morpho", { head: a.head, headLabel: a.headLabel, word: a.word, wordLabel: a.wordLabel }) }}
+        <template v-if="a.expected"> · <strong>{{ $t("check.agreement.fix", { expected: a.expected }) }}</strong></template>
+      </span>
+      <span class="agreement-action">{{ $t(a.expected ? "check.agreement.apply" : "check.agreement.edit") }}</span>
+    </button>
+    <p class="step-note">{{ $t("check.agreement.hint") }}</p>
+  </section>
+
   <div class="step-footer">
     <p v-if="total" class="step-note">{{ $t("check.exportAnyway") }}</p>
     <button type="button" :class="['mf-btn', !total && 'mf-btn--primary']" @click="emit('go', 'export')">
@@ -77,7 +92,7 @@ import type { HandAnalysis } from "../../worker/utils/hand";
 import { api } from "../../api";
 import MentionLink from "./MentionLink.vue";
 import { cellMention, slotMention, useMentions, type Mention } from "../../js/mentions";
-import { slotFeeds } from "../../js/gridProgress";
+import { slotFeeds, type AgreementRow } from "../../js/gridProgress";
 import "./steps.css";
 
 const props = defineProps<{
@@ -85,11 +100,19 @@ const props = defineProps<{
   validity?: GridValidity;
   analysis: HandAnalysis | null;
   version: number;
+  /**
+   * The clues whose head word does not agree with its answer, judged by the
+   * editor (advisory, plan part D). The request lives there, not here: the step
+   * bar shows the same count from every step.
+   */
+  agreements: AgreementRow[];
 }>();
 const emit = defineEmits<{
-  (event: "go", step: Step, cell?: Cell, dir?: Direction): void;
+  (event: "go", step: Step, cell?: Cell, dir?: Direction, line?: number): void;
   (event: "definition", cell: Cell): void;
   (event: "update"): void;
+  /** write the row's rewritten head word into its clue */
+  (event: "apply", row: AgreementRow): void;
 }>();
 const { t } = useI18n();
 const { hoverOn } = useMentions();
@@ -145,13 +168,38 @@ function unknownMentions(word: string) {
   return issues.value.filter((i) => i.problem === "unknown" && i.word === word).flatMap((i) => i.mentions);
 }
 const total = computed(() => issues.value.length + dead.value.length);
+/**
+ * The step's own count: the blocking points, or — when the grid is clean — the
+ * advisory agreement warnings, which are never counted as points to fix.
+ */
+const eyebrow = computed(() => {
+  if (total.value) return t("check.eyebrow", { n: total.value }, total.value);
+  if (props.agreements.length) {
+    const n = props.agreements.length;
+    return t("check.agreement.eyebrow", { n }, n);
+  }
+  return t("check.allGood");
+});
 
-function goTo(step: Step, cell?: Cell, dir?: Direction) {
-  emit("go", step, cell, dir);
+function goTo(step: Step, cell?: Cell, dir?: Direction, line?: number) {
+  emit("go", step, cell, dir, line);
+}
+
+/**
+ * A row with a rewrite applies it; the others open the definitions step on the
+ * exact paragraph (top or bottom) the wrong clue is in.
+ */
+function onRow(row: AgreementRow) {
+  if (row.expected) {
+    emit("apply", row);
+    return;
+  }
+  goTo("definitions", row.cell, row.dir, row.line);
 }
 function addWord(word: string) {
   api.db.pushWord(word).then(() => emit("update"));
 }
+
 </script>
 
 <style scoped>
@@ -233,5 +281,30 @@ div.issue .issue-title {
 
 .step-footer .step-note {
   flex-basis: 100%;
+}
+
+/* Définitions accordées: a warning reads like an issue but is never blocking. */
+.agreement-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agreement-morpho {
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.agreement-morpho strong {
+  color: var(--mf-ink);
+  font-weight: 600;
+}
+
+/* what a click does: apply the rewrite, or open the clue in the definitions step */
+.agreement-action {
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mf-primary);
+  border-bottom: 1px dashed currentColor;
 }
 </style>

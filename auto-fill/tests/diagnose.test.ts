@@ -94,6 +94,33 @@ describe("AC3Solver.blockedCells", () => {
     );
   });
 
+  it("reports the letters the solver saw, not the pattern-only ones", () => {
+    // X (col 1) and Y (row 1) cross at (1,1). Taken alone, both allow A or O
+    // there. Z (row 0) forces X to BAT and W (col 2) forces Y to DOG, so after
+    // propagation one side only allows A, the other only O. Reporting the
+    // pattern-only letters would claim "no common letter" between two lists
+    // that share one.
+    //   # Z Z
+    //   Y X Y      X = col 1, W = col 2 (rows 0-1)
+    //   # X #
+    const dict = new DictionaryIndex(["BAT", "DOG", "BQ", "QG"]);
+    const def = new Set(["0,0", "0,2", "2,2"]);
+    const cells = makeCells(3, 3, def);
+    const solver = new AC3Solver(dict);
+    solver.buildGraph(cells, buildSlots(cells, 3, 3));
+
+    const res = solver.solve();
+    expect(res.hasDeadEnd).toBe(true);
+    const clashes = res.blockedCells.filter((c) => c.reason === "clash");
+    expect(clashes.length).toBeGreaterThan(0);
+    for (const c of clashes) {
+      expect(c.letters).toBeTruthy();
+      expect(c.otherLetters).toBeTruthy();
+      const common = [...c.letters!].filter((l) => c.otherLetters!.includes(l));
+      expect(common).toEqual([]);
+    }
+  });
+
   it("resolves a cascade death to the root too-long slot, not a fake crossing", () => {
     // Row 1 is a length-4 slot (too long for a length-3 dictionary); col 1 is
     // a valid length-3 slot that crosses it at (1,1). The vertical slot only

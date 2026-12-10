@@ -3,7 +3,7 @@
  * `gridQuality` metrics. Input: a text file, one grid per block, one line per
  * row, a space = clue cell (trailing spaces may be trimmed).
  *
- *   npx vite-node auto-fill/bench/reference-grids.ts [grids.md]
+ *   GRIDS=ocr/grids-ocr.md npx vite-node auto-fill/bench/reference-grids.ts
  */
 import { readFileSync } from "node:fs";
 import { DictionaryIndex } from "../src/dictionary-index";
@@ -15,11 +15,74 @@ import type { GridQuality } from "../src/grid-quality";
 import type { GridCell } from "../src/ac3-solver";
 import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
 
-const file = process.argv[2] ?? new URL("../../grids-sample.md", import.meta.url).pathname;
-const blocks = readFileSync(file, "utf8")
+const file = process.env.GRIDS ?? new URL("../../grids-sample.md", import.meta.url).pathname;
+const text = readFileSync(file, "utf8");
+const ocr = /^## PAGE/m.test(text);
+const blocks = ocr ? ocrBlocks(text) : text
   .split(/\n\s*\n/)
   .map((b) => b.split("\n").filter((l) => l.trim().length > 0))
   .filter((b) => b.length > 1);
+
+/**
+ * OCR'd magazine (`ocr/grids-ocr.md`): one fenced grid per `## PAGE n`
+ * section; sections flagged ⚠ (unreadable or cut) are skipped, and so are
+ * grids with ragged rows, a broken staircase (row 0 / column 0 must hold
+ * letters on odd positions; even positions may be a clue or a short word)
+ * few dictionary words (`OCR_MIN_HIT`, words of ≥ 3 letters) or a run
+ * longer than 16 letters (clue cells read as letters), or letters in more
+ * than one piece — what OCR damage looks like.
+ */
+function ocrBlocks(src: string): string[][] {
+  const dico = new Set(loadWords("fr-fr"));
+  const minHit = Number(process.env.OCR_MIN_HIT ?? "0.6");
+  const pct = (x: number) => `${Math.round(100 * x)} %`;
+  const hits: number[] = [];
+  const runsOf = (lines: string[]) =>
+    [...lines, ...[...lines[0]].map((_, x) => lines.map((l) => l[x]).join(""))].flatMap((l) => l.slice(1).split(" "));
+  const hitRate = (lines: string[]) => {
+    const ws = runsOf(lines).filter((w) => w.length >= 3);
+    return ws.filter((w) => dico.has(w)).length / Math.max(1, ws.length);
+  };
+  const onePiece = (lines: string[]) => {
+    const w = lines[0].length;
+    const letters = lines.flatMap((l, y) => [...l].flatMap((c, x) => (c === " " ? [] : [y * w + x])));
+    const seen = new Set([letters[0]]);
+    for (const stack = [letters[0]]; stack.length; ) {
+      const i = stack.pop()!;
+      for (const j of [i - w, i + w, i % w ? i - 1 : -1, (i + 1) % w ? i + 1 : -1])
+        if (j >= 0 && !seen.has(j) && lines[Math.floor(j / w)]?.[j % w] !== " " && j < lines.length * w) { seen.add(j); stack.push(j); }
+    }
+    return seen.size === letters.length;
+  };
+  const out: string[][] = [];
+  const skipped: string[] = [];
+  for (const sec of src.split(/^## /m).slice(1)) {
+    const title = sec.split("\n")[0].trim();
+    const m = /```\n([\s\S]*?)\n```/.exec(sec);
+    if (!m) continue;
+    const lines = m[1].split("\n");
+    const width = lines[0].length;
+    const stair = (s: string) => s[0] === " " && [...s].every((c, i) => i % 2 === 0 || c !== " " || i === s.length - 1);
+    const hit = hitRate(lines);
+    const bad =
+      title.includes("⚠") ? "flagged" :
+      lines.some((l) => l.length !== width) ? "ragged" :
+      !stair(lines[0]) ? "row 0" :
+      !stair(lines.map((l) => l[0]).join("")) ? "column 0" :
+      hit < minHit ? `dico ${Math.round(100 * hit)} %` :
+      // Clue cells read as letters merge words: the longest real ones are 16.
+      runsOf(lines).some((w) => w.length > 16) ? "merged run" :
+      // Published grids are one piece: islands are letters read as blanks.
+      !onePiece(lines) ? "islands" : "";
+    hits.push(hit);
+    if (bad) skipped.push(`${title.replace(/\s+⚠.*/, "")} (${bad})`);
+    else out.push(lines);
+  }
+  hits.sort((a, b) => a - b);
+  console.log(`OCR: ${out.length} grids kept, skipped ${skipped.join(", ")}`);
+  console.log(`dictionary hit rate per grid: min ${pct(hits[0])}, median ${pct(hits[hits.length >> 1])}, max ${pct(hits[hits.length - 1])}\n`);
+  return out;
+}
 const seen = new Set<string>();
 const grids: GridCell[][][] = [];
 for (const raw of blocks) {
@@ -46,6 +109,7 @@ const keys: [keyof GridQuality, string, number][] = [
   ["cornerShortShare", "BR≤3%", 100],
   ["cornerAcross", "BR→", 1],
   ["cornerDown", "BR↓", 1],
+  ["touchingShare", "touch%", 100],
 ];
 const row = (label: string, qs: GridQuality[], extra = "") =>
   console.log(
@@ -108,18 +172,27 @@ const dictSet = new Set(words);
 const vectors = loadVectors("fr-fr");
 const themes = (process.env.THEMES ?? "animaux,cuisine,mer,musique,sport,jardin").split(",");
 const seeds = Number(process.env.SEEDS ?? "2");
+const sizesOnly = process.env.SIZES?.split(",");
 const maxLen = process.env.MAXLEN ? Number(process.env.MAXLEN) : undefined;
 const all: GridQuality[] = [];
 for (const size of bySize.keys()) {
+  if (sizesOnly && !sizesOnly.includes(size)) continue;
   const [cols, rows] = size.split("×").map(Number);
   const qs: GridQuality[] = [];
   let themeN = 0;
+  let packMs = 0;
+  let cleaned = 0;
+  let totalMs = 0;
   let longestOurs = 0;
   const built: GridCell[][][] = [];
   for (const theme of themes) {
-    const pool = themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, Math.min(32, Math.max(12, Math.round((rows * cols) / 8))));
+    // BLANK=1: no theme words, the shaper alone (magazine grids have no theme).
+    const pool = process.env.BLANK ? [] : themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, Math.min(32, Math.max(12, Math.round((rows * cols) / 8))));
     for (let s = 0; s < seeds; s++) {
-      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, shape: maxLen ? { maxLen } : undefined, anchors: process.env.ANCHORS ? JSON.parse(process.env.ANCHORS) : undefined });
+      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, shape: { ...(maxLen ? { maxLen } : {}), ...(process.env.SHAPE ? JSON.parse(process.env.SHAPE, (_, v) => (v === "Infinity" ? Infinity : v)) : {}) }, pack: process.env.PACK ? JSON.parse(process.env.PACK, (_, v) => (v === "Infinity" ? Infinity : v)) : undefined, scoreWeights: process.env.SCORE ? JSON.parse(process.env.SCORE) : undefined, relaxWeights: process.env.RELAX ? JSON.parse(process.env.RELAX) : undefined, anchors: process.env.ANCHORS ? JSON.parse(process.env.ANCHORS) : undefined, cleanupMs: process.env.CLEANUP_MS ? Number(process.env.CLEANUP_MS) : undefined });
+      packMs += res.stats.packMs;
+      totalMs += res.stats.ms;
+      cleaned += res.stats.cleaned ?? 0;
       if (!res.cells) continue;
       qs.push(gridQuality(res.cells));
       built.push(res.cells);
@@ -130,7 +203,7 @@ for (const size of bySize.keys()) {
   all.push(...qs);
   profiles.push(profile(`ours ${size}`, built));
   layouts.push([`ours ${size}`, built]);
-  row(`ours  ${size}`, qs, `   solved ${qs.length}/${themes.length * seeds}, theme words ${(themeN / Math.max(1, qs.length)).toFixed(1)}, longest ${longestOurs}`);
+  row(`ours  ${size}`, qs, `   solved ${qs.length}/${themes.length * seeds}, theme words ${(themeN / Math.max(1, qs.length)).toFixed(1)}, longest ${longestOurs}, packMs ${Math.round(packMs / (themes.length * seeds))}, ms ${Math.round(totalMs / (themes.length * seeds))}, cleaned ${(cleaned / Math.max(1, qs.length)).toFixed(1)}`);
 }
 row("ours  all", all);
 for (const p of profiles) console.log(p);

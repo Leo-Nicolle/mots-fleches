@@ -124,7 +124,8 @@
   border: none;
 }
 
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.segmented button[aria-checked="true"] {
   font-weight: 600;
   color: var(--mf-ink);
   background: var(--mf-surface);

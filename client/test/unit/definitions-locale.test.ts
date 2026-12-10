@@ -108,4 +108,45 @@ describe.skipIf(!available)("shipped fr-fr definitions", () => {
       expect(new Set(clues).size).toBe(clues.length);
     }
   });
+
+  describe("définition accordée check", () => {
+    it("flags a clue whose head word does not agree, with the form to write", () => {
+      const [issue] = search.checkAgreement([{ word: "LIONS", clue: "FÉLIN" }]);
+      expect(issue.head).toBe("FÉLIN");
+      expect(issue.headLabel).toBe("singulier");
+      expect(issue.wordLabel).toBe("pluriel");
+      expect(issue.expected).toBe("FÉLINS");
+      // the agreed clue is not a warning
+      expect(search.checkAgreement([{ word: "LIONS", clue: "FÉLINS" }])).toEqual([]);
+    });
+
+    it("flags an adjective in the wrong gender and number", () => {
+      // Morphalou states adjective genders, so `VÉGÉTAL` stands out against the
+      // feminine plural it should be.
+      const [issue] = search.checkAgreement([{ word: "VÉGÉTALES", clue: "VÉGÉTAL" }]);
+      expect(issue.headLabel).toBe("masculin singulier");
+      expect(issue.wordLabel).toBe("féminin pluriel");
+      expect(issue.expected).toBe("VÉGÉTALES");
+    });
+
+    it("judges a verb clue on its tense, person and number", () => {
+      // OMIRENT is *omettre* at the passé simple, 3rd person plural: a present
+      // tense clue is not agreed, a passé simple one is.
+      const [issue] = search.checkAgreement([{ word: "OMIRENT", clue: "OUBLIENT" }]);
+      expect(issue.headLabel).toBe("présent 3e pers. pluriel");
+      expect(issue.expected).toBe("OUBLIÈRENT");
+      expect(search.checkAgreement([{ word: "OMIRENT", clue: "OUBLIÈRENT" }])).toEqual([]);
+    });
+
+    it("stays quiet where the map cannot judge the pair", () => {
+      // a word outside the morphology map, and a clue with no known head
+      expect(search.checkAgreement([{ word: "ABACA", clue: "FÉLIN" }])).toEqual([]);
+      expect(search.checkAgreement([{ word: "LIONS", clue: "ZZZZ" }])).toEqual([]);
+      // a verb answer with a noun clue: no shared family, so no verdict
+      expect(search.checkAgreement([{ word: "OMIRENT", clue: "CHAT" }])).toEqual([]);
+      // a noun's gender is not compared: Morphalou leaves the *Nom commun*
+      // gender empty, so `chatte` and `chat` agree as far as the check knows
+      expect(search.checkAgreement([{ word: "CHATTE", clue: "CHAT" }])).toEqual([]);
+    });
+  });
 });

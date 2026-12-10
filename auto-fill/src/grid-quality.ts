@@ -47,6 +47,11 @@ export interface GridQuality {
   /** Lengths of the across / down words through the bottom-right cell (0 = clue cell). */
   cornerAcross: number;
   cornerDown: number;
+  /**
+   * Share of clue cells off the row-0 / column-0 staircase with another such
+   * clue cell beside them (as in `gridLayout`). Magazine grids: ~1 %.
+   */
+  touchingShare: number;
 }
 
 export interface Word {
@@ -192,6 +197,15 @@ export function gridQuality(cells: GridCell[][]): GridQuality {
       if (L <= 3) cornerShorts++;
     }
   }
+  let inner = 0;
+  let touching = 0;
+  const innerClue = (x: number, y: number) => x >= 1 && y >= 1 && x < cols && y < rows && cells[y][x].definition;
+  for (let y = 1; y < rows; y++)
+    for (let x = 1; x < cols; x++) {
+      if (!cells[y][x].definition) continue;
+      inner++;
+      if (innerClue(x - 1, y) || innerClue(x + 1, y) || innerClue(x, y - 1) || innerClue(x, y + 1)) touching++;
+    }
   const last = total - 1;
   const connectivity = algebraicConnectivity(words.length, edges);
   const checkedRate = checkable ? checked / checkable : 0;
@@ -213,6 +227,7 @@ export function gridQuality(cells: GridCell[][]): GridQuality {
     cornerShortShare: cornerWords ? cornerShorts / cornerWords : 0,
     cornerAcross: across[last] >= 0 ? words[across[last]].cells.length : 0,
     cornerDown: down[last] >= 0 ? words[down[last]].cells.length : 0,
+    touchingShare: inner ? touching / inner : 0,
   };
 }
 
@@ -228,20 +243,24 @@ export const GRID_SCORE_WEIGHTS = {
   twoShare: -1,
   cornerShortShare: -0.5,
   clueDensity: -1,
+  touchingShare: 0,
 };
+
+export type GridScoreWeights = typeof GRID_SCORE_WEIGHTS;
 
 /**
  * One number to rank grids of the same size (higher is better).
  * `themeCoverage` = share of cells holding theme letters.
  */
-export function gridScore(q: GridQuality, themeCoverage = 0): number {
-  const w = GRID_SCORE_WEIGHTS;
+export function gridScore(q: GridQuality, themeCoverage = 0, weights: Partial<GridScoreWeights> = {}): number {
+  const w = { ...GRID_SCORE_WEIGHTS, ...weights };
   return (
     w.themeCoverage * themeCoverage +
     w.checkedRate * q.checkedRate +
     w.avgLength * q.avgLength +
     w.twoShare * q.twoShare +
     w.cornerShortShare * q.cornerShortShare +
-    w.clueDensity * q.clueDensity
+    w.clueDensity * q.clueDensity +
+    w.touchingShare * q.touchingShare
   );
 }

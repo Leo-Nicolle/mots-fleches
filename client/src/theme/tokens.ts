@@ -38,6 +38,9 @@ export const colors = {
   ok: "#1F7A3A",
   okDot: "#A3F7B5",
 
+  /** Advisory, not an error (the check step's agreement warnings). */
+  warn: "#B4690E",
+  warnSoft: "#FCEEDC",
   info: "#2B4F86",
   infoSoft: "#A9C6F2",
 } as const;

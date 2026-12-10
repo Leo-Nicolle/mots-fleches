@@ -13,7 +13,10 @@ import {
   inflections,
   themeConstruct,
   PatternCounter,
+  runsOf,
 } from '../src/theme-pack'
+import { cleanUp } from '../src/grid-cleanup'
+import { gridQuality, gridScore } from '../src/grid-quality'
 import type { Board } from '../src/theme-pack'
 import type { GridCell } from '../src/index'
 
@@ -85,6 +88,40 @@ describe('packThemeWords', () => {
     const after = { x: p.x + dx * 3, y: p.y + dy * 3 }
     if (before.x >= 0 && before.y >= 0) expect(b.def[at(b, before.x, before.y)]).toBe(1)
     if (after.x < 5 && after.y < 5) expect(b.def[at(b, after.x, after.y)]).toBe(1)
+  })
+
+  it('does not take a placement whose look-ahead costs more than a theme word is worth', () => {
+    const ab = new DictionaryIndex(abDictionary(7))
+    // Nothing is free (a cost is ≥ 0), so -1 refuses every placement.
+    expect(packThemeWords(ab, emptyBoard(7, 7), ['ABBA'], { rng: mulberry32(1), wordValue: -1 }).placed).toHaveLength(0)
+    expect(packThemeWords(ab, emptyBoard(7, 7), ['ABBA'], { rng: mulberry32(1), wordValue: Infinity }).placed).toHaveLength(1)
+  })
+
+  it('steers words away from running parallel one line apart', () => {
+    const ab = new DictionaryIndex(abDictionary(7))
+    const words = ['ABBA', 'BAAB', 'ABAB']
+    const parallelPairs = (placed: { x: number; y: number; direction: string; word: string }[]) => {
+      let n = 0
+      for (const p of placed)
+        for (const q of placed) {
+          if (p === q || p.direction !== q.direction) continue
+          const h = p.direction === 'horizontal'
+          const gap = h ? q.y - p.y : q.x - p.x
+          const [ps, qs] = h ? [p.x, q.x] : [p.y, q.y]
+          if (gap === 2 && Math.min(ps + p.word.length, qs + q.word.length) - Math.max(ps, qs) >= 2) n++
+        }
+      return n
+    }
+    const off = packThemeWords(ab, emptyBoard(7, 7), words, {
+      rng: mulberry32(1),
+      wordValue: Infinity,
+      leftover: { single: 0, two: 0, parallel1: 0, parallel2: 0 },
+    })
+    const on = packThemeWords(ab, emptyBoard(7, 7), words, { rng: mulberry32(1), wordValue: Infinity })
+    expect(off.placed).toHaveLength(3)
+    expect(parallelPairs(off.placed)).toBeGreaterThan(0)
+    expect(on.placed).toHaveLength(3)
+    expect(parallelPairs(on.placed)).toBe(0)
   })
 
   it('skips a word that cannot fit anywhere', () => {
@@ -219,5 +256,59 @@ describe('buildShape + themeConstruct', () => {
     expect(wallClues(b)).toEqual([])
     expect(cluesAssignable(b, runsInfo(b))).toBe(true)
     expect(lettersConnected(b)).toBe(true)
+  })
+})
+
+describe('cleanUp', () => {
+  const dict = new DictionaryIndex(abDictionary(6))
+  const words = new Set(abDictionary(6))
+  /** '#' = clue cell. */
+  const grid = (lines: string[]): GridCell[][] =>
+    lines.map((l, y) => [...l].map((ch, x) => ({ x, y, definition: ch === '#', text: ch === '#' ? '' : ch })))
+
+  it('removes the clue cell boxing in a 1-letter piece and a 2-letter word, keeping the grid valid', () => {
+    const before = grid([
+      '#A#A#',
+      'AAAAA',
+      '#A#AA', // inner clue cell: A alone on its left, AA on its right
+      'AAAAA',
+      '#AAAA',
+    ])
+    const theme = [{ word: 'AAAAA', x: 0, y: 1, direction: 'horizontal' as const }]
+    const tidy = cleanUp(dict, before, theme, { deadline: performance.now() + 2000, maxLen: 6 })
+    expect(tidy).not.toBeNull()
+    const g = tidy!.cells
+    expect(g[2][2].definition).toBe(false)
+    expect(gridScore(gridQuality(g), 5 / 25)).toBeGreaterThan(gridScore(gridQuality(before), 5 / 25))
+    // Theme letters stay; every run is a word; every clue cell defines one.
+    for (let x = 0; x < 5; x++) expect(g[1][x].text).toBe('A')
+    for (const r of buildRuns(g)) {
+      if (r.length < 2) continue
+      expect(words.has(r.cells.map(({ x, y }) => g[y][x].text).join(''))).toBe(true)
+    }
+    const b = emptyBoard(5, 5)
+    g.forEach((row, y) => row.forEach((c, x) => {
+      b.def[at(b, x, y)] = c.definition ? 1 : 0
+      b.txt[at(b, x, y)] = c.text
+    }))
+    expect(wallClues(b)).toEqual([])
+    expect(cluesAssignable(b, runsOf(b))).toBe(true)
+    // The fill lists the words that are not all theme letters, as written.
+    expect(tidy!.fill.length).toBe(buildRuns(g).filter((r) => r.length >= 2).length - 1)
+    for (const p of tidy!.fill) expect(p.word).toBe(p.cells.map(({ x, y }) => g[y][x].text).join(''))
+  })
+
+  it('never removes a clue cell closing a theme word', () => {
+    const before = grid([
+      '#A#A#',
+      'AAAAA',
+      '#A#AA',
+      'AAAAA',
+      '#AAAA',
+    ])
+    // AA on row 2 is a theme word: its closing clue cell (2, 2) is fixed.
+    const theme = [{ word: 'AA', x: 3, y: 2, direction: 'horizontal' as const }]
+    const tidy = cleanUp(dict, before, theme, { deadline: performance.now() + 2000, maxLen: 6 })
+    expect(tidy?.cells[2][2].definition ?? true).toBe(true)
   })
 })

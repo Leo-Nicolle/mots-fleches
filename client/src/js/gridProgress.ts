@@ -1,6 +1,8 @@
 import { clueParagraphIndex } from "grid";
-import type { ArrowDir, Bounds, Direction, Grid } from "grid";
+import type { ArrowDir, Bounds, Cell, Direction, Grid } from "grid";
 import { getParagraph } from "./definitionText";
+import { normalizeClue } from "../worker/utils/normalize";
+import type { AgreementIssue } from "../worker/utils/definition-search";
 import type { Step } from "../types";
 
 /**
@@ -77,6 +79,70 @@ export function gridSlots(grid: Grid): { bounds: Bounds; dir: Direction }[] {
       .filter((b) => b.length >= 2)
       .map((bounds) => ({ bounds, dir }))
   );
+}
+
+/** A word with the clue typed for it: one per slot fed by exactly one arrow. */
+export type ClueSlot = {
+  /** Position in the list, so a worker answer can be matched back to it. */
+  id: number;
+  /** The answer, as the grid holds it (bare letters). */
+  word: string;
+  /** The clue as the checker reads it — see `normalizeClue`. */
+  clue: string;
+  /** The definition cell holding that clue… */
+  cell: Cell;
+  /** …and which of its two paragraphs (`0` top, `1` bottom). */
+  line: 0 | 1;
+  dir: Direction;
+  bounds: Bounds;
+};
+
+/** One clue the checker disagrees with, attached to the slot it belongs to. */
+export type AgreementRow = AgreementIssue & {
+  cell: Cell;
+  /** paragraph of the cell's text this clue is written in */
+  line: 0 | 1;
+  dir: Direction;
+  bounds: Bounds;
+};
+
+/**
+ * The clue written for each word, in the order the definitions step lists them:
+ * a slot fed by exactly one arrow, holding a complete word and a written clue.
+ *
+ * The clue is normalized here, not raw: a definition cell stores its text laid
+ * out for the cell (`CRITIQUE-\nRONT`), and the raw text would both hide the head
+ * word and never match the answer's `clue` back to this slot.
+ */
+export function clueSlots(grid: Grid): ClueSlot[] {
+  const slots: ClueSlot[] = [];
+  for (const { bounds, dir } of gridSlots(grid)) {
+    const feeds = slotFeeds(grid, bounds, dir);
+    if (feeds.length !== 1 || !feeds[0].text) continue;
+    const word = bounds.cells.map((c) => c.text || "").join("");
+    // An incomplete slot has no word to agree with (it is already reported as
+    // such, and the fold would judge half of it).
+    if (word.length !== bounds.length) continue;
+    const clue = normalizeClue(feeds[0].text);
+    if (!clue) continue;
+    const { x, y, line } = feeds[0];
+    slots.push({ id: slots.length, word, clue, cell: grid.cells[y][x], line, dir, bounds });
+  }
+  return slots;
+}
+
+/**
+ * Attach a worker answer to the slots it was asked about, dropping the ones that
+ * no longer match: the grid keeps moving between the request and its answer, and
+ * ids are positions, so a stale answer must not land on another slot.
+ */
+export function agreementRows(asked: ClueSlot[], issues: AgreementIssue[]): AgreementRow[] {
+  const byId = new Map(asked.map((slot) => [slot.id, slot]));
+  return issues.flatMap((issue) => {
+    const slot = byId.get(issue.id);
+    if (!slot || slot.word !== issue.word || slot.clue !== issue.clue) return [];
+    return [{ ...issue, cell: slot.cell, line: slot.line, dir: slot.dir, bounds: slot.bounds }];
+  });
 }
 
 export function computeProgress(grid: Grid): GridProgress {

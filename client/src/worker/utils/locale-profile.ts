@@ -100,6 +100,19 @@ export type LocaleProfile = {
    * in the language of the locale.
    */
   describe(meta: Meta, lemmaTitle: string): string;
+  /**
+   * Short label of one reading's morphology, for the *définition accordée*
+   * check (`"masculin pluriel"`, `"passé simple 3e pers. pluriel"`). Same
+   * wording as {@link LocaleProfile.describe}, without the lemma.
+   */
+  features(meta: Meta): string;
+  /**
+   * Whether the check step compares the head word of a typed clue with its
+   * answer (advisory, never blocking). Off by default: the check can only
+   * judge a locale whose morphology map covers its words *and* whose clues are
+   * inflected at all.
+   */
+  checkAgreement: boolean;
 };
 
 // ── French ──────────────────────────────────────────────────────────────────
@@ -147,6 +160,39 @@ const FR_FUNCTION_WORDS: Record<string, FunctionWord> = {
   CES: { masc: "CE", fem: "CETTE", mascPl: "CES", femPl: "CES" },
 };
 
+const FR_MODES: Record<string, string> = {
+  subjunctive: "subjonctif",
+  conditional: "conditionnel",
+  imperative: "impératif",
+};
+
+const FR_TENSES: Record<string, string> = {
+  present: "présent",
+  imperfect: "imparfait",
+  future: "futur",
+  simplePast: "passé simple",
+  past: "passé",
+};
+
+const FR_PERSONS: Record<string, string> = {
+  firstPerson: "1re pers.",
+  secondPerson: "2e pers.",
+  thirdPerson: "3e pers.",
+};
+
+const FR_GENRES: Record<string, string> = {
+  masculine: "masculin",
+  feminine: "féminin",
+  neuter: "neutre",
+  invariable: "invariable",
+};
+
+const FR_NOMBRES: Record<string, string> = {
+  singular: "singulier",
+  plural: "pluriel",
+  invariable: "invariable",
+};
+
 /** Short French description of a form's morphology ("passé simple 1re pers."). */
 function describeFrench(meta: Meta): string {
   if (meta.categorie === "Verbe") {
@@ -154,24 +200,25 @@ function describeFrench(meta: Meta): string {
     if (meta.mode === "participle") {
       return meta.temps === "past" ? "participe passé" : "participe présent";
     }
-    const tense = (
-      { present: "présent", imperfect: "imparfait", future: "futur", simplePast: "passé simple", past: "passé" } as Record<string, string>
-    )[meta.temps] ?? "";
-    const mode = (
-      { subjunctive: "subjonctif", conditional: "conditionnel", imperative: "impératif" } as Record<string, string>
-    )[meta.mode] ?? "";
-    const person = (
-      { firstPerson: "1re pers.", secondPerson: "2e pers.", thirdPerson: "3e pers." } as Record<string, string>
-    )[meta.personne] ?? "";
-    return [mode, tense, person].filter(Boolean).join(" ");
+    return [FR_MODES[meta.mode], FR_TENSES[meta.temps], FR_PERSONS[meta.personne]]
+      .filter(Boolean)
+      .join(" ");
   }
-  const parts: string[] = [];
-  if (meta.genre === "feminine") parts.push("féminin");
-  else if (meta.genre === "masculine") parts.push("masculin");
-  if (meta.nombre === "plural") parts.push("pluriel");
-  else if (meta.nombre === "singular") parts.push("singulier");
-  else if (meta.nombre === "invariable") parts.push("invariable");
-  return parts.join(" ");
+  return [FR_GENRES[meta.genre], FR_NOMBRES[meta.nombre]].filter(Boolean).join(" ");
+}
+
+/**
+ * The same label, with the number a verb's person leaves out: the check step
+ * compares a clue with its answer field by field, so `IL` vs `ILS` has to read
+ * as a difference (`passé simple 3e pers. singulier` / `… pluriel`).
+ */
+function featuresFrench(meta: Meta): string {
+  if (meta.categorie !== "Verbe" || meta.mode === "infinitive" || meta.mode === "participle") {
+    return describeFrench(meta);
+  }
+  return [FR_MODES[meta.mode], FR_TENSES[meta.temps], FR_PERSONS[meta.personne], FR_NOMBRES[meta.nombre]]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export const frFr: LocaleProfile = {
@@ -185,6 +232,8 @@ export const frFr: LocaleProfile = {
     const label = describeFrench(meta);
     return label ? `${label} de ${lemmaTitle}` : `forme de ${lemmaTitle}`;
   },
+  features: featuresFrench,
+  checkAgreement: true,
 };
 
 // ── Spanish ─────────────────────────────────────────────────────────────────
@@ -314,6 +363,12 @@ export const esEs: LocaleProfile = {
     const label = describeSpanish(meta);
     return label ? `${label} de ${lemmaTitle}` : `forma de ${lemmaTitle}`;
   },
+  features: describeSpanish,
+  // A Spanish clue in `es-es.zip` is a Wikcionario *definition* ("Casa o
+  // edificio…"), not a one-word clue, so its head word is not the word the
+  // puzzle player meets and agreement would fire on the gloss's own syntax.
+  // Off until the C3 shortening pass gives Spanish real clues.
+  checkAgreement: false,
 };
 
 // ── English ─────────────────────────────────────────────────────────────────
@@ -407,6 +462,11 @@ export const enEn: LocaleProfile = {
     const label = describeEnglish(meta);
     return label ? `${label} of ${lemmaTitle}` : `form of ${lemmaTitle}`;
   },
+  features: describeEnglish,
+  // English does not re-inflect (`inflect: false`), so there is no agreement
+  // to check: `a`/`an` is phonetic and the rest of the closed class is
+  // invariant.
+  checkAgreement: false,
 };
 
 const PROFILES: Record<string, LocaleProfile> = {

@@ -139,6 +139,12 @@ const props = defineProps<{
   style: GridStyle;
   progress: GridProgress;
   version: number;
+  /**
+   * Which clue of the focused cell to open (`0` top, `1` bottom). The check step
+   * passes it so a wrong definition opens in the field that holds it, not in
+   * whichever clue comes first.
+   */
+  focusLine?: number;
 }>();
 const emit = defineEmits<{
   (event: "update"): void;
@@ -202,11 +208,20 @@ const previewClues = computed(() =>
 // Clicking a definition cell on the grid selects its clue for the current
 // direction (a mention elsewhere sets it), else its first clue.
 watch(
-  () => [props.focus.x, props.focus.y, props.focus.definition, props.dir],
+  () => [props.focus.x, props.focus.y, props.focus.definition, props.dir, props.focusLine],
   () => {
     if (!props.focus.definition) return;
     const inCell = clues.value.filter((c) => Grid.equal(c.cell, props.focus));
     const sameDir = inCell.filter((c) => c.dir === props.dir);
+    // an explicit paragraph (the check step's list) wins over the direction's
+    // first clue: it names the field the wrong definition is written in
+    const named = props.focusLine === undefined
+      ? undefined
+      : inCell.find((c) => c.line === props.focusLine);
+    if (named) {
+      activeKey.value = named.key;
+      return;
+    }
     if (active.value && (sameDir.length ? sameDir : inCell).includes(active.value)) return;
     const c = sameDir[0] ?? inCell[0];
     if (c) activeKey.value = c.key;

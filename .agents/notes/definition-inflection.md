@@ -172,6 +172,115 @@ re-inflected: the user wrote them for a form.
   re-inflected clue must render `VÉGÉTALES` / `PEQUEÑAS`, and reading the key
   back would strip the accents (fixed in phase B).
 
+## The check step: *définition accordée*
+
+The editor's check step (Vérifier) lists the clues typed on the grid whose head
+word is not inflected like the answer — `FÉLIN` for LIONS, `OUBLIE` for
+OMIRENT — as an **advisory** warning with the form to write. It never counts as
+a blocking point and never blocks the export. Shipped for French only.
+
+`WordsSearch.checkAgreement(pairs)` (`definition-search.ts`) takes
+`{ word, clue }` pairs (the answer as the grid holds it, the typed clue) and
+returns the ones that disagree:
+
+1. **the head word** is the clue's first *content* word, read off the UPOS
+   tagger (`QUI SE RAPPORTE AUX FÉLINS` → `RAPPORTE`, `LE PETIT CHAT` →
+   `PETIT`). Determinants, pronouns, prepositions and contractions are skipped;
+   without a tagger the profile's closed-class tables (`functionWords`,
+   `complements`, `sentenceStarters`) stand in.
+   The clue is read **as drawn**: a definition cell stores its text laid out for
+   the cell, and `hyphenateWord` (`js/definitionLayout.ts`) breaks an over-long
+   word with a hyphen (`CRITIQUE-\nRONT`) and wraps the rest with newlines, so
+   `normalizeClue` (exported by `definition-search.ts`) undoes the hyphen break
+   and collapses whitespace first. Both sides of the round trip normalize: the
+   check step sends the normalized clue and matches a worker answer back to its
+   slot on that same string — comparing the raw cell text drops every wrapped
+   clue silently, which is what the first version did (`RAILLERONS` +
+   "Critiqueront" stored as `Critique-\nront` produced no warning at all).
+2. the head is compared with the answer in **one family** that both sides have a
+   reading for — noun (`nombre`), adjective (`nombre`, `genre`), participle
+   (`mode`, `temps`, `nombre`, `genre`) or finite verb (`mode`, `temps`,
+   `personne`, `nombre`). The tagger decides which family is tried first,
+   because it says what the head word *is* here: `SAILLIE OSSEUSE` heads a noun
+   phrase although *saillie* is also the participle of *saillir*.
+3. a feature is compared only where **both sides state one** (`-` and
+   `invariable` say nothing), and the stated values only have to **intersect**:
+   `CONSTERNE` is listed as the imperative *and* the indicative, so a clue that
+   matches either reading reads correctly. **One agreeing reading clears the
+   pair** — the check would rather say nothing than argue about a homograph —
+   and a pair no family covers gets no verdict at all.
+4. the rewrite hint (`expected`) is the head word re-inflected to the answer's
+   features, and is only offered when it is the same word written to agree: a
+   verb re-conjugated (`OUBLIENT` → `OUBLIÈRENT`, `saisit` → `SAISIR` for
+   RATTRAPER), a word re-numbered (`FÉLIN` → `FÉLINS`) or a form of the answer's
+   own lemma (`CHAT` → `CHATTE`). Otherwise the warning stands without a rewrite
+   — `OUVRAGES` for ANNALES could only "become" `OUVRAGÉES`, which is a
+   different word. `inflect` compares a field as *unknown-equal-unknown*
+   (`sameField`): an infinitive row has no number, and demanding one is what used
+   to hide the RATTRAPER rewrite.
+
+**Measured** on the shipped `fr-fr` data: 4 054 sampled `(word, first clue)`
+pairs flag 89 (**2.2 %**), 68 with a rewrite hint. The residue is mostly a
+genuine agreement break (a plural clue head for a singular answer); the noise is
+a context-free tagger mis-tag and a few participle homographs.
+
+**What it deliberately does not judge** (the data does not carry it):
+
+- a *Nom commun*'s **gender** — Morphalou leaves most of them empty, so `CHATTE`
+  and `CHAT` agree as far as the check knows. Adjective genders *are* compared
+  (`VÉGÉTAL` for `VÉGÉTALES` is flagged), and so is a noun's **number**.
+- a clue whose head is **another family** than the answer's (a verb headed by a
+  noun): there is nothing to compare, so there is no verdict.
+- a clue whose head the morphology map does not know at all.
+
+Scope per locale (`LocaleProfile.checkAgreement`): `fr-fr` on; `es-es` off (a
+Spanish "clue" in the shipped data is a Wikcionario gloss, so agreement would
+fire on the gloss's own syntax) and `en-en` off (English is not re-inflected at
+all).
+
+The wiring is the definition worker (`checkagreement` → `checkagreement-result`,
+after the POS model has loaded, like a lookup), `workerController.checkAgreement`
+on the main thread, and `Editor.vue`, which builds the pairs through
+`clueSlots()` (`js/gridProgress.ts`: `gridSlots` + `slotFeeds`, one clue per slot
+fed by exactly one arrow, keyed by its order so the answer can be matched back),
+throttles the request, attaches the answer with `agreementRows()` (dropping an
+answer whose word/clue no longer matches the slot it was asked about), and keeps
+the rows. `CheckStep.vue` renders them as links to the definition field that
+holds the text.
+
+The rows live in the **editor**, not in the check step, because the step bar
+shows the count from *every* step: the request runs on each grid change (a few
+clues, one throttle, an idle definition worker), and the "Vérifier" tab reads
+`{n} accord(s) à corriger` in the advisory `warn` tone instead of `rien à régler`
+when the grid is otherwise valid. The warning never counts as a blocking point,
+so the export and the telemetry stages are untouched.
+
+A row is an action, and which one depends on whether it carries a rewrite:
+
+- **with `expected`** — a click writes it into the clue, in place: the editor
+  replaces the head word in the clue's own paragraph (`replaceHeadWord`, which
+  finds it through `normalizeClue` so a word the cell split as `sai-\nsit` still
+  matches, and follows the casing the user wrote), re-lays the cell out and saves.
+  Nothing is retyped by hand and the row disappears when the check re-runs.
+- **without `expected`** — a click opens the definitions step on the cell *and*
+  the paragraph the wrong clue is written in (`ClueSlot.line` →
+  `AgreementRow.line` → `Editor.focusLine` → `DefinitionsStep.focusLine`), since a
+  cell that feeds two words keeps one clue per paragraph and the first one is not
+  always the wrong one.
+
+A definition cell that feeds two words (`FIGEAIT` down-right and `RAILLERONS`
+down, from one cell of a real grid) holds **one clue per paragraph**; the
+definitions step shows a field per clue, so the text lands in the right one, and
+`slotFeeds` reads the matching paragraph (`clueParagraphIndex`). A clue typed
+straight into the cell on the grid lands in the top paragraph, i.e. on the first
+arrow — which is why the check reports the *cell's* top word when that happens.
+
+Clicking a suggested definition now **replaces** the field's clue
+(`setParagraph`), the top or the bottom one depending on which is being edited;
+it used to append on a new line, which left two definitions in a single
+paragraph — one arrow's worth of text for two words, and only the first one read
+as the clue.
+
 ## What phase A does *not* fix: paraphrase floods and piles
 
 The lexical dedupe only removes clues that **fold alike**. Two source problems
@@ -237,16 +346,19 @@ SALON`, `A LA BONNE FRANQUETTE`), and the placement paths write it:
   and the map build; `scripts/build-definitions.test.mjs` covers the picker.
 - `client/src/worker/utils/normalize.ts` — the fold, the spaced form, the map.
 - `client/src/worker/utils/dico.ts` — folded word index + `spaced()`.
-- `client/src/worker/utils/definition-search.ts` — resolution, inflection, dedupe.
+- `client/src/worker/utils/definition-search.ts` — resolution, inflection, dedupe,
+  and `checkAgreement` (the check step's *définition accordée* list).
 - `client/src/worker/utils/locale-profile.ts` — per-locale tables, note wording,
-  `inflect` switch, tagger URLs.
+  `inflect` switch, `features`/`checkAgreement` (the check step), tagger URLs.
 - `client/src/worker/utils/pos-tagger.ts` — WASM tagger loader (`loadPos`,
   `tagTokens`); compiles the kernel once, instantiates one model at a time.
 - `client/src/worker/workers/definition.ts` — builds the resolver for the
-  locale, loads its model, awaits on first search.
+  locale, loads its model, awaits on first search, and answers `checkagreement`.
 - `client/src/worker/index.ts` — `_fetchLocale` reads `morpho-map.txt` then
   `morphalou-map.txt`, and tells the definition worker the locale;
-  `spaced()` for the main thread.
+  `spaced()` and `checkAgreement()` for the main thread.
+- `client/src/components/steps/CheckStep.vue` — the check step: the blocking
+  points, plus the advisory *définition accordée* list.
 - `scripts/build-morphology.mjs` — the UD-treebank → map build (es/en);
   `scripts/build-morphology.test.mjs` covers it.
 - `grid/src/Grid.ts` — `setWord` writes the walls.

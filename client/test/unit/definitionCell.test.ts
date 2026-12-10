@@ -7,7 +7,7 @@ import {
   definitionSplit,
   definitionTextSize,
 } from "../../src/components/svg-renderer/utils";
-import { appendToParagraph, displayParagraph, getParagraph, setParagraph } from "../../src/js/definitionText";
+import { displayParagraph, getParagraph, replaceHeadWord, setParagraph } from "../../src/js/definitionText";
 
 const style = defaultStyles;
 const cw = cellWidth(style);
@@ -113,11 +113,12 @@ describe("paragraph helpers", () => {
     expect(setParagraph("a\n\nb", 0, "x\n\ny")).toBe("x\ny\n\nb");
   });
 
-  it("appends a suggestion to the right clue, or fills it when empty", () => {
-    expect(appendToParagraph("capitale\n\nfleuve", 1, "cours d'eau")).toBe("capitale\n\nfleuve\ncours d'eau");
-    expect(appendToParagraph("capitale", 1, "fleuve")).toBe("capitale\n\nfleuve");
-    expect(appendToParagraph("", 0, "capitale")).toBe("capitale");
-    expect(appendToParagraph("capitale\n\nfleuve", 0, "ville")).toBe("capitale\nville\n\nfleuve");
+  it("replaces one clue and leaves the other alone (a clicked suggestion)", () => {
+    // a suggestion *replaces* the field being edited: it must never end up
+    // appended to the clue, which is how a cell got two definitions at once
+    expect(setParagraph("capitale\n\nfleuve", 1, "cours d'eau")).toBe("capitale\n\ncours d'eau");
+    expect(setParagraph("capitale", 1, "fleuve")).toBe("capitale\n\nfleuve");
+    expect(setParagraph("capitale\n\nfleuve", 0, "ville")).toBe("ville\n\nfleuve");
   });
 });
 
@@ -151,5 +152,30 @@ describe("displayParagraph", () => {
     expect(displayParagraph("capitale", undefined)).toBe("capitale");
     expect(displayParagraph("capitale\nde", "capitale de")).toBe("capitale\nde");
     expect(displayParagraph("ville", "capitale\n")).toBe("ville");
+  });
+});
+
+describe("replaceHeadWord", () => {
+  it("rewrites the head word and keeps the rest of the clue", () => {
+    expect(replaceHeadWord("saisit vite", "saisit", "SAISIR")).toBe("saisir vite");
+    expect(replaceHeadWord("il saisit tout", "saisit", "SAISIR")).toBe("il saisir tout");
+  });
+
+  it("follows the casing the clue was written in", () => {
+    expect(replaceHeadWord("SAISIT VITE", "SAISIT", "SAISIR")).toBe("SAISIR VITE");
+    expect(replaceHeadWord("Saisit vite", "Saisit", "SAISIR")).toBe("Saisir vite");
+  });
+
+  it("finds a head word the cell layout split over two lines", () => {
+    // `hyphenateWord` breaks an over-long word exactly like this
+    expect(replaceHeadWord("sai-\nsit vite", "saisit", "SAISIR")).toBe("saisir vite");
+  });
+
+  it("keeps the punctuation the clue word carried", () => {
+    expect(replaceHeadWord("saisit, puis court", "saisit,", "SAISIR")).toBe("saisir, puis court");
+  });
+
+  it("leaves the clue alone when the word is not there", () => {
+    expect(replaceHeadWord("attrape vite", "saisit", "SAISIR")).toBe("attrape vite");
   });
 });

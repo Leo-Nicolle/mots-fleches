@@ -43,6 +43,13 @@ describe('gridQuality', () => {
     expect(q.cornerDown).toBe(4)
   })
 
+  it('counts clue cells side by side off the staircase', () => {
+    expect(q.touchingShare).toBe(0) // (2,3) is the only one
+    const t = gridQuality(grid(['#A#B#', 'CD#EF', '#G#HI', 'JKLMN']))
+    // Off the staircase: (2,1) and (2,2) touch each other.
+    expect(t.touchingShare).toBe(1)
+  })
+
   it('scores more theme letters and fewer short words higher', () => {
     expect(gridScore(q, 0.5)).toBeGreaterThan(gridScore(q, 0))
     expect(gridScore({ ...q, twoShare: 0 })).toBeGreaterThan(gridScore(q))

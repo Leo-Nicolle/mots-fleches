@@ -141,6 +141,10 @@ type DeathCause =
       otherSlotId: number;
       /** True when the other slot was already empty (a cascade, not a clash). */
       sourceWasEmpty: boolean;
+      /** Letters the dead slot still allowed at the square, just before it died. */
+      letters?: string;
+      /** Letters the other slot allowed at the square at that moment. */
+      otherLetters?: string;
     };
 
 // ─── Solver ─────────────────────────────────────────────────────────────
@@ -527,13 +531,27 @@ export class AC3Solver {
       }
     }
 
+    // About to empty the target: keep both sides' letters at the square as
+    // propagation left them, which is what actually made them disagree.
+    const dying = !this.deathCause.has(arc.target) && !hasOverlap(domTarget, supported);
+    const clashLetters = dying
+      ? {
+          letters: lettersAt(domTarget, laTarget, posTarget),
+          otherLetters: lettersAt(domSource, laSource, posSource),
+        }
+      : undefined;
+
     const changed = domTarget.andWith(supported);
-    if (changed && domTarget.isEmpty()) this.recordClash(arc, false);
+    if (changed && domTarget.isEmpty()) this.recordClash(arc, false, clashLetters);
     return changed;
   }
 
   /** Record the immediate cause when a slot's domain first becomes empty. */
-  private recordClash(arc: Arc, sourceWasEmpty: boolean): void {
+  private recordClash(
+    arc: Arc,
+    sourceWasEmpty: boolean,
+    clashLetters?: { letters: string; otherLetters: string }
+  ): void {
     if (this.deathCause.has(arc.target)) return;
     this.deathCause.set(arc.target, {
       kind: "clash",
@@ -541,6 +559,7 @@ export class AC3Solver {
       posOther: arc.posSource,
       otherSlotId: arc.source,
       sourceWasEmpty,
+      ...clashLetters,
     });
   }
 
@@ -810,9 +829,20 @@ export class AC3Solver {
     const { x, y } = slot.cells[cause.posSelf];
     const other = this.slots[cause.otherSlotId];
 
-    // Letters each side's own pattern allows at this square, read from the
-    // pattern-only domains so the result is deterministic even though both
-    // domains are empty by the time we diagnose.
+    // Letters recorded when the slot died: what propagation actually left.
+    if (cause.letters !== undefined && cause.otherLetters !== undefined) {
+      return {
+        x,
+        y,
+        reason: "clash",
+        slotId: slot.id,
+        otherSlotId: cause.otherSlotId,
+        letters: cause.letters,
+        otherLetters: cause.otherLetters,
+      };
+    }
+
+    // Fallback: letters each side's own pattern allows at this square.
     const laSelf = this.dict.letterAt.get(slot.length);
     const baseSelf =
       this.dict.getMatchingWords(slot.length, slot.pattern) ?? new BitSet(0);

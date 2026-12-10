@@ -22,7 +22,7 @@ const themes = env("THEMES", "animaux,cuisine,mer,musique,sport,jardin").split("
 const modes = env("MODES", "theme,blank").split(",");
 const verbose = !!process.env.VERBOSE;
 /** Extra engine options as JSON, e.g. SHAPE='{"minLen":3}'. */
-const shapeOpt = process.env.SHAPE ? JSON.parse(process.env.SHAPE) : undefined;
+const shapeOpt = process.env.SHAPE ? JSON.parse(process.env.SHAPE, (_, v) => (v === "Infinity" ? Infinity : v)) : undefined;
 const packOpt = process.env.PACK ? JSON.parse(process.env.PACK) : undefined;
 const anchors = process.env.ANCHORS ? JSON.parse(process.env.ANCHORS) : undefined;
 
@@ -46,6 +46,7 @@ const keys: [keyof GridQuality, string, number][] = [
   ["cornerShortShare", "BR≤3%", 100],
   ["cornerAcross", "BR→", 1],
   ["cornerDown", "BR↓", 1],
+  ["touchingShare", "touch%", 100],
   ["score" as keyof GridQuality, "score", 1],
 ];
 

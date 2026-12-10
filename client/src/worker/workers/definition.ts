@@ -65,6 +65,14 @@ onmessage = async function (e) {
     const res = search.getDefinitions(JSON.parse(data));
     postMessage({ type: 'searchdefinition-result', data: res });
   }
+  // Advisory *définition accordée* check of the clues typed on the grid. It uses
+  // the same morphology map and tagger as the resolver, so it waits for the POS
+  // model exactly like a lookup does.
+  if (type === 'checkagreement') {
+    await taggerPromise;
+    const res = search.checkAgreement(JSON.parse(data));
+    postMessage({ type: 'checkagreement-result', data: res });
+  }
   if (type === 'setuserdefinitions') {
     search.setUserDefinitions(JSON.parse(data));
     postMessage({ type: 'setuserdefinitions-result' });

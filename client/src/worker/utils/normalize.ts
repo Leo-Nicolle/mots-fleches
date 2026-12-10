@@ -31,6 +31,25 @@ export function normalizeWord(w: string): string {
 }
 
 /**
+ * The clue text as the checker reads it.
+ *
+ * A definition cell holds its clue **as drawn**: the cell's layout breaks a word
+ * that does not fit with a hyphen (`CRITIQUE-\nRONT`, see `hyphenateWord` in
+ * `js/definitionLayout.ts`) and wraps the rest with newlines, so the text on
+ * screen is not the text a head word can be looked up in. Undoing the hyphen
+ * break and collapsing every whitespace run gives the clue back
+ * (`CRITIQUERONT`). It is also the one form the check step compares a worker
+ * answer with: the raw text differs on every line break, so a wrapped clue would
+ * never match the slot it was asked about.
+ */
+export function normalizeClue(text: string): string {
+  return text
+    .replace(/-\s*\n\s*/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * The same letters as {@link normalizeWord}, but the **word boundaries** of a
  * compound answer are kept (`À LA BONNE FRANQUETTE` → `A LA BONNE FRANQUETTE`,
  * `WAGON-SALON` → `WAGON SALON`, `ARC-EN-CIEL` → `ARC EN CIEL`).

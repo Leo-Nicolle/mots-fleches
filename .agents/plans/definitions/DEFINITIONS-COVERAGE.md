@@ -12,8 +12,9 @@
 > Still open here: **B2's fastText fallback** (superseded — the morphology map
 > covers it), the **B3 repair run** (`--max-len 48`, which recovers 99 of the 121
 > leftovers for free — see
-> [`../../notes/clue-generation.md`](../../notes/clue-generation.md)) and parts
-> **A1/A2 UI** and **D**.
+> [`../../notes/clue-generation.md`](../../notes/clue-generation.md)) and part
+> **A1/A2 UI**. Part **D** (the *définition accordée* checker) is **done for
+> French** — advisory, in the check step, 2.2 % of the shipped clues flagged.
 
 Scope: how to fill the missing definitions without generating one per inflected
 form, surface a word's meaning in the UI, and move definition generation to a
@@ -168,20 +169,43 @@ except lookup.
   definition, call the configured provider and cache the result as a user
   definition (path already exists via `setUserDefinitions`).
 
-## Part D — Checker: *définition accordée* (future)
+## Part D — Checker: *définition accordée* — **done, French only**
 
 French crossword tradition: the clue's head word is inflected like the answer
-(`omirent → tairent`, `félines → lionnes`). The checker step can now enforce this,
-because `morphalou-map.txt` gives every word's `genre/nombre/mode/temps/personne`.
+(`omirent → tairent`, `félines → lionnes`). The check step now enforces it as an
+**advisory** warning, because `morphalou-map.txt` gives every word's
+`genre/nombre/mode/temps/personne`.
 
-- Given an answer (e.g. `OMIRENT`, `passé simple 3rd plural`) and its user-typed
-  clue, lemmatize the clue's words via Morphalou and check whether the head word
-  shares the answer's `(mode, temps, personne)` (verbs) or `(genre, nombre)`
-  (nouns/adjectives). Flag a mismatch as a warning, not an error (some clues are
-  legitimately non-inflected, e.g. noun-phrase definitions).
-- This is a *style* check, so it must be advisory. It also needs the clue's head
-  word to be found, which is heuristic (first content word, or the word whose
-  lemma is the answer's lemma).
+- `WordsSearch.checkAgreement(pairs)` (`definition-search.ts`) takes the
+  `(word, clue)` pairs of the grid: the head word of each typed clue is the first
+  content word (`QUI SE RAPPORTE AUX FÉLINS` → `RAPPORTE`, `LE PETIT CHAT` →
+  `PETIT`), tagged by the wasm UPOS tagger, and it is compared with the answer in
+  one *family* — noun, adjective, participle or finite verb — that both sides have
+  a reading for.
+- A feature is compared only where both sides state one (`-` and `invariable`
+  say nothing) and the values only have to intersect: `CONSTERNE` is listed as the
+  imperative *and* the indicative, and a clue that matches either reading reads
+  correctly. One agreeing reading clears the pair, so the check never argues
+  about a homograph. Anything the map cannot judge (a word it does not know, a
+  clue whose head is a relative clause for a noun answer) gets no verdict.
+- A mismatch is reported with what the head word would read as (`FÉLIN` →
+  `FÉLINS` for LIONS, `OUBLIE` → `OUBLIÈRENT` for OMIRENT), but only when the
+  rewrite is the same word re-inflected — a verb re-conjugated, a word re-numbered
+  or a form of the answer's own lemma. Otherwise the warning stands without a
+  rewrite (`OUVRAGES` for ANNALES could only "become" `OUVRAGÉES`, which is a
+  different word).
+- **Two kinds of agreement it does not judge**, because the data does not carry
+  it: a *Nom commun*'s gender (Morphalou leaves most of them empty, so `CHATTE`
+  and `CHAT` agree as far as the check knows) and a clue whose head is another
+  word of another family (a verb headed by a noun). Both stay silent rather than
+  guess — this is a style check, not a validity rule.
+- **Measured on the shipped data**: 4 054 sampled `(word, first clue)` pairs of
+  `fr-fr` flag 89 (= 2.2 %), 68 of them with a suggested rewrite. The residue is
+  mostly genuine (a plural clue head for a singular answer), with some tagger
+  noise in context-free tags and a few participle homographs.
+- Locale scope: `frFr.checkAgreement` is on; `esEs` is off (an `es-es` clue is a
+  Wikcionario *gloss*, not a one-word clue, so agreement would fire on the
+  gloss's own syntax) and `enEn` is off (English is not re-inflected at all).
 
 ## Files touched
 

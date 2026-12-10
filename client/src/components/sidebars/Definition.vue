@@ -26,7 +26,7 @@ import { workerController } from "../../worker";
 import throttle from "lodash.throttle";
 import { Cell, Grid, Direction, GridStyle, Vec } from "grid";
 import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
-import { appendToParagraph } from "../../js/definitionText";
+import { setParagraph } from "../../js/definitionText";
 const props = defineProps<{
   grid: Grid;
   focus: Cell;
@@ -125,16 +125,24 @@ function refreshGetDefinitions() {
 }
 const throttledSearch = throttle(refreshGetDefinitions, 200);
 
+/**
+ * A click on a suggestion writes it into the field being edited: it **replaces**
+ * that clue (the top or the bottom paragraph of the cell, whichever the step is
+ * working on), it does not pile a second definition onto it. Appending is what
+ * made a cell carry two clues in one paragraph — the cell then holds one arrow's
+ * worth of text for two words, and what a reader (or the agreement check) takes
+ * for the clue is only the first one.
+ */
 function onSetDefinition(event: MouseEvent, text: string) {
   event.preventDefault();
   event.stopPropagation();
-  const t = props.focus.text;
-  const combined = props.paragraph === undefined
-    ? `${t}${t.length ? '\n' : ''}${text}`
-    : appendToParagraph(t, props.paragraph, text);
-  props.grid.setText(props.focus, layoutDefinitionText(combined, props.style));
-  emit("update");
   const cell = props.focus;
+  const current = cell.text || "";
+  const combined = props.paragraph === undefined
+    ? `${current}${current.length ? '\n' : ''}${text}`
+    : setParagraph(current, props.paragraph, text);
+  props.grid.setText(cell, layoutDefinitionText(combined, props.style));
+  emit("update");
   relayoutWhenFontReady(cell, props.style, (t) => {
     props.grid.setText(cell, t);
     emit("update");

@@ -27,6 +27,8 @@ import type { Direction, GridCell } from "./ac3-solver";
 import { buildRawSlots } from "./slots";
 import { BitSet, hasOverlap } from "./bitset";
 import { gridQuality, gridScore } from "./grid-quality";
+import type { GridScoreWeights } from "./grid-quality";
+import { cleanUp } from "./grid-cleanup";
 
 // ─── Board ───────────────────────────────────────────────────────────────
 
@@ -240,6 +242,8 @@ interface Move {
   cells: number[];
   newDefs: number[];
   crossings: number;
+  /** Per word cell: was it already a letter (a crossing)? */
+  crossed: boolean[];
   /** Word cells whose perpendicular neighbour is a letter it does not cross. */
   contacts: number;
 }
@@ -252,6 +256,7 @@ function planMove(b: Board, word: string, x: number, y: number, dir: Direction):
   const ey = y + dy * (L - 1);
   if (!inside(b, x, y) || !inside(b, ex, ey)) return null;
   const cells: number[] = [];
+  const crossed: boolean[] = [];
   let crossings = 0;
   for (let k = 0; k < L; k++) {
     const i = (y + dy * k) * b.cols + (x + dx * k);
@@ -262,6 +267,7 @@ function planMove(b: Board, word: string, x: number, y: number, dir: Direction):
       crossings++;
     }
     cells.push(i);
+    crossed.push(!!t);
   }
   if (crossings === L) return null;
   const newDefs: number[] = [];
@@ -308,7 +314,7 @@ function planMove(b: Board, word: string, x: number, y: number, dir: Direction):
       if (inside(b, nx, ny) && b.txt[ny * b.cols + nx]) contacts++;
     }
   }
-  return { p: { word, x, y, direction: dir }, cells, newDefs, crossings, contacts };
+  return { p: { word, x, y, direction: dir }, cells, newDefs, crossings, crossed, contacts };
 }
 
 function applyMove(b: Board, m: Move): void {
@@ -318,6 +324,151 @@ function applyMove(b: Board, m: Move): void {
   });
   // The clue cells closing a theme word are as fixed as the word itself.
   for (const i of m.newDefs) b.def[i] = b.keep[i] = 1;
+}
+
+/**
+ * Replay `placed` (in order) on `start`: the packed board a construction
+ * started from, with each word's letters and closing clue cells. Bench-only.
+ */
+export function replayPlacements(start: Board, placed: ThemePlacement[]): Board {
+  const b = cloneBoard(start);
+  for (const p of placed) {
+    const m = planMove(b, p.word, p.x, p.y, p.direction);
+    if (m) applyMove(b, m);
+  }
+  return b;
+}
+
+/**
+ * Apply `m` to `b`, run `fn`, and undo the move: scoring a candidate without
+ * cloning the board.
+ */
+function withMove<T>(b: Board, m: Move, fn: () => T): T {
+  const txt = m.cells.map((i) => b.txt[i]);
+  const keep = m.cells.map((i) => b.keep[i]);
+  const defKeep = m.newDefs.map((i) => b.keep[i]);
+  applyMove(b, m);
+  try {
+    return fn();
+  } finally {
+    m.cells.forEach((i, k) => {
+      b.txt[i] = txt[k];
+      b.keep[i] = keep[k];
+    });
+    m.newDefs.forEach((i, k) => {
+      b.def[i] = 0;
+      b.keep[i] = defKeep[k];
+    });
+  }
+}
+
+/** What a placement leaves the shaper, in defects it is likely to force. */
+export interface Leftover {
+  /** Cells left with a 1-letter piece one way (future unchecked letters). */
+  singles: number;
+  /** Cells whose best piece one way is 2 letters (future 2-letter words). */
+  twos: number;
+  /** Word cells with a parallel theme word one free line away. */
+  parallel1: number;
+  /** …two free lines away. */
+  parallel2: number;
+}
+
+/**
+ * Length class of the best dictionary-supported piece through (x, y) along
+ * `dir` that holds its known letters and can be closed at both ends (by the
+ * edge, a clue cell or a free cell that may become one): 3 for any piece of
+ * 3 to `cap` letters, else 2, else 1 when the cell can only be closed off on
+ * both sides, 0 when even that is impossible.
+ */
+function bestPiece(b: Board, pc: PatternCounter, x: number, y: number, dir: Direction, cap: number): number {
+  const dx = DX[dir];
+  const dy = DY[dir];
+  const at = (k: number) => (y + dy * k) * b.cols + (x + dx * k);
+  const ok = (k: number) => inside(b, x + dx * k, y + dy * k);
+  let s = 0;
+  while (ok(s - 1) && b.txt[at(s - 1)]) s--;
+  let e = 0;
+  while (ok(e + 1) && b.txt[at(e + 1)]) e++;
+  let lo = s;
+  while (ok(lo - 1) && !b.def[at(lo - 1)]) lo--;
+  let hi = e;
+  while (ok(hi + 1) && !b.def[at(hi + 1)]) hi++;
+  const canClose = (k: number) => !ok(k) || b.def[at(k)] || (!b.txt[at(k)] && !b.keep[at(k)]);
+  const alive = (len: number) => {
+    for (let a = Math.max(lo, e - len + 1); a <= s && a + len - 1 <= hi; a++) {
+      const z = a + len - 1;
+      if (!canClose(a - 1) || !canClose(z + 1)) continue;
+      let pattern = "";
+      for (let k = a; k <= z; k++) pattern += b.txt[at(k)] || "*";
+      if (pc.count(pattern) > 0) return true;
+    }
+    return false;
+  };
+  // Short windows have the most stars: try them first.
+  const most = Math.min(cap, hi - lo + 1);
+  for (let len = Math.max(3, e - s + 1); len <= most; len++) if (alive(len)) return 3;
+  if (e - s + 1 <= 2 && alive(2)) return 2;
+  return s === e && canClose(-1) && canClose(1) ? 1 : 0;
+}
+
+/**
+ * Score what placing `m` (already applied to `b`) leaves the shaper:
+ * - each new letter's perpendicular piece: 1 letter → a future unchecked
+ *   letter, 2 letters → a future 2-letter word;
+ * - each new closing clue cell: the room it leaves a neighbouring line
+ *   (between it and the next clue cell or the edge), when 1–2 letters;
+ * - parallel theme words 1–2 lines apart (the lines between get squeezed by
+ *   fixed letters on both sides).
+ */
+function leftover(b: Board, pc: PatternCounter, m: Move): Leftover {
+  const out: Leftover = { singles: 0, twos: 0, parallel1: 0, parallel2: 0 };
+  const dir = m.p.direction;
+  const perp = PERP[dir];
+  const px = DX[perp];
+  const py = DY[perp];
+  m.cells.forEach((i, k) => {
+    const x = i % b.cols;
+    const y = Math.floor(i / b.cols);
+    // Row 0 / column 0 letters sit between staircase clue cells: one way only.
+    const staircase = perp === "vertical" ? y === 0 : x === 0;
+    if (m.crossed[k]) return; // its perpendicular piece is the crossed theme word
+    if (!staircase) {
+      const best = bestPiece(b, pc, x, y, perp, 7);
+      if (best === 1) out.singles++;
+      else if (best === 2) out.twos++;
+    }
+    for (const s of [-1, 1]) {
+      const at = (d: number) => (y + py * s * d) * b.cols + (x + px * s * d);
+      const fits = (d: number) => inside(b, x + px * s * d, y + py * s * d);
+      if (!fits(2) || b.def[at(1)] || b.txt[at(1)]) continue;
+      if (b.txt[at(2)]) out.parallel1++;
+      else if (fits(3) && !b.def[at(2)] && b.txt[at(3)]) out.parallel2++;
+    }
+  });
+  for (const c of m.newDefs) {
+    const cx = c % b.cols;
+    const cy = Math.floor(c / b.cols);
+    for (const [ddx, ddy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      // Lines toward the staircase end there: the staircase defines them.
+      let r = 0;
+      while (inside(b, cx + ddx * (r + 1), cy + ddy * (r + 1)) && !b.def[(cy + ddy * (r + 1)) * b.cols + cx + ddx * (r + 1)]) r++;
+      if (r === 0) continue;
+      const nx = cx + ddx;
+      const ny = cy + ddy;
+      if (nx === 0 || ny === 0) continue;
+      // The word this clue cell closes is already counted.
+      if (m.cells.includes(ny * b.cols + nx)) continue;
+      if (r === 1) out.singles++;
+      else if (r === 2) out.twos++;
+    }
+  }
+  return out;
 }
 
 /** After applying `m` to `b`, is every letter segment it touched still alive? */
@@ -372,8 +523,40 @@ export interface PackOptions {
   variants?: (word: string) => string[];
   /** Score penalty of placing an inflection instead of the word. Default 1.5. */
   variantPenalty?: number;
-
+  /**
+   * Penalty per contact between a new closing clue cell and another clue cell
+   * off the row-0 / column-0 staircase. Default Infinity: forbidden.
+   */
+  touchPenalty?: number;
+  /**
+   * Penalties per defect a placement is likely to leave the shaper (see
+   * {@link Leftover}). All 0 = score placements by crossings alone.
+   */
+  leftover?: Partial<LeftoverWeights>;
+  /**
+   * What one theme word is worth, in {@link leftover} penalty: a placement
+   * whose look-ahead cost is higher is not taken (the word is skipped if no
+   * cheaper one exists). Trades theme words for grid quality, per grid.
+   * Default {@link WORD_VALUE_CELLS} / cells; Infinity places every word that fits.
+   */
+  wordValue?: number;
 }
+
+export interface LeftoverWeights {
+  single: number;
+  two: number;
+  parallel1: number;
+  parallel2: number;
+}
+
+/**
+ * Default {@link PackOptions.wordValue} = this / cells: 1.9 at 13×20, 3 at
+ * 13×13, 5 at 10×10. A small grid has room for few theme words, so each one
+ * is worth more defects.
+ */
+export const WORD_VALUE_CELLS = 500;
+
+export const DEFAULT_LEFTOVER_WEIGHTS: LeftoverWeights = { single: 1, two: 1, parallel1: 0.5, parallel2: 0.25 };
 
 export interface PackResult {
   board: Board;
@@ -405,6 +588,10 @@ export function packThemeWords(
   let letters = b.txt.filter(Boolean).length;
 
   const variantPenalty = options.variantPenalty ?? 1.5;
+  const touchPenalty = options.touchPenalty ?? Infinity;
+  const lw: LeftoverWeights = { ...DEFAULT_LEFTOVER_WEIGHTS, ...options.leftover };
+  const wordValue = options.wordValue ?? WORD_VALUE_CELLS / (b.rows * b.cols);
+  const lookahead = lw.single !== 0 || lw.two !== 0 || lw.parallel1 !== 0 || lw.parallel2 !== 0;
 
   const written = new Set<string>();
   for (const word of words) {
@@ -427,19 +614,31 @@ export function packThemeWords(
           ).length;
           // …and clue cells side by side read as a wall.
           let touching = 0;
+          let inner = 0;
           for (const i of m.newDefs) {
             const nx = i % b.cols;
             const ny = Math.floor(i / b.cols);
             for (const [ax, ay] of [[nx - 1, ny], [nx + 1, ny], [nx, ny - 1], [nx, ny + 1]]) {
-              if (inside(b, ax, ay) && b.def[ay * b.cols + ax]) touching++;
+              if (inside(b, ax, ay) && b.def[ay * b.cols + ax]) {
+                touching++;
+                if (ax > 0 && ay > 0 && nx > 0 && ny > 0) inner++;
+              }
             }
+          }
+          if (inner > 0 && touchPenalty === Infinity) continue;
+          let ahead = 0;
+          if (lookahead) {
+            const l = withMove(b, m, () => leftover(b, pc, m));
+            ahead = lw.single * l.singles + lw.two * l.twos + lw.parallel1 * l.parallel1 + lw.parallel2 * l.parallel2;
+            if (ahead > wordValue) continue;
           }
           const score =
             crossWeight * m.crossings -
+            ahead -
             contactPenalty * m.contacts -
             0.5 * m.newDefs.length -
             1.5 * edgeDefs -
-            2 * touching -
+            (touchPenalty === Infinity ? 2 : touchPenalty) * touching -
             (form === word ? 0 : variantPenalty) +
             rng();
           if (form !== word) m.p.source = word;
@@ -467,14 +666,14 @@ export function packThemeWords(
 
 // ─── Shape ───────────────────────────────────────────────────────────────
 
-interface RunInfo {
+export interface RunInfo {
   dir: Direction;
   cells: number[];
   pattern: string;
 }
 
 /** Runs of a fully decided board (free cells count as Letter cells). */
-function runsOf(b: Board): RunInfo[] {
+export function runsOf(b: Board): RunInfo[] {
   const runs: RunInfo[] = [];
   const push = (dir: Direction, cells: number[]) => {
     if (cells.length === 0) return;
@@ -742,7 +941,7 @@ export function cluesAssignable(b: Board, runs: RunInfo[]): boolean {
 }
 
 /** Every Letter cell belongs to a run of ≥ 2 letters. */
-function covered(b: Board, runs: RunInfo[]): boolean {
+export function covered(b: Board, runs: RunInfo[]): boolean {
   const ok = new Uint8Array(b.rows * b.cols);
   for (const r of runs) if (r.cells.length >= 2) for (const i of r.cells) ok[i] = 1;
   for (let i = 0; i < ok.length; i++) if (!b.def[i] && !ok[i]) return false;
@@ -830,18 +1029,33 @@ export interface CutWeights {
    * took 2-letter words from 20 % to 14 % of theme grids, at no cost.
    */
   two: number;
+  /** Score of a 1-letter piece: a letter left in one word only (unchecked). */
+  single: number;
+  /** Score of a piece of 8+ letters. */
+  long: number;
+  /** Penalty per clue cell touching the new one (side by side). */
+  touch: number;
+  /**
+   * Penalty per clue cell off the row-0 / column-0 staircase touching the
+   * new one. Infinity (default) forbids it unless no other cut is legal
+   * (then {@link TOUCH_FALLBACK}). Magazine grids: 1 % touching; this took
+   * ours from 11–13 % to 5–7 %, for ~+3 points of 2-letter words at 13×20.
+   */
+  touchInner: number;
+  /** Bonus per extra word the new clue cell defines. */
+  feeds: number;
 }
 
-export const DEFAULT_CUT_WEIGHTS: CutWeights = { two: -1 };
+export const DEFAULT_CUT_WEIGHTS: CutWeights = { two: -1, single: -1, long: 0.5, touch: 3, touchInner: Infinity, feeds: 0.5 };
 
 /** Run lengths the shape aims for: short-to-medium words fill easily. */
-function lengthWeight(len: number): number {
+function lengthWeight(len: number, w: CutWeights = DEFAULT_CUT_WEIGHTS): number {
   if (len === 0) return 1;
-  if (len === 1) return 0.5; // fine only when the cell is covered the other way
-  if (len === 2) return 0.15;
+  if (len === 1) return w.single; // fine only when the cell is covered the other way
+  if (len === 2) return w.two;
   if (len === 3) return 0.6;
   if (len <= 7) return 1;
-  return 0.5;
+  return w.long;
 }
 
 /**
@@ -1004,34 +1218,11 @@ export function buildShape(
       }
       return fail(!covered(b, runs) ? "uncovered" : "clues");
     }
-    // Rank by the cheap score, then check the clue rules from the top down:
-    // a plain cut is taken at once; a move (cut + clue removal) is rescored and
-    // taken once nothing ranked below it can beat it.
-    const ranked: { i: number; s: number }[] = [];
-    for (const i of cands) {
-      const sc = scoreCut(b, pc, i, maxLen, [], w);
-      if (sc !== -Infinity) ranked.push({ i, s: sc + rng() * 1.5 });
-    }
-    ranked.sort((p, q) => q.s - p.s);
-    let best = -1;
-    let bestRemoves: number[] = [];
-    let move: { i: number; s: number; removes: number[] } | null = null;
-    for (const c of ranked) {
-      if (move && move.s >= c.s) break;
-      const removes = planCut(b, pc, c.i, maxLen);
-      if (!removes) continue;
-      if (removes.length === 0) {
-        best = c.i;
-        break;
-      }
-      const full = scoreCut(b, pc, c.i, maxLen, removes, w);
-      if (full === -Infinity) continue;
-      const s = c.s + (full - scoreCut(b, pc, c.i, maxLen, [], w));
-      if (!move || s > move.s) move = { i: c.i, s, removes };
-    }
-    if (best < 0 && move) {
-      best = move.i;
-      bestRemoves = move.removes;
+    let { best, removes: bestRemoves } = pickCut(b, pc, cands, maxLen, w, rng);
+    // A forbidden contact (touchInner = Infinity) is taken only when no other
+    // cut is legal, at a high price, rather than losing the shape.
+    if (best < 0 && w.touchInner === Infinity) {
+      ({ best, removes: bestRemoves } = pickCut(b, pc, cands, maxLen, { ...w, touchInner: TOUCH_FALLBACK }, rng));
     }
     if (best < 0) {
       options.onStuck?.(bad.flatMap((r) => r.cells));
@@ -1046,6 +1237,42 @@ export function buildShape(
     }
   }
   return fail("iterations");
+}
+
+/** Penalty of a touching clue cell when the strict rule has no legal cut left. */
+const TOUCH_FALLBACK = 20;
+
+/**
+ * Rank the candidate cuts by the cheap score, then check the clue rules from
+ * the top down: a plain cut is taken at once; a move (cut + clue removal) is
+ * rescored and taken once nothing ranked below it can beat it.
+ */
+function pickCut(
+  b: Board,
+  pc: PatternCounter,
+  cands: Iterable<number>,
+  maxLen: number,
+  w: CutWeights,
+  rng: () => number
+): { best: number; removes: number[] } {
+  const ranked: { i: number; s: number }[] = [];
+  for (const i of cands) {
+    const sc = scoreCut(b, pc, i, maxLen, [], w);
+    if (sc !== -Infinity) ranked.push({ i, s: sc + rng() * 1.5 });
+  }
+  ranked.sort((p, q) => q.s - p.s);
+  let move: { i: number; s: number; removes: number[] } | null = null;
+  for (const c of ranked) {
+    if (move && move.s >= c.s) break;
+    const removes = planCut(b, pc, c.i, maxLen);
+    if (!removes) continue;
+    if (removes.length === 0) return { best: c.i, removes };
+    const full = scoreCut(b, pc, c.i, maxLen, removes, w);
+    if (full === -Infinity) continue;
+    const s = c.s + (full - scoreCut(b, pc, c.i, maxLen, [], w));
+    if (!move || s > move.s) move = { i: c.i, s, removes };
+  }
+  return move ? { best: move.i, removes: move.removes } : { best: -1, removes: [] };
 }
 
 /**
@@ -1099,29 +1326,34 @@ function scoreCut(
       }
       // Length preference dominates; support only breaks near-ties (dividing
       // it by length would make 2-letter pieces win every time).
-      const lw = piece.length === 2 ? w.two : lengthWeight(Math.min(piece.length, maxLen + 1));
+      const lw = lengthWeight(Math.min(piece.length, maxLen + 1), w);
       score += 2 * lw + 0.1 * Math.min(Math.log2(1 + n), 10);
       if (piece.length > maxLen) score -= 0.5;
     } else {
-      score += 2 * lengthWeight(piece.length);
+      score += 2 * lengthWeight(piece.length, w);
     }
   }
   // Clue cells side by side read as a wall: prefer isolated ones, and ones
   // that define two words.
   let touching = 0;
+  let inner = 0;
   for (const [nx, ny] of [
     [x - 1, y],
     [x + 1, y],
     [x, y - 1],
     [x, y + 1],
   ]) {
-    if (inside(b, nx, ny) && b.def[ny * b.cols + nx]) touching++;
+    if (inside(b, nx, ny) && b.def[ny * b.cols + nx]) {
+      touching++;
+      if (nx > 0 && ny > 0) inner++;
+    }
   }
+  if (inner > 0 && w.touchInner === Infinity) legal = false;
   const feeds = clueFeeds(b, i);
   b.def[i] = 0;
   for (const j of removes) b.def[j] = 1;
   // A move (cut + removal) is a little worse than a plain cut.
-  return legal ? score - 3 * touching + 0.5 * (feeds - 1) - removes.length : -Infinity;
+  return legal ? score - w.touch * touching - (inner ? w.touchInner * inner : 0) + w.feeds * (feeds - 1) - removes.length : -Infinity;
 }
 
 function pieceFrom(
@@ -1157,9 +1389,10 @@ export function bestCut(
   weights: Partial<CutWeights> = {}
 ): number {
   const w: CutWeights = { ...DEFAULT_CUT_WEIGHTS, ...weights };
+  const list = [...cells];
   let best = -1;
   let bestScore = -Infinity;
-  for (const i of cells) {
+  for (const i of list) {
     if (b.def[i] || b.txt[i] || b.keep[i]) continue;
     const removes = planCut(b, pc, i, maxLen);
     if (!removes) continue;
@@ -1171,6 +1404,7 @@ export function bestCut(
       best = i;
     }
   }
+  if (best < 0 && w.touchInner === Infinity) return bestCut(b, pc, list, rng, maxLen, { ...w, touchInner: TOUCH_FALLBACK });
   return best;
 }
 
@@ -1201,6 +1435,12 @@ export interface ConstructOptions {
   maxRepairs?: number;
   pack?: PackOptions;
   shape?: ShapeOptions;
+  /**
+   * Cut weights for the last shape attempt before a theme word is dropped:
+   * a strict shape rule (e.g. no touching clue cells) is relaxed there
+   * rather than losing a theme word to it.
+   */
+  relaxWeights?: Partial<CutWeights>;
   priority?: Map<string, number>;
   /**
    * Long runs reserved before packing (see {@link anchoredBoard}). Default: a
@@ -1215,6 +1455,15 @@ export interface ConstructOptions {
   qualityMs?: number;
   /** Most grids compared when `qualityMs` > 0. Default 8. */
   maxCandidates?: number;
+  /** Overrides of {@link GRID_SCORE_WEIGHTS} for the best-of-N selection. */
+  scoreWeights?: Partial<GridScoreWeights>;
+  /**
+   * Time for the clean-up of the grid returned ({@link cleanUp}: remove clue
+   * cells around 2-letter words, unchecked letters and touching clue cells,
+   * refill locally). Default 0 = none: ~2 clue cells per grid in 400 ms at
+   * 13×20, worth ~1 point of 2-letter words (bench/GRID-QUALITY.md).
+   */
+  cleanupMs?: number;
 }
 
 export interface ConstructResult {
@@ -1237,6 +1486,9 @@ export interface ConstructResult {
     candidates?: number;
     /** {@link gridScore} of the grid returned. */
     score?: number;
+    /** Clue cells the clean-up removed or moved, and its attempts. */
+    cleaned?: number;
+    cleanupAttempts?: number;
   };
 }
 
@@ -1272,23 +1524,40 @@ export function themeConstruct(
     if (res.status === "solved") {
       if (!best) firstMs = res.stats.ms;
       candidates++;
-      res.stats.score = scoreConstruct(res, rows, cols);
+      res.stats.score = scoreConstruct(res, rows, cols, options.scoreWeights);
       if (!best || res.stats.score > best.stats.score!) best = res;
     }
     if (!best || candidates >= maxCandidates || performance.now() - t0 >= qualityMs) break;
   }
   const out = best ?? last!;
+  const cleanupMs = options.cleanupMs ?? 0;
+  if (best && cleanupMs > 0) {
+    const tidy = cleanUp(dict, best.cells!, best.placed, {
+      deadline: performance.now() + cleanupMs,
+      // The refill proves a longer run fillable: allow 2 letters more than the shaper.
+      maxLen: Math.min(Math.max(rows, cols), (options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols))) + 2),
+      priority: options.priority,
+      scoreWeights: options.scoreWeights,
+    });
+    if (tidy) {
+      best.cells = tidy.cells;
+      best.fill = tidy.fill;
+      best.stats.score = scoreConstruct(best, rows, cols, options.scoreWeights);
+    }
+    best.stats.cleaned = (tidy?.removed ?? 0) + (tidy?.moved ?? 0);
+    best.stats.cleanupAttempts = tidy?.attempts ?? 0;
+  }
   out.stats.ms = performance.now() - t0;
   out.stats.candidates = candidates;
   return out;
 }
 
-function scoreConstruct(res: ConstructResult, rows: number, cols: number): number {
+function scoreConstruct(res: ConstructResult, rows: number, cols: number, weights?: Partial<GridScoreWeights>): number {
   const theme = new Set<number>();
   for (const p of res.placed) {
     for (let k = 0; k < p.word.length; k++) theme.add((p.y + DY[p.direction] * k) * cols + p.x + DX[p.direction] * k);
   }
-  return gridScore(gridQuality(res.cells!), theme.size / (rows * cols));
+  return gridScore(gridQuality(res.cells!), theme.size / (rows * cols), weights);
 }
 
 function constructOnce(
@@ -1343,7 +1612,11 @@ function constructOnce(
           if (w) blame.set(w, (blame.get(w) ?? 0) + 1);
         }
       };
-      let shaped = buildShape(dict, packed.board, { ...options.shape, rng, onStuck }, pc);
+      const relaxed = t === shapeTries - 1 && options.relaxWeights;
+      const shapeOpts: ShapeOptions = relaxed
+        ? { ...options.shape, weights: { ...options.shape?.weights, ...options.relaxWeights } }
+        : { ...options.shape };
+      let shaped = buildShape(dict, packed.board, { ...shapeOpts, rng, onStuck }, pc);
       for (let repair = 0; shaped && repair <= maxRepairs && performance.now() < deadline; repair++) {
         const cells = boardToCells(shaped);
         const slots = buildRawSlots(cells);
@@ -1370,7 +1643,7 @@ function constructOnce(
         const first = firstDeadRun(dict, shaped);
         if (!first) break;
         const dead = new Set<number>(first.cells);
-        const cut = bestCut(shaped, pc, dead, rng, options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols)), options.shape?.weights);
+        const cut = bestCut(shaped, pc, dead, rng, options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols)), shapeOpts.weights);
         if (cut < 0) {
           for (const i of dead) {
             const w = owner.get(i);
@@ -1386,7 +1659,7 @@ function constructOnce(
           next.def[j] = 0;
           next.keep[j] = 1;
         }
-        shaped = buildShape(dict, next, { ...options.shape, rng, onStuck }, pc);
+        shaped = buildShape(dict, next, { ...shapeOpts, rng, onStuck }, pc);
       }
     }
     if (packed.placed.length === 0) break;

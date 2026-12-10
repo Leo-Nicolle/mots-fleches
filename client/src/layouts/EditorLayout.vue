@@ -82,8 +82,12 @@ import { useResponsive } from "../js/useResponsive";
 export type StepInfo = {
   /** short mono count under the label, e.g. "24 / 33 lettres" */
   count: string;
-  /** colour of the count */
-  tone?: "error";
+  /**
+   * Colour of the count: `error` for a point that must be fixed, `warn` for an
+   * advisory one (the check step's *définition accordée* list, which never
+   * blocks the export).
+   */
+  tone?: "error" | "warn";
   /** warning badge, e.g. "1 colonne impossible" */
   badge?: string;
 };
@@ -301,6 +305,11 @@ function stepLink(s: Step) {
   font-weight: 600;
 }
 
+.step-count--warn {
+  color: var(--mf-warn);
+  font-weight: 600;
+}
+
 .step-badge {
   display: inline-flex;
   align-items: center;
@@ -343,6 +352,12 @@ function stepLink(s: Step) {
   gap: 18px;
   min-height: 0;
   overflow-y: auto;
+}
+
+/* Some panels (the theme word picker) need more room. */
+.editor-aside:has(.aside-wide) {
+  width: 520px;
+  flex-basis: 520px;
 }
 
 .editor-aside>* {

@@ -20,8 +20,10 @@ import {
   buildDisplayForms,
   buildSpacedForms,
   foldSpacing,
+  normalizeClue,
   normalizeWord,
 } from "../../src/worker/utils/normalize";
+import { enEn } from "../../src/worker/utils/locale-profile";
 import { displayWord, setDisplayForms } from "../../src/js/wordDisplay";
 import { Dico } from "../../src/worker/utils/dico";
 
@@ -286,5 +288,139 @@ describe("WordsSearch", () => {
       expect(entry.title).toBe("ZORGLUB");
       expect(entry.text).toBe("__USER__\nPLANÈTE IMAGINAIRE");
     });
+  });
+});
+
+/**
+ * *Définition accordée* checker (plan part D): the check step warns when the
+ * head word of a typed clue is not inflected like the word it defines.
+ */
+describe("checkAgreement", () => {
+  const mapLine = (
+    form: string,
+    lemma: string,
+    categorie: string,
+    genre = "-",
+    nombre = "-",
+    mode = "-",
+    temps = "-",
+    personne = "-"
+  ) => [form, lemma, categorie, genre, nombre, mode, temps, personne].join("\t");
+
+  let search: WordsSearch;
+  beforeEach(() => {
+    search = new WordsSearch();
+    search.loadDefinitions(
+      'FÉLIN,"MAMMIFÈRE CARNIVORE"',
+      [
+        // FÉLIN is both an adjective and a noun: the singular clue of a plural
+        // answer (`FÉLIN` for LIONS) is the reported case.
+        mapLine("FÉLIN", "FÉLIN", "Adjectif qualificatif", "masculine", "singular"),
+        mapLine("FÉLIN", "FÉLIN", "Nom commun", "-", "singular"),
+        mapLine("FÉLINS", "FÉLIN", "Adjectif qualificatif", "masculine", "plural"),
+        mapLine("FÉLINS", "FÉLIN", "Nom commun", "-", "plural"),
+        mapLine("LION", "LION", "Nom commun", "masculine", "singular"),
+        mapLine("LIONS", "LION", "Nom commun", "masculine", "plural"),
+        // a noun pair, and an adjective pair: Morphalou states adjective
+        // genders (and leaves most noun genders empty)
+        mapLine("CHAT", "CHAT", "Nom commun", "masculine", "singular"),
+        mapLine("CHATTE", "CHATTE", "Nom commun", "feminine", "singular"),
+        mapLine("VÉGÉTAL", "VÉGÉTAL", "Adjectif qualificatif", "masculine", "singular"),
+        mapLine("VÉGÉTALES", "VÉGÉTAL", "Adjectif qualificatif", "feminine", "plural"),
+        // verbs: same person and number, different tense, and a wrong person
+        mapLine("OMIRENT", "OMETTRE", "Verbe", "-", "plural", "indicative", "simplePast", "thirdPerson"),
+        mapLine("TAIRENT", "TAIRE", "Verbe", "-", "plural", "indicative", "simplePast", "thirdPerson"),
+        mapLine("TAISENT", "TAIRE", "Verbe", "-", "plural", "indicative", "present", "thirdPerson"),
+        mapLine("TAIS", "TAIRE", "Verbe", "-", "singular", "indicative", "present", "firstPerson"),
+      ].join("\n")
+    );
+  });
+
+  it("flags a singular clue for a plural answer, with the form to write", () => {
+    const [issue] = search.checkAgreement([{ word: "LIONS", clue: "FÉLIN" }]);
+    expect(issue.id).toBe(0);
+    expect(issue.head).toBe("FÉLIN");
+    expect(issue.headLabel).toBe("singulier");
+    expect(issue.wordLabel).toBe("masculin pluriel");
+    expect(issue.expected).toBe("FÉLINS");
+  });
+
+  it("says nothing when the clue agrees", () => {
+    expect(search.checkAgreement([{ word: "LIONS", clue: "FÉLINS" }])).toEqual([]);
+    expect(search.checkAgreement([{ word: "LION", clue: "FÉLIN SAUVAGE" }])).toEqual([]);
+  });
+
+  it("judges verbs on mode, tense, person and number", () => {
+    // same passé simple, 3rd person plural: the clue reads correctly
+    expect(search.checkAgreement([{ word: "OMIRENT", clue: "TAIRENT" }])).toEqual([]);
+    // same person and number, another tense
+    const [tense] = search.checkAgreement([{ word: "OMIRENT", clue: "TAISENT" }]);
+    expect(tense.headLabel).toBe("présent 3e pers. pluriel");
+    expect(tense.wordLabel).toBe("passé simple 3e pers. pluriel");
+    expect(tense.expected).toBe("TAIRENT");
+    // another person and number (`OUBLIS` → `OMIRENT` in the report)
+    const [person] = search.checkAgreement([{ word: "OMIRENT", clue: "TAIS" }]);
+    expect(person.headLabel).toBe("présent 1re pers. singulier");
+    expect(person.expected).toBe("TAIRENT");
+  });
+
+  it("compares the gender of an adjective, which the map does state", () => {
+    const [issue] = search.checkAgreement([{ word: "VÉGÉTALES", clue: "VÉGÉTAL" }]);
+    expect(issue.headLabel).toBe("masculin singulier");
+    expect(issue.wordLabel).toBe("féminin pluriel");
+    expect(issue.expected).toBe("VÉGÉTALES");
+  });
+
+  it("does not judge a noun's gender, which Morphalou leaves empty", () => {
+    // `chatte` is a *Nom commun* with no gender in the map, so the only thing
+    // the check can compare is the number, and it agrees: silence.
+    expect(search.checkAgreement([{ word: "CHATTE", clue: "CHAT" }])).toEqual([]);
+  });
+
+  it("leaves alone what it cannot judge", () => {
+    // the head is a verb and the answer has no verb reading (a noun)
+    expect(search.checkAgreement([{ word: "LIONS", clue: "TAISENT" }])).toEqual([]);
+    // a word the map does not know, an empty clue, an unknown head word
+    expect(search.checkAgreement([{ word: "ZZZZ", clue: "FÉLIN" }])).toEqual([]);
+    expect(search.checkAgreement([{ word: "LIONS", clue: "   " }])).toEqual([]);
+    expect(search.checkAgreement([{ word: "LIONS", clue: "QUELQUE CHOSE" }])).toEqual([]);
+  });
+
+  it("looks past the closed class for the head word", () => {
+    // `QUI SE RAPPORTE…` is a relative clause: the first word the map knows is
+    // the noun at the end, so a singular head still disagrees with LIONS.
+    const [issue] = search.checkAgreement([{ word: "LIONS", clue: "BÊTE À CRINIÈRE" }]);
+    expect(issue).toBeUndefined();
+    // a definite article is not the head: FÉLIN is
+    expect(search.checkAgreement([{ word: "LIONS", clue: "LE FÉLIN" }])[0].head).toBe("FÉLIN");
+  });
+
+  it("judges a clue as it is drawn, not as the cell lays it out", () => {
+    // A definition cell breaks an over-long word with a hyphen and wraps with
+    // newlines; the head word must still be found (the reported case: the check
+    // listed nothing because the raw text never matched the answer's slot).
+    expect(normalizeClue("CRITIQUE-\nRONT")).toBe("CRITIQUERONT");
+    expect(normalizeClue("LE\n\nFÉLIN")).toBe("LE FÉLIN");
+    expect(normalizeClue("  ")).toBe("");
+    const [issue] = search.checkAgreement([{ word: "OMIRENT", clue: "TAI-\nS" }]);
+    expect(issue.head).toBe("TAIS");
+    expect(issue.clue).toBe("TAIS");
+  });
+
+  it("reports the index of the judged pair, not of the reported one", () => {
+    const issues = search.checkAgreement([
+      { word: "LIONS", clue: "FÉLINS" },
+      { word: "OMIRENT", clue: "TAIS" },
+    ]);
+    expect(issues.map((i) => i.id)).toEqual([1]);
+  });
+
+  it("does not run for a locale that scopes the check away", () => {
+    const english = new WordsSearch(enEn);
+    english.loadDefinitions(
+      'FÉLIN,"MAMMIFÈRE CARNIVORE"',
+      [mapLine("LIONS", "LION", "Nom commun", "masculine", "plural")].join("\n")
+    );
+    expect(english.checkAgreement([{ word: "LIONS", clue: "FÉLIN" }])).toEqual([]);
   });
 });

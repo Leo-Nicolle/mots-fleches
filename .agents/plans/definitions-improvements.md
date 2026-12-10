@@ -40,7 +40,7 @@ and dedupe the clue lists.
 | forms resolvable | **fr 100.0 %** (was 71.7 %) · es 51.2 % · en 36.8 % |
 | residue generation (`generate-clues.mjs` + `lib/llm.mjs`) | **done** — 124 580 clues merged, $2.90, 29 min; 121 forms left, 99 of them recoverable and 21 are `dico.txt` artifacts (C3) |
 | clue curation (floods, piles, Spanish shortening) | **spec'd**, not built (C3) |
-| learning UI (`?` popover), checker, BYOK | **not started** (C1, C2, C4) |
+| learning UI (`?` popover), checker, BYOK | **checker done** (fr, advisory, plan part D) · `?` popover and BYOK **not started** (C1, C4) |
 | attribution of the shipped data | **documented**, decisions open ([`ATTRIBUTION.md`](../../ATTRIBUTION.md)) |
 
 ## Current status (2026-12-05)
@@ -65,9 +65,14 @@ Whole suites: client 215, scripts 84, grid 108, auto-fill 180; `vite build`
 passes.
 
 **What is left:** C3 curation (Spanish glosses over 60 characters — the gap from
-51.2 % to the 63.9 % ceiling — plus the French paraphrase floods), C1/C2/C4 (the
-`?` popover, the checker, BYOK), and the two attribution decisions in
-[`ATTRIBUTION.md`](../../ATTRIBUTION.md). The French residue is generated
+51.2 % to the 63.9 % ceiling — plus the French paraphrase floods), C1/C4 (the
+`?` popover, BYOK), and the two attribution decisions in
+[`ATTRIBUTION.md`](../../ATTRIBUTION.md). **The checker (C2, plan part D) shipped
+for French**: the check step now lists the clues whose head word is not inflected
+like its answer (*définition accordée*, advisory — 2.2 % of the shipped clues on
+a 4 054-pair sample; see
+[`notes/definition-inflection.md`](../notes/definition-inflection.md#the-check-step-définition-accordée)).
+The French residue is generated
 (124 580 lines, $2.90 — [`notes/clue-generation.md`](../notes/clue-generation.md));
 a repair run with `--max-len 48` recovers 99 of the 121 leftovers from text
 already paid for, and the last 21 are `dico.txt` artifacts (`V1`, `J3`,
@@ -150,15 +155,20 @@ synced):
 | `scripts/build-definitions.test.mjs` | 13 | the fr accent picker, folds, dico cleanup |
 | `scripts/build-morphology.test.mjs` | 19 | UD/FreeLing → map (EAGLES + Penn decoders), one row per reading |
 | `scripts/build-clues.test.mjs` | 11 | the clue extractor (first sense, kept lemmas, length cap) |
-| `client/test/unit/definitions.test.ts` | 26 | the fold, spaced/display maps, resolution, accents kept on re-inflection |
+| `client/test/unit/definitions.test.ts` | 36 | the fold, spaced/display maps, resolution, accents kept on re-inflection, and the *définition accordée* checker (nouns, adjectives, verbs, the laid-out clue `CRITIQUE-\nRONT`, what it leaves alone) |
 | `client/test/unit/definitions-locales.test.ts` | 21 | locale profiles, Spanish agreement (`el`/`él`), English scoped down, and **seven end-to-end reads of the shipped zips** |
 | `client/test/unit/pos-tagger.test.ts` | 5 | loads the real `upos.wasm` with the es/en models and proves a language switch replaces the model (the one thing the `OnceLock` would silently break) |
-| `client/test/unit/definitions-locale.test.ts` | 9 | the real fr zip; skips without it |
+| `client/test/forms/CheckStep.test.ts` | 5 | the checker's section: the row rendered and its action (apply the rewrite, or open the exact clue), the step bar's wording, silence when the grid is clean |
+| `client/test/forms/DefinitionsStep.test.ts` | 2 | the definitions step opens the clue the check step names (`focusLine`), not the direction's first one |
+| `client/test/forms/Definition.test.ts` | 2 | a clicked suggestion **replaces** the clue of the field being edited (and only its own paragraph) |
+| `client/test/unit/definitions-locale.test.ts` | 13 | the real fr zip, including four reads of the checker on it; skips without it |
+| `client/test/unit/gridProgress.test.ts` | 12 | the slots' progress, and the checker's pairs: a clue read as drawn, its paragraph, a two-arrow slot skipped, a stale answer dropped |
+| `client/test/unit/definitionCell.test.ts` | 25 | the cell's two paragraphs (read, write, split) and `replaceHeadWord` (case, a word the layout split, punctuation) |
 | `scripts/generate-clues.test.mjs` | 23 | the residue is the runtime's unresolvable set, clue validation, the cache, an idempotent merge |
 | `scripts/llm.test.mjs` | 13 | the DeepSeek adapter against a fake `fetch`: thinking off, retries, fatal 401, JSON salvage |
 | `grid/tests/Grid.test.ts` | +9 | composed-word placement |
 
-Whole suites: **client 215, grid 108, auto-fill 180, scripts 84**; `vite build`
+Whole suites: **client 260, grid 108, auto-fill 180, scripts 84**; `vite build`
 passes, and the client type-check is unchanged from its pre-existing baseline.
 The `scripts/` suites run with `node --test scripts/*.test.mjs` (they are not in
 CI).
@@ -324,9 +334,14 @@ and more complete. What is left is C3's rewriting pass, not a resolver change.
    the matched word in `Definition.vue`. The suggestion lists already render the
    faithful spelling (phase A follow-up), so this is the popover and the meaning
    line.
-2. **Part D checker** — in `CheckStep.vue`, assert the *user-typed* clue's head
-   word is inflected like the answer (advisory warning), using the same
-   genre/nombre/mode/temps/personne data that drives inflection.
+2. **Part D checker** — **done for French.** `CheckStep.vue` lists the clues
+   whose head word is not inflected like the answer, using the same
+   genre/nombre/mode/temps/personne data that drives inflection, and never blocks
+   the export. `WordsSearch.checkAgreement` does the work with the wasm tagger;
+   the rules, what it deliberately does not judge and the measured noise are in
+   [`notes/definition-inflection.md`](../notes/definition-inflection.md#the-check-step-définition-accordée).
+   Spanish and English stay out of scope for now (`checkAgreement: false`: an
+   `es-es` clue is a gloss, and English is not re-inflected).
 3. **Clue curation, then residue generation** (the `B3` of the coverage plan) —
    the **generation half is done**: `scripts/generate-clues.mjs` +
    `scripts/lib/llm.mjs` merged **124 580 clues** for the 124 701-form residue in
@@ -388,7 +403,8 @@ and more complete. What is left is C3's rewriting pass, not a resolver change.
 - **Grid**: `grid/src/Grid.ts` (`setWord` writes walls).
 - **UI (C1/C2)**: `client/src/components/steps/FillStep.vue`,
   `client/src/components/sidebars/Definition.vue`, new popover component;
-  `client/src/components/steps/CheckStep.vue` (checker).
+  `client/src/components/steps/CheckStep.vue` (the checker's list, with
+  `CheckStep.vue`'s `clueSlots`, which mirrors the definitions step's slots).
 
 ## Done when
 
@@ -444,5 +460,5 @@ Still open:
 - **The Spanish glosses** over 60 characters and the English licence decision —
   still C3's curation/rewrite half.
 - `?` shows a meaning for every candidate word; the definitions panel shows a
-  short definition; the checker flags inflection mismatches as advisory warnings;
-  BYOK (C1, C2, C4).
+  short definition; BYOK (C1, C4). **The checker is met** (C2): the check step
+  flags inflection mismatches as advisory warnings and never blocks the export.

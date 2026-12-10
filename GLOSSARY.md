@@ -97,8 +97,10 @@ _Avoid_: space, separator, split
 A **Clue** whose head word is inflected like the word it defines
 (`omirent → tairent`, `félines → lionnes`), as French crossword tradition
 expects. The definitions worker builds one at runtime by re-inflecting a
-lemma's **Clue** to the form's morphology. How far it goes is per **Locale
-profile**: French and Spanish agree the clue, English does not.
+lemma's **Clue** to the form's morphology, and the check step *reports* a clue
+that breaks it (advisory, never blocking — `checkAgreement`). How far it goes is
+per **Locale profile**: French and Spanish agree the clue, English does not;
+only French also checks one.
 _Avoid_: clue agreement, accord
 
 **Morphology map**:
@@ -114,8 +116,9 @@ _Avoid_: lemma table, inflection map
 The per-language half of clue resolution (`locale-profile.ts`): its
 closed-class agreement tables (`il→elle→ils→elles`, `el→la→los→las`), the words
 that bound a head noun phrase, the wording of the lemma note, whether to
-re-inflect at all, and which POS model to load. Everything else in the resolver
-is language-agnostic.
+re-inflect at all, whether the check step verifies agreement (`checkAgreement`,
+French only), and which POS model to load. Everything else in the resolver and
+the checker is language-agnostic.
 _Avoid_: language config, locale settings
 
 **Clue**:

@@ -8,22 +8,43 @@
 
   <FillNoticeBar />
 
-  <div class="segmented" role="group" :aria-label="$t('fill.modeLabel')">
-    <button type="button" :aria-pressed="fillMode === 'heatmap'" @click="emit('update:fillMode', 'heatmap')">
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14">
-        <path d="M2 12l1-3.5L9.5 2a1.4 1.4 0 0 1 2 2L5 10.5 2 12z" stroke="currentColor" stroke-width="1.4" fill="none"
-          stroke-linejoin="round" />
-      </svg>{{ $t("fill.byHand") }}
-    </button>
-    <button type="button" :aria-pressed="fillMode === 'theme'" @click="emit('update:fillMode', 'theme')">
-      <span aria-hidden="true" class="theme-dot"></span>{{ $t("fill.byTheme") }}
-    </button>
-  </div>
+  <section class="fill-modes" :aria-label="$t('fill.modeLabel')">
+    <div class="segmented fill-modes-switch" role="radiogroup" :aria-label="$t('fill.modeLabel')">
+      <button v-for="m in fillModes" :key="m" type="button" role="radio" :aria-checked="fillMode === m"
+        @click="setMode(m)">
+        <span v-if="m === 'theme'" aria-hidden="true" class="theme-dot"></span>{{ $t(`fill.modes.${m}`) }}
+      </button>
+    </div>
+    <p v-if="fillMode === 'theme'" class="step-note">{{ $t("fill.modeDesc.theme") }}</p>
+    <div v-else class="fill-roles">
+      <span>{{ $t("fill.roles.slot") }}</span>
+      <span :class="['fill-role', slotBySolver && 'fill-role--solver']">{{ slotBySolver ? $t("fill.roles.solver") : $t("fill.roles.you") }}</span>
+      <span>{{ $t("fill.roles.word") }}</span>
+      <span :class="['fill-role', fillMode === 'auto' && 'fill-role--solver']">{{ fillMode === "auto" ? $t("fill.roles.solver") : $t("fill.roles.you") }}</span>
+    </div>
+  </section>
+
+  <p v-if="fillMode !== 'theme' && locked.length" class="fill-theme-line">
+    <span aria-hidden="true" class="theme-dot"></span>
+    <span>
+      {{ $t("fill.themeLine", { theme: session.seeds.join(", ") || "—", n: locked.length }, locked.length) }} ·
+      <button type="button" class="link-btn fill-inline-link" @click="reviewTheme">{{ $t("fill.review") }}</button>
+    </span>
+  </p>
 
   <!-- Par thème -->
-  <Theme v-if="fillMode === 'theme'" ref="themeRef" :grid="grid" :focus="focus" :dir="dir" :edits="edits"
-    @place="emit('update')" @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)"
-    @finish-manual="emit('update:fillMode', 'heatmap')" />
+  <ThemeBuild v-if="fillMode === 'theme'" :grid="grid" :edits="edits" @place="emit('update')" @mode="setMode"
+    @recommend="(c) => emit('recommend', c)" />
+
+  <!-- Assisté: a cell clicked on the grid takes over from the solver for one word. -->
+  <template v-else-if="fillMode === 'assisted' && !override">
+    <Assisted :grid="grid" :edits="edits" @place="emit('update')" @mode="setMode"
+      @analysis="(a) => emit('analysis', a)" @recommend="(c) => emit('recommend', c)" />
+  </template>
+
+  <!-- Auto -->
+  <AutoFill v-else-if="fillMode === 'auto'" ref="autoRef" :grid="grid" :edits="edits" @place="emit('update')"
+    @mode="setMode" @recommend="(c) => emit('recommend', c)" />
 
   <!-- Grille vide -->
   <template v-else-if="progress.letters === 0 && !hasFocus">
@@ -32,7 +53,7 @@
       <p class="step-note">{{ $t("fill.emptyText", { n: progress.totalLetters }) }}</p>
     </section>
     <div class="option-list">
-      <button type="button" class="option" @click="emit('update:fillMode', 'theme')">
+      <button type="button" class="option" @click="setMode('theme')">
         <span class="option-title">{{ $t("fill.startTheme") }}</span>
         <span class="option-desc">{{ $t("fill.startThemeDesc") }}</span>
       </button>
@@ -67,6 +88,10 @@
 
   <!-- À la main -->
   <template v-else>
+    <div v-if="override" class="callout fill-override">
+      <span class="step-note">{{ $t("fill.override") }}</span>
+      <button type="button" class="link-btn fill-inline-link" @click="release">{{ $t("fill.overrideBack") }}</button>
+    </div>
     <button v-if="otherBlocked" type="button" class="callout callout--error blocked-elsewhere"
       v-on="hoverOn([slotMention(otherBlocked!.bounds, otherBlocked!.dir)])" @click="emit('focus', otherBlocked.bounds.cells[0], otherBlocked.dir)">
       <span class="step-title">{{ $t("fill.blockedElsewhere", { slot: slotLabel(otherBlocked.bounds, otherBlocked.dir) }) }}</span>
@@ -119,7 +144,7 @@
       <div v-else class="word-list" @mouseleave="emit('hover', '')">
         <div v-for="w in shown" :key="w" class="word-line">
           <button type="button" class="word-row" @mouseenter="emit('hover', w)"
-            @focus="emit('hover', w)" @blur="emit('hover', '')" @click="emit('place', w)">
+            @focus="emit('hover', w)" @blur="emit('hover', '')" @click="onPlace(w)">
             <span class="word-row-word">{{ displayWord(w) }}</span>
           </button>
           <MentionLink v-if="placedWords.has(fold(w))" class="word-row-meta word-row-dup"
@@ -134,7 +159,10 @@
     </section>
   </template>
 
-  <div v-if="fillMode === 'heatmap'" class="step-footer">
+  <div v-if="fillMode === 'hand'" class="step-footer">
+    <span class="step-note">{{ $t("fill.hesitate") }}
+      <button type="button" class="link-btn fill-inline-link" @click="setMode('assisted')">{{ $t("fill.toAssisted") }}</button>
+    </span>
     <button type="button" class="mf-btn" @click="completeAll">{{ $t("fill.completeRest") }}</button>
   </div>
 </template>
@@ -145,7 +173,10 @@ import { displayWord } from "../../js/wordDisplay";
 import { useI18n } from "vue-i18n";
 import { Grid, nullCell } from "grid";
 import type { Bounds, Cell, Direction } from "grid";
-import Theme from "../sidebars/Theme.vue";
+import ThemeBuild from "../sidebars/ThemeBuild.vue";
+import Assisted from "../sidebars/Assisted.vue";
+import AutoFill from "../sidebars/AutoFill.vue";
+import { fillModes, lockedWords, useFillSession, type FillMode } from "../../js/fillSession";
 import BlockedSlot from "./BlockedSlot.vue";
 import FillNoticeBar from "./FillNoticeBar.vue";
 import MentionLink from "./MentionLink.vue";
@@ -162,7 +193,7 @@ const props = defineProps<{
   grid: Grid;
   focus: Cell;
   dir: Direction;
-  fillMode: "heatmap" | "theme";
+  fillMode: FillMode;
   method: Method;
   ordering: Ordering;
   analysis: HandAnalysis | null;
@@ -173,7 +204,7 @@ const props = defineProps<{
   edits: number;
 }>();
 const emit = defineEmits<{
-  (event: "update:fillMode", value: "heatmap" | "theme"): void;
+  (event: "update:fillMode", value: FillMode): void;
   (event: "update:method", value: Method): void;
   (event: "update:ordering", value: Ordering): void;
   (event: "update:dir", value: Direction): void;
@@ -188,10 +219,37 @@ const emit = defineEmits<{
 }>();
 const { t } = useI18n();
 const { hoverOn } = useMentions();
-const themeRef = ref<InstanceType<typeof Theme> | null>(null);
+const autoRef = ref<InstanceType<typeof AutoFill> | null>(null);
+const session = computed(() => {
+  props.grid.id;
+  return useFillSession(props.grid.id);
+});
+/** Theme words of the last build still in the grid. */
+const locked = computed(() => {
+  props.edits;
+  return lockedWords(session.value, props.grid);
+});
+const slotBySolver = computed(() => (props.fillMode === "assisted" && !override.value) || props.fillMode === "auto");
+
+function setMode(m: FillMode) {
+  if (m !== props.fillMode) emit("update:fillMode", m);
+}
+function reviewTheme() {
+  session.value.themeStep = "build";
+  setMode("theme");
+}
 const limit = ref(PAGE);
 
 const hasFocus = computed(() => !Grid.equal(props.focus, nullCell));
+/** Assisté, but the user clicked a cell: they pick this slot, then the solver resumes. */
+const override = computed(() => props.fillMode === "assisted" && hasFocus.value);
+function release() {
+  emit("focus", nullCell, props.dir);
+}
+function onPlace(w: string) {
+  emit("place", w);
+  if (override.value) release();
+}
 const bounds = computed<Bounds | null>(() => {
   if (!hasFocus.value || props.focus.definition) return null;
   const b = props.grid.getBounds(props.focus, props.dir);
@@ -284,17 +342,75 @@ const nextOrdering = computed(() => {
   return ords[(ords.indexOf(props.ordering) + 1) % ords.length];
 });
 
-/** "Compléter le reste": the solver lives in the theme panel. */
+/** "Compléter le reste": switch to Auto and run the solver. */
 async function completeAll() {
-  emit("update:fillMode", "theme");
+  setMode("auto");
   await nextTick();
   await nextTick();
-  themeRef.value?.startCompletion();
+  autoRef.value?.start();
 }
 defineExpose({ completeAll });
 </script>
 
 <style scoped>
+.fill-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fill-modes-switch button {
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 13.5px;
+}
+
+.fill-roles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+}
+
+.fill-role {
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-weight: 600;
+  background: var(--mf-paper);
+  border: 1px solid var(--mf-line-strong);
+  color: var(--mf-ink);
+}
+
+.fill-role + span {
+  margin-left: 6px;
+}
+
+.fill-role--solver {
+  background: var(--mf-magenta-soft);
+  border-color: var(--mf-magenta-strong);
+  color: var(--mf-magenta-strong);
+}
+
+.fill-theme-line {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--mf-ink-2);
+}
+
+.fill-inline-link {
+  display: inline;
+  padding: 0;
+  font-size: inherit;
+}
+
+.fill-override {
+  gap: 4px;
+}
+
 .imposed-line {
   display: flex;
   align-items: center;

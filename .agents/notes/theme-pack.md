@@ -124,6 +124,23 @@ Metrics in `auto-fill/src/grid-quality.ts`, tuning log in
 - Corner anchors (`anchoredBoard`) give long bottom-right words for free; the
   top-left pair costs a theme word.
 
+## Against a commercial magazine (2026-12-10)
+
+45 OCR'd magazine grids (`ocr/grids-ocr.md`, `GRIDS=… bench/reference-grids.ts`)
+are the target now: 19 % clues, 98 % checked, 9 % 2-letter words, clue cells
+almost never side by side (1 %). Lessons (`bench/GRID-QUALITY.md`):
+
+- The shaper alone (no theme words) reaches those numbers with touching
+  forbidden and `maxLen` 11. With theme words, packing sets the ceiling:
+  shaper weights move almost nothing but touching.
+- Forbidding touching clue cells outright drops ~2 theme words (no legal cut
+  left beside the theme closures). Forbid, but allow a penalised touching cut
+  when nothing else is legal (`touchInner: Infinity` + `TOUCH_FALLBACK`).
+- Penalising unchecked letters makes the shaper put clue cells side by side
+  instead: the two rules have to come together.
+- `bench/grid-defects.ts` attributes touching pairs / unchecked letters to
+  theme closures, theme letters or the shaper — run it before tuning a weight.
+
 ## Picking by word length (2026-12-09)
 
 The build panel picks in three steps, longest first (`worker/utils/length-bands.ts`):

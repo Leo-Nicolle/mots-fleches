@@ -24,6 +24,7 @@ import type {
   ConstructThemeRequest,
   ConstructThemeResult,
 } from "./utils/theme-construct";
+import type { AgreementIssue } from "./utils/definition-search";
 import { offensiveWords } from "./utils/offensive-words";
 
 export type Events = {
@@ -36,6 +37,7 @@ export type Events = {
   "start-locale-change": undefined;
   "searchword-result": string[];
   "searchdefinition-result": { title: string; text: string; note?: string }[];
+  "checkagreement-result": AgreementIssue[];
   "setuserdefinition-done": undefined;
   "check-result": GridValidity;
   "theme-result": ThemeResult;
@@ -208,6 +210,21 @@ class WorkerController extends EventEmitter<Events> {
       this._postMessage(
         "searchdefinition",
         JSON.stringify(query),
+        this.definitionWorkerId
+      );
+    });
+  }
+  /**
+   * Advisory *définition accordée* check of the clues typed on the grid: the
+   * answer (`word`, bare letters) and the clue written for it. The definition
+   * worker answers `checkagreement-result` with the pairs whose head word does
+   * not agree, so the check step can list them without blocking anything.
+   */
+  checkAgreement(pairs: { word: string; clue: string }[]) {
+    this.loadingPromise.then(() => {
+      this._postMessage(
+        "checkagreement",
+        JSON.stringify(pairs),
         this.definitionWorkerId
       );
     });
@@ -448,6 +465,9 @@ class WorkerController extends EventEmitter<Events> {
     if (type == "searchdefinition-result") {
       this.emit("searchdefinition-result", data);
     }
+    if (type === "checkagreement-result") {
+      this.emit("checkagreement-result", data);
+    }
     if (type == "setuserdefinitions-result") {
       this.emit("setuserdefinition-done");
     }
@@ -658,6 +678,7 @@ class WorkerController extends EventEmitter<Events> {
           {
             words,
             bannedWords,
+            autoBanned: this.dictionary.autoBanned,
           },
           this.themeWorkerId,
           "loaded"
@@ -677,7 +698,6 @@ class WorkerController extends EventEmitter<Events> {
           return this.emit("locale-changed");
         });
     })
-            autoBanned: this.dictionary.autoBanned,
       .catch((err) => {
         // Anything above (dictionary fetch, getWords, or a worker that never
         // reported "loaded") ends up here. Always settle loadingPromise and

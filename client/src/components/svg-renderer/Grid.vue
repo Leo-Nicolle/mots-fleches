@@ -24,8 +24,9 @@
         </g>
         <text :x="xText(cell)" :y="yText(cell) + textSize / 2 + offset" :alignment-baseline="alignBs" :dominant-baseline="alignBs"
           :font-family="textFontFamily" :font-weight="textFontWeight" :fill="textFontColor" :font-size="textSize"
+          :fill-opacity="isForced(cell) ? 0.3 : undefined" :class="{ forced: isForced(cell) }"
           v-else-if="!cell.definition && exportOptions.texts">
-          {{ cell.text || cell.suggestion }}
+          {{ cell.text || cell.suggestion || forcedAt(cell) }}
         </text>
       </g>
     </g>
@@ -106,7 +107,18 @@ const props = defineProps<{
    * The zoom level
    */
   zoom?: number;
+  /**
+   * Letters the solver proved are the only ones left in empty cells, keyed
+   * `x,y`: drawn faded until the user (or a word) writes them.
+   */
+  forced?: Map<string, string>;
 }>();
+function forcedAt(cell: Cell) {
+  return props.forced?.get(`${cell.x},${cell.y}`) ?? "";
+}
+function isForced(cell: Cell) {
+  return !cell.text && !cell.suggestion && !!forcedAt(cell);
+}
 const emit = defineEmits<{
   /**
    * Emitted when a cell is clicked

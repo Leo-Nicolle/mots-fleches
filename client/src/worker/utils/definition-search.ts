@@ -1,4 +1,4 @@
-import { normalizeWord } from "./normalize";
+import { normalizeClue, normalizeWord } from "./normalize";
 import {
   agreeFunctionWord,
   frFr,
@@ -39,6 +39,81 @@ type DefinitionsEntry = {
 };
 
 export type DefinitionResult = { title: string; text: string; note?: string };
+
+/**
+ * One clue whose head word is not inflected like the word it defines
+ * (*définition accordée*): `FÉLIN` for LIONS, `IL OUBLIE` for OUBLIENT.
+ *
+ * Advisory only — the tradition is a style rule, so the check step warns and
+ * never blocks the export.
+ */
+export type AgreementIssue = {
+  /** Index of the pair in the request, so the caller finds its slot again. */
+  id: number;
+  /** The answer, as the caller asked for it (bare grid letters). */
+  word: string;
+  /** The clue as written, whitespace collapsed. */
+  clue: string;
+  /** The clue's head word, as written (`FÉLIN`). */
+  head: string;
+  /** That head word's morphology (`"masculin singulier"`). */
+  headLabel: string;
+  /** The answer's morphology (`"masculin pluriel"`). */
+  wordLabel: string;
+  /** The head word written to agree (`FÉLINS`), when the map can build it. */
+  expected?: string;
+};
+
+/** A morphology field two readings can be compared on. */
+type Feature = "mode" | "temps" | "personne" | "nombre" | "genre";
+
+/** A group of readings that agree in the same way. */
+type Family = { features: readonly Feature[]; match(meta: Meta): boolean };
+
+/** Nouns: number only — Morphalou leaves most *Nom commun* genders empty. */
+const NOUN: Family = {
+  features: ["nombre"],
+  match: (m) => m.categorie === "Nom commun" || m.categorie === "Nom propre",
+};
+
+/** Adjectives: all of them carry a gender, so the gender is compared too. */
+const ADJECTIVE: Family = {
+  features: ["nombre", "genre"],
+  match: (m) => m.categorie === "Adjectif qualificatif",
+};
+
+/** Participles agree like adjectives, in their own tense. */
+const PARTICIPLE: Family = {
+  features: ["mode", "temps", "nombre", "genre"],
+  match: (m) => m.categorie === "Verbe" && m.mode === "participle",
+};
+
+/** Finite verbs, and the infinitive a clue is written in. */
+const FINITE: Family = {
+  features: ["mode", "temps", "personne", "nombre"],
+  match: (m) => m.categorie === "Verbe" && m.mode !== "participle" && m.mode !== "gerund",
+};
+
+/**
+ * The families to judge a pair in, in the order they are tried. A pair is only
+ * reported when **every** family both sides have a reading for conflicts: one
+ * reading that makes the clue read correctly is enough to leave it alone (a
+ * clue headed by *saillie*, which is both the noun and the participle of
+ * *saillir*, is judged as whatever the tagger says it is here — and stays quiet
+ * if either reading agrees).
+ *
+ * The order therefore decides which conflict gets reported, and the tagger
+ * decides it: it says what the head word *is* in this clue.
+ */
+function familiesFor(tag: string | undefined): readonly Family[] {
+  if (tag === "VERB" || tag === "AUX") return [FINITE, PARTICIPLE, NOUN, ADJECTIVE];
+  if (tag === "ADJ") return [ADJECTIVE, NOUN, FINITE, PARTICIPLE];
+  if (tag === "NOUN" || tag === "PROPN") return [NOUN, ADJECTIVE, FINITE, PARTICIPLE];
+  return [NOUN, ADJECTIVE, PARTICIPLE, FINITE];
+}
+
+/** UPOS tags of a word that can head a clue. */
+const CONTENT_TAGS = new Set(["NOUN", "PROPN", "ADJ", "VERB", "AUX"]);
 
 /** An adjective with genre "invariable" (`rouge`) agrees with any gender. */
 function genreMatches(a: string, b: string) {
@@ -193,11 +268,10 @@ export class WordsSearch {
       }
 
       const metas = this.lemmaMap.get(form) ?? [];
-      // Effective gender/number of the form, for agreement. Morphalou leaves the
-      // "Nom commun" gender empty, so take it from whichever candidate carries it
-      // (`NANTAISES` → the adjective reading is feminine plural).
-      const effGenre = metas.find((m) => m.genre === 'feminine' || m.genre === 'masculine')?.genre;
-      const effNombre = metas.find((m) => m.nombre === 'singular' || m.nombre === 'plural')?.nombre;
+      // Effective gender/number of the form, for agreement: Morphalou leaves the
+      // "Nom commun" gender empty, so it comes from whichever candidate carries
+      // it (`NANTAISES` → the adjective reading is feminine plural).
+      const eff = effectiveFeatures(metas);
       // One entry per distinct lemma (Morphalou lists several morphos per lemma).
       const byLemma = new Map<string, Meta>();
       for (const m of metas) {
@@ -211,7 +285,7 @@ export class WordsSearch {
         if (!entries?.length) continue;
         const lemmaTitle = this.lemmaTitles.get(lemma) ?? entries[0].title;
         const entry = entries.find((e) => e.title === lemmaTitle) ?? entries[0];
-        const target: Meta = { ...m, genre: effGenre ?? m.genre, nombre: effNombre ?? m.nombre };
+        const target: Meta = { ...m, genre: eff.genre || m.genre, nombre: eff.nombre || m.nombre };
         const text = collectLines(this.inflectClues(entry.clues, target), seen);
         if (!text) continue;
         out.push({
@@ -222,6 +296,147 @@ export class WordsSearch {
       }
     }
     return out;
+  }
+
+  /**
+   * Advisory *définition accordée* check, for the check step (plan part D).
+   *
+   * The tradition is that a clue's head word is inflected like its answer —
+   * `FÉLINS` for LIONS, `TAIRENT` for OMIRENT — and a French clue list that
+   * breaks it reads wrong to a solver. This is a style rule, never a validity
+   * rule: a mismatch is reported with the form the head word would take, and
+   * anything the data cannot judge is left alone (see {@link familiesFor}).
+   *
+   * Only a locale whose profile turns `checkAgreement` on is judged at all.
+   */
+  checkAgreement(pairs: { word: string; clue: string }[]): AgreementIssue[] {
+    if (!this.profile.checkAgreement) return [];
+    const issues: AgreementIssue[] = [];
+    pairs.forEach((pair, id) => {
+      const issue = this.agreementIssue(id, pair.word, pair.clue);
+      if (issue) issues.push(issue);
+    });
+    return issues;
+  }
+
+  private agreementIssue(id: number, word: string, clue: string): AgreementIssue | null {
+    const answer = normalizeWord(word);
+    const metas = answer ? this.lemmaMap.get(answer) : undefined;
+    if (!metas?.length) return null;
+    // The clue is judged on its laid-out text undone (`CRITIQUE-\nRONT` is
+    // CRITIQUERONT, not CRITIQUE), which is also the form reported back.
+    const text = normalizeClue(clue);
+    const head = this.headWord(text);
+    if (!head) return null;
+    const found = this.mismatch(head, metas);
+    if (!found) return null;
+
+    const eff = effectiveFeatures(metas);
+    // Only stated values go into the target: the map's `-` is truthy, and
+    // `inflect` reads an empty gender as "masculine by default", a `-` as a
+    // gender nothing matches.
+    const target: Meta = {
+      ...found.answer,
+      genre: eff.genre || (stated(found.answer.genre) ? found.answer.genre : ""),
+      nombre: eff.nombre || (stated(found.answer.nombre) ? found.answer.nombre : ""),
+    };
+    // The label reads best from the most explicit reading; the rewrite starts
+    // from the reading of the same category as the answer (`OUVRAGES` is a noun
+    // here, whatever its adjective homograph says).
+    const label = mostStated(found.heads, found.features);
+    const source = found.heads.find((meta) => meta.categorie === found.answer.categorie) ?? label;
+    // The form the head word would take. Only offered where it is the same word
+    // written to agree — a verb re-conjugated, a word re-numbered, or a form of
+    // the answer's own lemma — since anything else would be a rewrite
+    // (`OUVRAGES` for ANNALES could only become `OUVRAGÉES`).
+    const candidate = this.inflect(source, target);
+    const fixable =
+      source.lemma === found.answer.lemma ||
+      source.categorie === "Verbe" ||
+      found.conflicts.every((conflict) => conflict === "nombre");
+    const fix =
+      fixable && candidate && normalizeWord(candidate) !== normalizeWord(head.word)
+        ? { expected: candidate }
+        : {};
+    return {
+      id,
+      word,
+      clue: text,
+      head: head.word,
+      headLabel: this.profile.features(label),
+      wordLabel: this.profile.features(target),
+      ...fix,
+    };
+  }
+
+  /**
+   * The clue's head word: its first content word (`QUI SE RAPPORTE AUX FÉLINS`
+   * → `RAPPORTE`, `LE PETIT CHAT` → `PETIT`), with the readings the morphology
+   * map knows for it and the tag it was given. `clue` is already
+   * {@link normalizeClue}d, one space between tokens.
+   *
+   * A contraction is skipped (`d'une`, `l'ouest` fold onto `dune`, `louest`),
+   * and so is anything the map does not know, so no head is better than a bad
+   * one.
+   */
+  private headWord(clue: string): { word: string; metas: Meta[]; tag?: string } | null {
+    const tokens = clue.split(" ");
+    // The dictionary and the grid write clues in capitals; tag them lowercased
+    // so the tagger's "capitalised → proper noun" signal doesn't fire on every
+    // word (same call as `inflectClue`).
+    const tags = this.tag ? this.tag(tokens.map((t) => t.toLowerCase())) : null;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.includes("'")) continue;
+      const tag = tags?.[i];
+      if (tag && !CONTENT_TAGS.has(tag)) continue;
+      // Without a tag, the closed-class tables are the only way to know that
+      // `LES` (`LES ÉCUREUILS…`) is not the word the clue is about.
+      if (!tag && this.isClosedClass(token)) continue;
+      const key = normalizeWord(token);
+      const metas = key ? this.lemmaMap.get(key) : undefined;
+      if (!metas?.length) continue;
+      return { word: token, metas, tag };
+    }
+    return null;
+  }
+
+  /** A determiner, pronoun, preposition or clause opener (see the profile). */
+  private isClosedClass(token: string): boolean {
+    const key = normalizeWord(token);
+    return (
+      this.profile.complements.has(key) ||
+      this.profile.sentenceStarters.has(key) ||
+      !!this.profile.functionWords[functionWordKey(token)]
+    );
+  }
+
+  /**
+   * Compare a clue's head word with the answer. Returns what to report, or null
+   * when a reading on either side makes the clue read correctly — and when no
+   * family covers both, which is not a fault either.
+   */
+  private mismatch(
+    head: { word: string; metas: Meta[]; tag?: string },
+    answers: Meta[]
+  ): { heads: Meta[]; answer: Meta; features: readonly Feature[]; conflicts: Feature[] } | null {
+    let report: { heads: Meta[]; answer: Meta; features: readonly Feature[]; conflicts: Feature[] } | null = null;
+    for (const family of familiesFor(head.tag)) {
+      const heads = head.metas.filter(family.match);
+      const answerReadings = answers.filter(family.match);
+      if (!heads.length || !answerReadings.length) continue;
+      const conflicts = disagreements(heads, answerReadings, family.features);
+      // One reading that agrees clears the pair: the check would rather say
+      // nothing than argue about a homograph.
+      if (!conflicts.length) return null;
+      report ??= {
+        heads,
+        answer: mostStated(answerReadings, family.features),
+        features: family.features,
+        conflicts,
+      };
+    }
+    return report;
   }
 
   /**
@@ -316,7 +531,7 @@ export class WordsSearch {
     const forms = this.reverse.get(src.lemma);
     if (!forms) return null;
     for (const { form, meta } of forms) {
-      if (meta.categorie === 'Verbe' && meta.mode === src.mode && meta.temps === src.temps &&
+      if (meta.categorie === 'Verbe' && sameField(meta.mode, src.mode) && sameField(meta.temps, src.temps) &&
           meta.personne === 'thirdPerson' && meta.nombre === nombre) return form;
     }
     return null;
@@ -331,14 +546,14 @@ export class WordsSearch {
     for (const { form, meta } of forms) {
       if (meta.categorie !== source.categorie) continue;
       if (isVerb) {
-        if (meta.mode === target.mode && meta.temps === target.temps &&
-            meta.personne === target.personne && meta.nombre === target.nombre) return form;
+        if (sameField(meta.mode, target.mode) && sameField(meta.temps, target.temps) &&
+            sameField(meta.personne, target.personne) && sameField(meta.nombre, target.nombre)) return form;
       } else if (source.categorie === 'Nom commun') {
-        if (meta.nombre === target.nombre) return form;
+        if (sameField(meta.nombre, target.nombre)) return form;
       } else if (source.categorie === 'Adjectif qualificatif') {
-        if (genreMatches(meta.genre, genre) && meta.nombre === target.nombre) return form;
+        if (genreMatches(meta.genre, genre) && sameField(meta.nombre, target.nombre)) return form;
       } else if (source.mode === 'participle') {
-        if (meta.mode === 'participle' && genreMatches(meta.genre, genre) && meta.nombre === target.nombre) return form;
+        if (meta.mode === 'participle' && genreMatches(meta.genre, genre) && sameField(meta.nombre, target.nombre)) return form;
       }
     }
     return null;
@@ -444,6 +659,63 @@ function collectLines(clues: string[], seen: Set<string>): string {
 /** How many accents a spelling carries (see `build-definitions.mjs`). */
 function diacritics(word: string): number {
   return (word.normalize("NFD").match(/[\u0300-\u036f]/g) ?? []).length;
+}
+
+/** A form's effective gender/number, from whichever reading carries one. */
+function effectiveFeatures(metas: Meta[]): { genre: string; nombre: string } {
+  return {
+    genre: metas.find((m) => m.genre === "feminine" || m.genre === "masculine")?.genre ?? "",
+    nombre: metas.find((m) => m.nombre === "singular" || m.nombre === "plural")?.nombre ?? "",
+  };
+}
+
+/**
+ * Does the map actually state this field? `-` and `""` are "unknown", and
+ * `invariable` means the word does not vary, so all three agree with anything.
+ */
+function stated(value: string | undefined): boolean {
+  return !!value && value !== "-" && value !== "invariable";
+}
+
+/**
+ * The features on which the two sides disagree.
+ *
+ * A feature is compared only where both sides state something: a clue word's
+ * map line often leaves the gender empty, and an empty value must not read as
+ * "anything goes" — that is what would let a reading with no gender mask a clue
+ * the stated ones reject. Where both do state values they only have to
+ * intersect: `CONSTERNE` is listed as the imperative *and* the indicative, and a
+ * clue matching either reading reads correctly.
+ */
+function disagreements(heads: Meta[], answers: Meta[], features: readonly Feature[]): Feature[] {
+  return features.filter((feature) => {
+    const head = statedValues(heads, feature);
+    const answer = statedValues(answers, feature);
+    if (!head.length || !answer.length) return false;
+    return !head.some((value) => answer.includes(value));
+  });
+}
+
+/** The values a set of readings states for one feature. */
+function statedValues(readings: Meta[], feature: Feature): string[] {
+  return [...new Set(readings.map((meta) => meta[feature]).filter(stated))];
+}
+
+/**
+ * Are two morphology values the same field? Equality, or both unknown (`-` is
+ * the map's "not stated", `''` the target built from a stated value): an
+ * infinitive line has no number, and asking for one must not make the form
+ * impossible to find — that is what hid the rewrite for `saisit` → RATTRAPER.
+ */
+function sameField(a: string, b: string): boolean {
+  if (a === b) return true;
+  return (a === '-' || a === '') && (b === '-' || b === '');
+}
+
+/** The reading of a form that states the most of the features being compared. */
+function mostStated(readings: Meta[], features: readonly Feature[]): Meta {
+  const score = (meta: Meta) => features.filter((feature) => stated(meta[feature])).length;
+  return readings.reduce((best, meta) => (score(meta) > score(best) ? meta : best));
 }
 
 /** Forward lookup of a folded word in the morphology map. */

@@ -13,9 +13,9 @@
             :export-options="exportPreview.options" class="svg-grid" />
         </div>
         <template v-else>
-          <div class="superpose grid-frame">
+          <div ref="gridFrame" class="superpose grid-frame">
             <SVGGrid @focus="onGridFocus" @hover="(cell) => (hoveredCell = cell)" @toggle-direction="toggleDirection"
-              :grid="grid" :focus="focus" :dir="dir" :style="style" :zoom="1 / zoom" class="svg-grid" :export-options="{
+              :grid="grid" :focus="focus" :dir="dir" :style="style" :zoom="1 / zoom" :forced="forced" class="svg-grid" :export-options="{
                 ...defaultExportOptions,
                 texts: true,
                 highlight: true,
@@ -67,10 +67,10 @@
       <ArrowsStep v-else-if="step === 'arrows'" :grid="grid" :focus="focus" :progress="progress" :version="version"
         @update="onGridUpdate" @go="setStep" />
       <DefinitionsStep v-else-if="step === 'definitions'" :grid="grid" :focus="focus" :dir="dir" :style="style"
-        :progress="progress" :version="version" @update="onGridUpdate" @focus="focusCell" />
+        :progress="progress" :version="version" :focus-line="focusLine" @update="onGridUpdate" @focus="focusCell" />
       <CheckStep v-else-if="step === 'check'" :grid="grid" :validity="validity" :analysis="analysis"
-        :version="version" @go="onCheckGo" @definition="makeDefinition"
-        @update="onGridUpdate" />
+        :version="version" :agreements="agreements" @go="onCheckGo" @apply="onAgreementApply"
+        @definition="makeDefinition" @update="onGridUpdate" />
       <ExportStep v-else :grid="grid" :style="style" :problems="problemCount" @go="setStep"
         @preview="(p) => (exportPreview = p)" />
     </template>
@@ -78,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watchEffect, onMounted, computed, watch, unref, defineModel } from "vue";
+import { ref, watchEffect, onMounted, onBeforeUnmount, computed, watch, unref, defineModel, nextTick } from "vue";
 import type { CollabStatus, RemoteUser } from '../js/useCollab';
 import throttle from "lodash.throttle";
 import {
@@ -109,11 +109,16 @@ import { useRoute, useRouter } from "vue-router";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
 import { matches } from "../js/shortcuts";
-import { computeProgress, resumeStep } from "../js/gridProgress";
+import { agreementRows, clueSlots, computeProgress, resumeStep, type AgreementRow, type ClueSlot } from "../js/gridProgress";
+import { getParagraph, replaceHeadWord, setParagraph } from "../js/definitionText";
+import { layoutDefinitionText, relayoutWhenFontReady } from "../js/definitionLayout";
 import { blockedSlots, cellName } from "../js/slots";
+import { forcedLetters } from "../js/forcedLetters";
 import type { HandAnalysis } from "../worker/utils/hand";
+import type { AgreementIssue } from "../worker/utils/definition-search";
 import { heatColors } from "../theme/heat";
 import { provideMentions, type Mention } from "../js/mentions";
+import type { FillMode } from "../js/fillSession";
 /**
  * Component to edit a grid, one step at a time:
  * Remplir › Flèches › Définitions › Vérifier › Exporter
@@ -133,6 +138,8 @@ const route = useRoute();
 const grid = defineModel<Grid>({ required: true });
 const dir = ref<Direction>("horizontal");
 const focus = ref<Cell>(nullCell);
+/** Paragraph (0 = top, 1 = bottom) of `focus` a definition step should open. */
+const focusLine = ref<number | undefined>();
 const hoveredCell = ref<Cell>(nullCell);
 const container = ref(null as unknown as HTMLDivElement);
 const offset = ref<[number, number]>([0, 0]);
@@ -141,7 +148,7 @@ const ordering = ref<Ordering>("best");
 const orderings = ref<Ordering[]>(["best", "alpha", "inverse-alpha", "random"]);
 const zoom = ref(1);
 // "Partir d’un thème" on the grids page opens the new grid with ?fill=theme.
-const fillMode = ref<"heatmap" | "theme">(route.query.fill === "theme" ? "theme" : "heatmap");
+const fillMode = ref<FillMode>(route.query.fill === "theme" ? "theme" : "hand");
 /** AC-3 analysis of the grid: heatmap, blocked slots and ranked words. */
 const analysis = ref<HandAnalysis | null>(null);
 const themeHeat = ref<{ x: number; y: number; domain: number }[]>([]);
@@ -165,9 +172,17 @@ function setStep(s: Step) {
   if (s === step.value) return;
   router.replace({ params: { ...route.params, step: s }, query: route.query });
 }
+/** Hand: words-per-cell heatmap; Assisté: the solver's heat and next slot. */
+const fillHighlight: Record<FillMode, Mode> = { hand: "heatmap", theme: "normal", assisted: "theme", auto: "normal" };
 const highlightMode = computed<Mode>(() =>
-  step.value === "fill" ? fillMode.value : step.value === "check" ? "check" : "normal"
+  step.value === "fill" ? fillHighlight[fillMode.value] : step.value === "check" ? "check" : "normal"
 );
+watch(fillMode, (m) => {
+  themeHeat.value = [];
+  recommendedSlot.value = [];
+  // The solver picks the slot: a cell left focused would take over from it.
+  if (m === "assisted" || m === "auto") focus.value = nullCell;
+});
 watch(step, (s) => postEvent("editor-step", { props: { step: s } }));
 
 // ── Mentions: words / cells named in the aside ───────────────────────────
@@ -189,9 +204,75 @@ const progress = computed(() => {
   version.value;
   return computeProgress(grid.value);
 });
+/** Squares where the solver leaves one letter: shown faded while filling. */
+const forced = computed(() => {
+  version.value;
+  return step.value === "fill" ? forcedLetters(grid.value, analysis.value) : new Map<string, string>();
+});
 const dead = computed(() => {
   version.value;
   return blockedSlots(grid.value, analysis.value);
+});
+
+// ── Définitions accordées (advisory) ─────────────────────────────────────
+/**
+ * The clues whose head word does not agree with its answer (the check step's
+ * list, plan part D). Kept here rather than in `CheckStep` because the step bar
+ * shows the count from *every* step: a grid that is otherwise valid but has
+ * three clues to re-inflect must not read "rien à régler".
+ */
+const agreements = ref<AgreementRow[]>([]);
+/** The pairs of the request in flight, to attach each answer to its slot. */
+let asked: ClueSlot[] = [];
+const slotSignature = (slots: ClueSlot[]) => slots.map((slot) => `${slot.word}|${slot.clue}`).join("\n");
+
+function requestAgreement() {
+  asked = clueSlots(grid.value);
+  if (!asked.length) {
+    agreements.value = [];
+    return;
+  }
+  workerController.checkAgreement(asked.map(({ word, clue }) => ({ word, clue })));
+}
+
+function onAgreement(data: AgreementIssue[]) {
+  agreements.value = agreementRows(asked, data);
+  // The definition worker answers in order but the grid keeps moving; when the
+  // answer is for older text, ask again instead of leaving the list empty.
+  if (slotSignature(asked) !== slotSignature(clueSlots(grid.value))) requestAgreement();
+}
+
+/**
+ * Write a row's rewrite into the clue it belongs to: the head word is replaced
+ * (`saisit` → `SAISIR`) and the rest of the definition is kept, so the user sees
+ * the correction land in the cell instead of being sent to the definitions step
+ * to retype it.
+ */
+function onAgreementApply(row: AgreementRow) {
+  const cell = row.cell;
+  const text = cell.text || "";
+  if (!row.expected) return;
+  const fixed = replaceHeadWord(getParagraph(text, row.line), row.head, row.expected);
+  if (fixed === getParagraph(text, row.line)) return;
+  grid.value.setText(cell, layoutDefinitionText(setParagraph(text, row.line, fixed), props.style));
+  onGridUpdate();
+  // the cell may have measured with a fallback font: lay it out again once loaded
+  relayoutWhenFontReady(cell, props.style, (laid) => {
+    grid.value.setText(cell, laid);
+    onGridUpdate();
+  });
+}
+
+const throttledAgreement = throttle(requestAgreement, 400);
+workerController.on("checkagreement-result", onAgreement);
+// A locale change gives the definition worker another morphology map (and
+// another POS model), so the same clues can be judged differently.
+workerController.on("locale-changed", throttledAgreement);
+watch(() => [version.value, grid.value.id], () => throttledAgreement());
+onBeforeUnmount(() => {
+  throttledAgreement.cancel();
+  workerController.off("checkagreement-result", onAgreement);
+  workerController.off("locale-changed", throttledAgreement);
 });
 const problemCount = computed(() => {
   const v = validity.value;
@@ -219,7 +300,10 @@ const stepInfo = computed<Partial<Record<Step, StepInfo>>>(() => {
     check: validity.value
       ? problemCount.value
         ? { count: t("editor.count.points", { n: problemCount.value }, problemCount.value), tone: "error" }
-        : { count: t("editor.count.ok") }
+        : agreements.value.length
+          // advisory: the grid is valid, but some clue does not agree with its word
+          ? { count: t("editor.count.agreements", { n: agreements.value.length }, agreements.value.length), tone: "warn" }
+          : { count: t("editor.count.ok") }
       : { count: "…" },
     export: { count: "PDF · SVG" },
   };
@@ -276,6 +360,35 @@ function onThemeAnalysis({ heat }: { heat: { x: number; y: number; domain: numbe
 }
 function onRecommend(cells: { x: number; y: number }[]) {
   recommendedSlot.value = cells;
+  if (cells.length) nextTick(() => revealCells(cells));
+}
+
+// ── Keep the solver's slot in view ───────────────────────────────────────
+const gridFrame = ref<HTMLElement | null>(null);
+/**
+ * Scroll the grid pane, as little as possible, so that `cells` (plus a cell of
+ * margin) are visible: the slot the solver picks may be off-screen when the
+ * grid is zoomed in or larger than the pane.
+ */
+function revealCells(cells: { x: number; y: number }[]) {
+  const frame = gridFrame.value;
+  const scroller = frame?.closest(".editor-main") as HTMLElement | null;
+  if (!frame || !scroller) return;
+  const fr = frame.getBoundingClientRect();
+  const sr = scroller.getBoundingClientRect();
+  const cw = fr.width / grid.value.cols;
+  const ch = fr.height / grid.value.rows;
+  const xs = cells.map((c) => c.x);
+  const ys = cells.map((c) => c.y);
+  const left = fr.left + Math.min(...xs) * cw - cw;
+  const right = fr.left + (Math.max(...xs) + 1) * cw + cw;
+  const top = fr.top + Math.min(...ys) * ch - ch;
+  const bottom = fr.top + (Math.max(...ys) + 1) * ch + ch;
+  const delta = (lo: number, hi: number, vlo: number, vhi: number) =>
+    lo < vlo ? lo - vlo : hi > vhi ? Math.min(hi - vhi, lo - vlo) : 0;
+  const dx = delta(left, right, sr.left, sr.right);
+  const dy = delta(top, bottom, sr.top, sr.bottom);
+  if (dx || dy) scroller.scrollBy({ left: dx, top: dy, behavior: "smooth" });
 }
 
 watch(focus, (cell) => {
@@ -309,6 +422,7 @@ function backFromHistory() {
 
 onMounted(() => {
   workerController.checkGrid(grid.value);
+  throttledAgreement();
   refreshAnalysis();
   backFromHistory();
   if (!route.params.step) {
@@ -343,8 +457,11 @@ function onClick(value: string) {
 function toggleDirection() {
   dir.value = dir.value === "horizontal" ? "vertical" : "horizontal";
 }
-function focusCell(cell: Cell, d?: Direction) {
+function focusCell(cell: Cell, d?: Direction, line?: number) {
   if (d) dir.value = d;
+  // which clue of the cell to open (the check step knows the paragraph a wrong
+  // definition is written in); a plain focus forgets it
+  focusLine.value = line;
   focus.value = grid.value.cells[cell.y]?.[cell.x] ?? cell;
 }
 function makeDefinition(cell: Cell) {
@@ -352,12 +469,13 @@ function makeDefinition(cell: Cell) {
   grid.value.setText(cell, "");
   onGridUpdate();
 }
-function onCheckGo(s: Step, cell?: Cell, d?: Direction) {
-  if (cell) focusCell(cell, d);
+function onCheckGo(s: Step, cell?: Cell, d?: Direction, line?: number) {
+  if (cell) focusCell(cell, d, line);
   setStep(s);
 }
 function onGridFocus(cell: Cell) {
   focus.value = cell;
+  focusLine.value = undefined;
   if (cell.definition) return;
   // If the cell is a single-letter slot in the current direction (boxed
   // between definition cells), switch to the perpendicular direction.

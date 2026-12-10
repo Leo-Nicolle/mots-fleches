@@ -27,6 +27,9 @@
   --mf-blocked-dot: #F2B8CC;
   --mf-ok: #1F7A3A;
   --mf-ok-dot: #A3F7B5;
+  /* advisory, not an error: the check step's *définition accordée* warnings */
+  --mf-warn: #B4690E;
+  --mf-warn-soft: #FCEEDC;
   --mf-info: #2B4F86;
   --mf-info-soft: #A9C6F2;
   --mf-info-softer: #E8EFFB;

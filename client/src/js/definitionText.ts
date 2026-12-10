@@ -5,6 +5,8 @@
  * Which arrow goes with which paragraph is `clueParagraphIndex`.
  */
 
+import { normalizeClue } from "../worker/utils/normalize";
+
 export const SPLIT = "\n\n";
 
 /** The text of paragraph `index` (0 = top, 1 = bottom); "" when missing. */
@@ -32,16 +34,6 @@ export function setParagraph(text: string, index: number, value: string): string
 }
 
 /**
- * Adds `addition` to paragraph `index`: replaces it when it is empty (or only
- * spaces), otherwise appends it on a new line.
- */
-export function appendToParagraph(text: string, index: number, addition: string): string {
-  const current = getParagraph(text, index);
-  const next = current.trim() ? `${current}\n${addition}` : addition;
-  return setParagraph(text, index, next);
-}
-
-/**
  * What a clue field should show: the stored paragraph, or the field's own
  * draft when it only differs by trailing line breaks. A top clue ending with
  * a line break can't be stored ("top\n" + split reads as "\n\n\n", which is
@@ -51,4 +43,35 @@ export function appendToParagraph(text: string, index: number, addition: string)
 export function displayParagraph(stored: string, draft: string | undefined): string {
   if (draft !== undefined && draft !== stored && draft.replace(/\n+$/, "") === stored) return draft;
   return stored;
+}
+
+/** Write `expected` with the casing of the clue word it replaces. */
+function matchCase(value: string, like: string): string {
+  if (like === like.toLowerCase()) return value.toLowerCase();
+  const rest = like.slice(1);
+  if (like[0] === like[0].toUpperCase() && rest === rest.toLowerCase()) {
+    return value[0].toUpperCase() + value.slice(1).toLowerCase();
+  }
+  return value;
+}
+
+/**
+ * Replace the clue's head word with its agreed form, keeping everything else as
+ * written: `saisit vite` + `saisit` → `SAISIR` gives `saisir vite`.
+ *
+ * The cell stores the clue **as drawn**, so the head word can be split across a
+ * line (`sai-\nsit`): tokens are compared through `normalizeClue`, which undoes
+ * the layout's hyphen break, and only the matching token is rewritten.
+ */
+export function replaceHeadWord(paragraph: string, head: string, expected: string): string {
+  const wanted = normalizeClue(head).toLowerCase();
+  if (!wanted) return paragraph;
+  const tokens = paragraph.split(" ");
+  const index = tokens.findIndex((token) => normalizeClue(token).toLowerCase() === wanted);
+  if (index < 0) return paragraph;
+  const token = tokens[index];
+  const lead = token.match(/^[^\p{L}\p{N}]*/u)?.[0] ?? "";
+  const trail = token.match(/[^\p{L}\p{N}]*$/u)?.[0] ?? "";
+  tokens[index] = `${lead}${matchCase(expected, token.slice(lead.length, token.length - trail.length))}${trail}`;
+  return tokens.join(" ");
 }
