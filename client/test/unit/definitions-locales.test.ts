@@ -52,9 +52,8 @@ describe("localeProfile", () => {
     expect(esEs.tagger?.model).toBe("/es-upos.bin");
     expect(frFr.inflect).toBe(true);
     expect(frFr.tagger?.model).toBe("/fr-upos.bin");
-    // English does not re-inflect, so a tagger would have nothing to decide
-    expect(enEn.inflect).toBe(false);
-    expect(enEn.tagger).toBeNull();
+    expect(enEn.inflect).toBe(true);
+    expect(enEn.tagger?.model).toBe("/en-upos.bin");
   });
 
   it("keys the closed-class tables on the spelled capitals", () => {
@@ -144,21 +143,215 @@ describe("Spanish resolution", () => {
   });
 });
 
+describe("Spanish agreement", () => {
+  const noun = (form: string, lemma: string, genre: string, nombre: string) =>
+    mapLine(form, lemma, "Nom commun", genre, nombre);
+  const adj = (form: string, lemma: string, genre: string, nombre: string) =>
+    mapLine(form, lemma, "Adjectif qualificatif", genre, nombre);
+  const finite = (form: string, lemma: string, nombre: string, temps: string, personne: string) =>
+    mapLine(form, lemma, "Verbe", "", nombre, "indicative", temps, personne);
+  const infinitive = (form: string) => mapLine(form, form, "Verbe", "", "", "infinitive");
+
+  const morphoMap = [
+    noun("CASA", "CASA", "feminine", "singular"),
+    noun("CASAS", "CASA", "feminine", "plural"),
+    finite("CASAS", "CASAR", "singular", "present", "secondPerson"),
+    infinitive("CASAR"),
+    noun("EDIFICIO", "EDIFICIO", "masculine", "singular"),
+    noun("EDIFICIOS", "EDIFICIO", "masculine", "plural"),
+    adj("ALTO", "ALTO", "masculine", "singular"),
+    adj("ALTOS", "ALTO", "masculine", "plural"),
+    adj("ALTA", "ALTO", "feminine", "singular"),
+    adj("ALTAS", "ALTO", "feminine", "plural"),
+    noun("GATO", "GATO", "masculine", "singular"),
+    noun("GATA", "GATO", "feminine", "singular"),
+    noun("FELINO", "FELINO", "masculine", "singular"),
+    noun("FELINA", "FELINO", "feminine", "singular"),
+    noun("MÉDICO", "MÉDICO", "masculine", "singular"),
+    noun("MÉDICAS", "MÉDICO", "feminine", "plural"),
+    noun("MÉDICOS", "MÉDICO", "masculine", "plural"),
+    noun("DOCTORES", "DOCTOR", "masculine", "plural"),
+    noun("DOCTORA", "DOCTOR", "feminine", "singular"),
+    infinitive("UNIR"),
+    finite("UNO", "UNIR", "singular", "present", "firstPerson"),
+    finite("UNES", "UNIR", "singular", "present", "secondPerson"),
+    finite("UNÍS", "UNIR", "plural", "present", "secondPerson"),
+    infinitive("JUNTAR"),
+    finite("JUNTAS", "JUNTAR", "singular", "present", "secondPerson"),
+    infinitive("TAPAR"),
+    finite("TAPO", "TAPAR", "singular", "present", "firstPerson"),
+    finite("TAPÓ", "TAPAR", "singular", "past", "thirdPerson"),
+    mapLine("TAPO", "TAPARSE", ""),
+    infinitive("CUBRIR"),
+    finite("CUBRO", "CUBRIR", "singular", "present", "firstPerson"),
+    finite("CUBRE", "CUBRIR", "singular", "present", "thirdPerson"),
+    finite("CUBRIÓ", "CUBRIR", "singular", "past", "thirdPerson"),
+  ].join("\n");
+
+  const TAGS: Record<string, string> = {
+    un: "DET", edificio: "NOUN", alto: "ADJ", o: "CCONJ", que: "SCONJ", no: "ADV", se: "PRON",
+    cubre: "VERB", cubro: "VERB", "cubrió": "VERB", unir: "VERB", juntar: "VERB", uno: "VERB",
+  };
+  const load = (definitions = "") => {
+    const search = new WordsSearch(esEs);
+    search.loadDefinitions(definitions, morphoMap);
+    search.setTagger((tokens) => tokens.map((t) => TAGS[t] ?? "NOUN"));
+    return search;
+  };
+  const check = (word: string, clue: string) => load().checkAgreement([{ word, clue }])[0];
+
+  describe("suggested clues", () => {
+    it("agrees a clue with its own noun, not with the answer's gender", () => {
+      const [house] = load('CASA,"UN EDIFICIO ALTO"').getDefinitions(["CASAS"]);
+      expect(house.text).toBe("UNOS EDIFICIOS ALTOS");
+    });
+
+    it("conjugates every infinitive of a list, keeping its punctuation", () => {
+      const [verb] = load('CASAR,"UNIR, JUNTAR O UNIR DOS COSAS"').getDefinitions(["CASAS"]);
+      // CASAS is also a plural noun: the verb stays singular
+      expect(verb.text).toBe("UNES, JUNTAS O UNES DOS COSAS");
+    });
+
+    it("answers both spellings of a fold, with the pronoun of a reflexive verb", () => {
+      const texts = load('TAPAR,"CUBRIR","CUBRIRSE"').getDefinitions(["TAPO"]).map((r) => r.text);
+      expect(texts).toEqual(["CUBRO\nME CUBRO", "CUBRIÓ\nSE CUBRIÓ"]);
+    });
+
+    it("conjugates a pronominal lemma the map only links", () => {
+      const results = load('TAPARSE,"CUBRIRSE"').getDefinitions(["TAPO"]);
+      expect(results[0].text).toBe("ME CUBRO");
+      expect(results[0].note).toBe("presente 1.ª pers. de TAPARSE");
+    });
+  });
+
+  describe("check", () => {
+    it("flags a clue in the wrong number and leaves a noun its gender", () => {
+      const issue = check("CASAS", "EDIFICIO");
+      expect(issue.expected).toBe("EDIFICIOS");
+      expect(issue.headLabel).toBe("singular");
+      expect(check("CASA", "EDIFICIO")).toBeUndefined();
+      expect(check("DOCTORES", "MÉDICO").expected).toBe("MÉDICOS");
+    });
+
+    it("compares the gender of two nouns that have both", () => {
+      expect(check("GATA", "FELINO").expected).toBe("FELINA");
+      expect(check("GATA", "FELINA")).toBeUndefined();
+      expect(check("CASA", "FELINO")).toBeUndefined();
+    });
+
+    it("offers no rewrite when the form that agrees does not exist", () => {
+      const issue = check("DOCTORA", "MÉDICOS");
+      expect(issue).toBeDefined();
+      expect(issue.expected).toBeUndefined();
+    });
+
+    it("reads the accent: CUBRIÓ is not CUBRO", () => {
+      // TAPO is *tapo* and *tapó*: both clues are right
+      expect(check("TAPO", "CUBRO")).toBeUndefined();
+      expect(check("TAPO", "CUBRIÓ")).toBeUndefined();
+      const issue = check("CASAS", "UNO");
+      expect(issue.expected).toBe("UNES");
+      expect(issue.headLabel).toBe("presente 1.ª pers. singular");
+    });
+
+    it("writes the pronoun with a reflexive infinitive, and never mixes two persons", () => {
+      expect(check("CUBRO", "TAPARSE").expected).toBe("ME TAPO");
+      const mixed = check("CUBRO", "SE CUBRE");
+      expect(mixed.head).toBe("CUBRE");
+      expect(mixed.expected).toBeUndefined();
+    });
+
+    it("looks for no head past a relative, or in a gloss about the word", () => {
+      expect(check("CASAS", "QUE NO CUBRE")).toBeUndefined();
+      expect(check("CASAS", "APELLIDO")).toBeUndefined();
+    });
+  });
+});
+
 describe("English resolution", () => {
-  it("shows a lemma's clues as written, under a note", () => {
+  const noun = (lemma: string, plural = `${lemma}S`) => [
+    mapLine(lemma, lemma, "Nom commun", "", "singular"),
+    mapLine(plural, lemma, "Nom commun", "", "plural"),
+  ];
+  const verb = (base: string, third: string, past: string, participle: string, ing: string) => [
+    mapLine(base, base, "Verbe", "", "", "indicative", "present"),
+    mapLine(base, base, "Verbe", "", "", "infinitive"),
+    mapLine(third, base, "Verbe", "", "singular", "indicative", "present", "thirdPerson"),
+    mapLine(past, base, "Verbe", "", "", "indicative", "past"),
+    mapLine(participle, base, "Verbe", "", "", "participle", "past"),
+    mapLine(ing, base, "Verbe", "", "", "participle", "present"),
+  ];
+  const map = [
+    ...noun("WALK"), ...verb("WALK", "WALKS", "WALKED", "WALKED", "WALKING"),
+    ...noun("STROLL"), ...verb("STROLL", "STROLLS", "STROLLED", "STROLLED", "STROLLING"),
+    ...verb("GO", "GOES", "WENT", "GONE", "GOING"),
+    ...verb("LIE", "LIES", "LAY", "LAIN", "LYING"),
+    ...noun("CAT"), ...noun("FELINE"), ...noun("LIAR"), ...noun("METEOR"), ...noun("TEAM"),
+    ...noun("PERSON", "PEOPLE"), ...noun("FOOT", "FEET"), ...noun("WITCH", "WITCHES"),
+    mapLine("INFORMATION", "INFORMATION", "Nom commun", "", "singular"),
+  ].join("\n");
+  const tags: Record<string, string> = {
+    a: "DET", the: "DET", leisurely: "ADJ", small: "ADJ", stroll: "NOUN", cat: "NOUN", cats: "NOUN",
+    feline: "NOUN", person: "NOUN", team: "NOUN", who: "PRON", lies: "VERB", lie: "VERB", people: "NOUN", felines: "NOUN", many: "ADJ", go: "VERB", on: "ADP",
+    foot: "NOUN", for: "ADP", witch: "NOUN", and: "CCONJ", or: "CCONJ", about: "ADP", it: "PRON", goes: "VERB",
+  };
+  const load = (definitions: string) => {
     const search = new WordsSearch(enEn);
-    search.loadDefinitions(
-      'CAT,"SMALL DOMESTIC FELINE"',
-      [
-        mapLine("CAT", "CAT", "Nom commun", "", "singular"),
-        mapLine("CATS", "CAT", "Nom commun", "", "plural"),
-      ].join("\n")
-    );
-    const [result] = search.getDefinitions(["CATS"]);
-    expect(result.title).toBe("CAT");
-    // English does not re-inflect: `SMALL DOMESTIC FELINE` is shown untouched
-    expect(result.text).toBe("SMALL DOMESTIC FELINE");
-    expect(result.note).toBe("plural of CAT");
+    search.setTagger((tokens) => tokens.map((t) => tags[t] ?? "X"));
+    search.loadDefinitions(definitions, map);
+    return search;
+  };
+  const suggested = (definitions: string, word: string) =>
+    load(definitions).getDefinitions([word]).map(({ note, text }) => [note, ...text.split("\n")]);
+  const check = (word: string, clue: string) => load("").checkAgreement([{ word, clue }])[0];
+
+  it("puts the last noun of a clue in the plural, without its article", () => {
+    const clues = 'CAT,"A SMALL FELINE","FELINE FOR A WITCH","PERSON WHO LIES","INFORMATION","__ BURGLAR"';
+    expect(suggested(clues, "CATS")).toEqual([
+      ["plural of CAT", "SMALL FELINES", "FELINES FOR A WITCH", "PEOPLE WHO LIE", "INFORMATION", "__ BURGLAR"],
+    ]);
+  });
+
+  it("gives each reading of a form the clues that suit it", () => {
+    const clues = 'WALK,"GO ON FOOT","LEISURELY STROLL"';
+    expect(suggested(clues, "WALKS")).toEqual([
+      ["plural of WALK", "LEISURELY STROLLS"],
+      ["3rd person singular present tense of WALK", "GOES ON FOOT"],
+    ]);
+    // a clue that cannot be agreed comes last, as written
+    expect(suggested('WALK,"LEISURELY STROLL","GO ON FOOT"', "WALKING")).toEqual([
+      ["present participle of WALK", "GOING ON FOOT", "LEISURELY STROLL"],
+    ]);
+  });
+
+  it("flags a verb in the wrong form, with the rewrite", () => {
+    expect(check("WALKED", "Go on foot")).toMatchObject({
+      head: "Go", headLabel: "infinitive", wordLabel: "past tense", expected: "WENT",
+    });
+    expect(check("WALKED", "WENT ON FOOT")).toBeUndefined();
+    expect(check("WALK", "GOES ON FOOT")).toMatchObject({ expected: "GO" });
+    expect(check("WALKS", "GOES ON FOOT")).toBeUndefined();
+  });
+
+  it("flags a singular for a plural, rewriting the article with it", () => {
+    expect(check("CATS", "A SMALL FELINE")).toMatchObject({ head: "A SMALL FELINE", expected: "SMALL FELINES" });
+    expect(check("CATS", "SMALL FELINES")).toBeUndefined();
+  });
+
+  it("flags a plural for a singular, unless the answer is not counted", () => {
+    expect(check("CAT", "Felines")).toMatchObject({ headLabel: "plural", wordLabel: "singular", expected: "FELINE" });
+    expect(check("CAT", "PEOPLE WHO LIE")).toMatchObject({ head: "PEOPLE WHO LIE", expected: "PERSON WHO LIES" });
+    expect(check("CAT", "MANY FELINES")).toBeUndefined();
+    expect(check("INFORMATION", "FELINES")).toBeUndefined();
+  });
+
+  it("stays quiet on clues that change the part of speech, groups and blanks", () => {
+    expect(check("WALKED", "LEISURELY")).toBeUndefined();
+    expect(check("WALKING", "STROLL")).toBeUndefined();
+    expect(check("CATS", "TEAM")).toBeUndefined();
+    expect(check("CATS", "INFORMATION")).toBeUndefined();
+    expect(check("CATS", "SEE 30 DOWN")).toBeUndefined();
+    expect(check("CATS", "__ AND DOGS")).toBeUndefined();
   });
 
   it("notes verb forms in English", () => {
@@ -209,6 +402,13 @@ describe.skipIf(!existsSync(esZip))("shipped es-es morphology map", () => {
     // `hablaba` → HABLAR, imperfect; `casas` → CASAR (the verb) as well as CASA
     expect(map).toContain("HABLABA\tHABLAR\tVerbe\t\tsingular\tindicative\timperfect\tfirstPerson");
     expect(map).toContain("CASAS\tCASAR\tVerbe\t\tsingular\tindicative\tpresent\tsecondPerson");
+  });
+
+  it("keeps every reading the agreement check compares", () => {
+    // a missing person or accent is a false alarm on a correct clue
+    expect(map).toContain("HABLABA\tHABLAR\tVerbe\t\tsingular\tindicative\timperfect\tthirdPerson");
+    expect(map).toContain("HABLÓ\tHABLAR\tVerbe\t\tsingular\tindicative\tpast\tthirdPerson");
+    expect(map).toContain("HABLADAS\tHABLAR\tVerbe\tfeminine\tplural\tparticiple\tpast");
   });
 });
 
@@ -280,7 +480,7 @@ describe.skipIf(!existsSync(enZip))("shipped en-en clues", () => {
 
   it("shows an inflected form its own clues, since the corpus clues every answer", () => {
     // A crossword corpus clues `HOUSES` itself, so its own entry comes first and
-    // the lemma block is an *extra* — this is why English needs no re-inflection.
+    // the lemma block is an *extra*.
     const [own] = search.getDefinitions(["HOUSES"]);
     expect(own.title).toBe("HOUSES");
     expect(own.note).toBeUndefined();

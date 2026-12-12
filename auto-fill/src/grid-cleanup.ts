@@ -11,6 +11,7 @@ import { Filler } from "./filler";
 import type { Placement } from "./filler";
 import type { DictionaryIndex } from "./dictionary-index";
 import type { GridCell } from "./ac3-solver";
+import type { Knowability } from "./knowability";
 import { buildRawSlots } from "./slots";
 import { gridQuality, gridScore } from "./grid-quality";
 import type { GridScoreWeights } from "./grid-quality";
@@ -32,6 +33,10 @@ export interface CleanupOptions {
   /** Filler node budget per attempt. Default 400. */
   fillNodes?: number;
   priority?: Map<string, number>;
+  /** Optional per-word knowability (zipf); see {@link CleanupOptions.priority}. */
+  knowability?: Knowability;
+  /** Weight of the knowability tax. Default 0 (off). */
+  knowabilityWeight?: number;
   scoreWeights?: Partial<GridScoreWeights>;
 }
 
@@ -193,7 +198,7 @@ function moves(g: GridCell[][], d: number, theme: Uint8Array, fixed: Uint8Array)
  * crossing those lose their non-theme letters. Null when the shape breaks a
  * rule or the refill fails.
  */
-function tryChange(
+export function tryChange(
   filler: Filler,
   g: GridCell[][],
   d: number,
@@ -236,6 +241,8 @@ function tryChange(
     maxCandidates: 40,
     maxNodes: options.fillNodes ?? 400,
     priority: options.priority,
+    knowability: options.knowability,
+    knowabilityWeight: options.knowabilityWeight,
     shouldStop: () => performance.now() > options.deadline,
   });
   if (res.status !== "solved") return why(`fill-${res.reason}`);
@@ -244,7 +251,7 @@ function tryChange(
   return next;
 }
 
-function toBoard(g: GridCell[][]): Board {
+export function toBoard(g: GridCell[][]): Board {
   const rows = g.length;
   const cols = g[0].length;
   const b: Board = { rows, cols, def: new Uint8Array(rows * cols), txt: new Array(rows * cols).fill(""), keep: new Uint8Array(rows * cols) };

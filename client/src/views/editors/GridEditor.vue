@@ -18,12 +18,15 @@ import { api } from "../../api";
 import { workerController } from '../../worker';
 import { useCollab } from '../../js/useCollab';
 import { trackEditingActivity } from '../../js/telemetry';
+import { history } from '../../js/history';
 
 const grid = ref<Grid>();
 const style = ref<GridStyle>();
 const route = useRoute();
 const isCollab = ref(false);
 const collab = useCollab(route.params.id as string, grid, () => {
+  // someone else's edit is not a step of our history: undo never takes it back
+  history.rebase();
   if (grid.value) workerController.analyze(toRaw(grid.value));
 });
 

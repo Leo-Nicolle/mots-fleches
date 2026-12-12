@@ -16,6 +16,8 @@ export interface DeepDictionary {
   bannedWords: string[];
   /** Words the machine never places by itself (`offensiveWords`). */
   autoBanned: string[];
+  /** Knowability grade per word of `words` (`freq.bin`), when the locale has one. */
+  frequencies?: Uint8Array | null;
 }
 
 /**
@@ -102,6 +104,13 @@ export const DEFAULT_PROOF_TIME_BUDGET_MS = 4_000;
  * by {@link DEFAULT_VERIFY_MAX_NODES_PER_EDIT} alone.
  */
 export const DEFAULT_VERIFY_TIME_BUDGET_MS = 1_500;
+
+/**
+ * Wall-clock budget of one layout repair (every worker runs it once, side by
+ * side). Measured on a 13×20 grid with three long theme words: the first
+ * repair comes after 2–6 s, the rest of the time makes it smaller.
+ */
+export const DEFAULT_REPAIR_TIME_BUDGET_MS = 12_000;
 
 /**
  * Number of deep workers to run, from the core count.
@@ -418,6 +427,32 @@ export class DeepPool {
     });
   }
 
+  /**
+   * Rearrange the clue cells until the grid fills: as few added as possible,
+   * others taken away in exchange. For grids no single edit can fix.
+   *
+   * The search is random, so every worker runs it with its own seed and the
+   * distinct results are ranked together. `[]` proves nothing about the grid.
+   */
+  async repairLayout(grid: Grid, timeBudgetMs = DEFAULT_REPAIR_TIME_BUDGET_MS): Promise<UnblockSolution[]> {
+    await this._ensure();
+    const snapshot = grid.serialize();
+    const found = await Promise.all(
+      this.workers.map((_, i) =>
+        this._ask<UnblockSolution | null>(i, {
+          id: this.nextId++,
+          type: "repair",
+          grid: snapshot,
+          seed: i + 1,
+          timeBudgetMs,
+        })
+      )
+    );
+    const solutions = found.filter((s): s is UnblockSolution => !!s);
+    if (solutions.length === 0) return [];
+    return this._one<UnblockSolution[]>({ id: this.nextId++, type: "rank-solutions", solutions, repairs: true });
+  }
+
   /** Create the pool on first use; resolve once every worker has the dictionary. */
   private _ensure(): Promise<void> {
     if (this.ready) return this.ready;
@@ -489,6 +524,7 @@ export class DeepPool {
           words: dictionary.words,
           bannedWords: dictionary.bannedWords,
           autoBanned: dictionary.autoBanned,
+          frequencies: dictionary.frequencies,
         });
       } catch (err) {
         cleanup();

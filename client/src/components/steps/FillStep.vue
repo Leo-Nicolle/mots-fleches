@@ -43,8 +43,15 @@
   </template>
 
   <!-- Auto -->
-  <AutoFill v-else-if="fillMode === 'auto'" ref="autoRef" :grid="grid" :edits="edits" @place="emit('update')"
-    @mode="setMode" @recommend="(c) => emit('recommend', c)" />
+  <template v-else-if="fillMode === 'auto'">
+    <!-- The solver cannot finish while these slots are blocked: name them. -->
+    <button v-for="b in allBlocked" :key="`${b.dir}-${b.slot.id}`" type="button" class="callout callout--error blocked-elsewhere"
+      v-on="hoverOn([slotMention(b.bounds, b.dir)])" @click="openBlocked(b)">
+      <span class="step-title">{{ $t("fill.blockedElsewhere", { slot: slotLabel(b.bounds, b.dir) }) }}</span>
+    </button>
+    <AutoFill ref="autoRef" :grid="grid" :edits="edits" :blocked="allBlocked.length > 0" @place="emit('update')" @mode="setMode"
+      @recommend="(c) => emit('recommend', c)" />
+  </template>
 
   <!-- Grille vide -->
   <template v-else-if="progress.letters === 0 && !hasFocus">
@@ -127,7 +134,7 @@
         {{ $t("fill.crossings") }}
       </button>
       <button type="button" class="toggle-chip" @click="emit('update:ordering', nextOrdering)">
-        {{ $t("fill.order") }} · {{ $t(`fill.orderings.${ordering}`) }}
+        {{ $t("fill.order") }} · {{ $t(`fill.orderings.${orderingLabel}`) }}
       </button>
       <button type="button" class="toggle-chip" @click="emit('update:dir', dir === 'horizontal' ? 'vertical' : 'horizontal')">
         {{ dir === "horizontal" ? "→" : "↓" }} {{ $t(`fill.${dir}`) }}
@@ -185,6 +192,7 @@ import type { Method, Ordering, Step } from "../../types";
 import type { GridProgress } from "../../js/gridProgress";
 import { gridSlots } from "../../js/gridProgress";
 import { blockedSlotAt, blockedSlots, cellName, crossingBounds, slotIndex } from "../../js/slots";
+import type { BlockedSlot as BlockedSlotInfo } from "../../js/slots";
 import type { HandAnalysis } from "../../worker/utils/hand";
 import "./steps.css";
 
@@ -260,6 +268,12 @@ const blocked = computed(() => blockedSlotAt(allBlocked.value, bounds.value, pro
 /** A blocked slot elsewhere in the grid, to point at from the normal panel. */
 const otherBlocked = computed(() => (blocked.value ? null : allBlocked.value[0] ?? null));
 
+/** Leave Auto for the blocked slot's own panel, which explains it and looks for fixes. */
+function openBlocked(b: BlockedSlotInfo) {
+  setMode("hand");
+  emit("focus", b.bounds.cells[0], b.dir);
+}
+
 function slotLabel(b: Bounds, dir: Direction) {
   return t(dir === "vertical" ? "fill.column" : "fill.row", { n: slotIndex(b, dir) });
 }
@@ -334,8 +348,20 @@ const candidateTotal = computed(() =>
 );
 watch(() => [props.focus.x, props.focus.y, props.dir], () => (limit.value = PAGE));
 
+/**
+ * The orderings that make sense for the current method. `frequent` is the
+ * worker's knowability order (see `worker/utils/search.ts`), so it only exists
+ * where that list is what the worker returns; the accurate method ranks its own
+ * words and calls that order `best`.
+ */
 const orderings = computed<Ordering[]>(() =>
-  props.method === "accurate" ? ["best", "alpha", "inverse-alpha", "random"] : ["alpha", "inverse-alpha", "random"]
+  props.method === "accurate"
+    ? ["best", "alpha", "inverse-alpha", "random"]
+    : ["frequent", "alpha", "inverse-alpha", "random"]
+);
+/** The ordering actually in force, for the chip label (`frequent` → `best`). */
+const orderingLabel = computed<Ordering>(() =>
+  props.method === "accurate" && props.ordering === "frequent" ? "best" : props.ordering
 );
 const nextOrdering = computed(() => {
   const ords = orderings.value;

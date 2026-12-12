@@ -1,4 +1,5 @@
 import { popcountAnd } from "./bitset";
+import { knowabilityTax, type Knowability } from "./knowability";
 import { solutionQuality } from "./scoring";
 import type { DictionaryIndex } from "./dictionary-index";
 import type { Direction, GridCell } from "./ac3-solver";
@@ -31,6 +32,18 @@ export interface ConstructorOptions {
   seed?: { x: number; y: number }[];
   /** Per-word theme relevance (higher = preferred). Optional. */
   priority?: Map<string, number>;
+  /**
+   * Per-word knowability in zipf units (higher = more likely known, see
+   * `scripts/build-frequency.mjs`). Optional; it is a *soft* term added to the
+   * freedom score, so the rare tail stays reachable as an escape.
+   */
+  knowability?: Knowability;
+  /**
+   * Weight of the knowability term. Default 0 (off). 0.5 was measured to keep
+   * the search converging while moving the placed words from the rare tail to
+   * the known core (see `.agents/notes/word-knowability.md`).
+   */
+  knowabilityWeight?: number;
   /** Max candidates tried per run before backtracking. Default 60 (like Filler). */
   maxCandidates?: number;
   /** Deterministic node budget (placement commits). Default Infinity. */
@@ -109,6 +122,10 @@ export interface ProposeNextOptions {
   symmetry?: boolean;
   seed?: { x: number; y: number }[];
   priority?: Map<string, number>;
+  /** Per-word knowability (zipf); see {@link ConstructorOptions.knowability}. */
+  knowability?: Knowability;
+  /** Weight of the knowability term. Default 0 (off). */
+  knowabilityWeight?: number;
   runOrder?: RunOrder;
   /** Number of candidates returned. Default 5 (the plan's top-5). */
   topN?: number;
@@ -442,7 +459,8 @@ function supportAtPattern(
 /**
  * Rank the words that can fill `run` by (1) `priority` desc, then (2) a
  * dictionary-based freedom heuristic (log-sum of cross-support, read from each
- * crossing run's *pattern* domain — no AC-3), and cap to `maxCandidates`.
+ * crossing run's *pattern* domain — no AC-3), blunted or sharpened by a soft
+ * knowability term, and cap to `maxCandidates`.
  *
  * - **Full-length words** (fill the run exactly) are the dictionary words
  *   matching `run.pattern`, scored with the freedom heuristic.
@@ -451,6 +469,11 @@ function supportAtPattern(
  *   (dictionary order, deterministic) are scored. A split word's freedom is a
  *   heuristic, so a bounded ranking is acceptable and avoids enumerating every
  *   word of every length in [2, run.length).
+ *
+ * Knowability is added as `weight × (zipf − 3)`, i.e. it is a *tax on the tail*,
+ * never a gate: an uncommon word still wins when it is the only one left at its
+ * crossings, which is what keeps the search converging. Words absent from the
+ * map take no tax (0), so an asset-less locale behaves exactly as before.
  */
 function generateCandidates(
   dict: DictionaryIndex,
@@ -458,9 +481,15 @@ function generateCandidates(
   cells: GridCell[][],
   run: Run,
   maxCandidates: number,
-  priority?: Map<string, number>
+  priority?: Map<string, number>,
+  knowability?: Knowability,
+  knowabilityWeight = 0
 ): { word: string; score: number }[] {
-  const candidates: { word: string; score: number }[] = [];
+  const candidates: { word: string; score: number; known: number }[] = [];
+  const tax = knowabilityWeight > 0 && knowability ? knowability : null;
+  /** The tax a word pays for being obscure (0 for a word with no score). */
+  const knownBonus = (word: string): number =>
+    tax ? knowabilityTax(tax, word, knowabilityWeight) : 0;
 
   // Per-cell support from crossing (perpendicular) runs' pattern domains.
   const cellToPerp = new Map<string, { length: number; pattern: string; pos: number }>();
@@ -497,7 +526,7 @@ function generateCandidates(
   if (fullDomain) {
     for (const word of dict.getWords(run.length, fullDomain)) {
       const score = freedomScore(word);
-      if (score !== -Infinity) candidates.push({ word, score });
+      if (score !== -Infinity) candidates.push({ word, score, known: knownBonus(word) });
     }
   }
 
@@ -511,7 +540,7 @@ function generateCandidates(
       if (!domain) continue;
       for (const word of dict.getWords(w, domain)) {
         const score = freedomScore(word);
-        if (score !== -Infinity) candidates.push({ word, score });
+        if (score !== -Infinity) candidates.push({ word, score, known: knownBonus(word) });
       }
     }
   }
@@ -521,8 +550,10 @@ function generateCandidates(
       const pa = priority.get(a.word) ?? 0;
       const pb = priority.get(b.word) ?? 0;
       if (pa !== pb) return pb - pa;
-      return b.score - a.score;
+      return b.score + b.known - (a.score + a.known);
     });
+  } else if (tax) {
+    candidates.sort((a, b) => b.score + b.known - (a.score + a.known));
   } else {
     candidates.sort((a, b) => b.score - a.score);
   }
@@ -584,7 +615,16 @@ export function proposeNext(
   const run = selectOpenRun(dict, runs, cells, runOrder);
   if (!run) return { run: null, candidates: [], stats };
 
-  const ranked = generateCandidates(dict, runs, cells, run, maxCandidates, priority);
+  const ranked = generateCandidates(
+    dict,
+    runs,
+    cells,
+    run,
+    maxCandidates,
+    priority,
+    opts.knowability,
+    opts.knowabilityWeight ?? 0
+  );
   const candidates: ConstructorCandidate[] = ranked.slice(0, topN).map((c) => ({
     word: c.word,
     score: c.score,
@@ -728,7 +768,7 @@ export class Constructor {
 
     const recordSolution = (): void => {
       solutions++;
-      const quality = solutionQuality(placements, scores, priority);
+      const quality = solutionQuality(placements, scores, priority, options.knowability);
       if (!best.value || quality > best.value.quality) {
         best.value = {
           cells: copyCells(cells),
@@ -759,7 +799,16 @@ export class Constructor {
         return;
       }
 
-      const candidates = generateCandidates(dict, runs, cells, run, maxCandidates, priority);
+      const candidates = generateCandidates(
+        dict,
+        runs,
+        cells,
+        run,
+        maxCandidates,
+        priority,
+        options.knowability,
+        options.knowabilityWeight ?? 0
+      );
 
       for (const cand of candidates) {
         if (stopped || halt) return;

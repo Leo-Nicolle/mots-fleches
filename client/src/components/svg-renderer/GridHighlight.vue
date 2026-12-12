@@ -1,5 +1,5 @@
 <template>
-  <div class="gridhighlightcontainer">
+  <div class="gridhighlightcontainer" ref="container">
     <span v-if="false" class="lines">
       <span style="top: 102.5px; background-color: blue" />
 
@@ -23,26 +23,28 @@
     </span>
     <span v-for="{ style, key, problem } in highlights" :class="`problem ${problem}`" :key="key" :style="style">
     </span>
+    <span v-for="{ style, key, kind } in blockedBoxes" :class="kind" :key="key" :style="style"></span>
     <span v-for="{ style, key } in mentionBoxes" class="mention" :key="key" :style="style"></span>
     <span class="gridhighlight" v-if="visible && tooltip">
       <span class="highlight"> </span>
-      <span class="tooltip" @mouseenter="hovered = true" @mouseleave="hovered = false" @mousemove="onMouseMove">
-        <span v-if="tooltip === 'unknown'">
-          <n-button @click="add" circle> + </n-button>
-          {{ $t("tooltips.add", { word }) }}
-        </span>
-        <span v-if="tooltip === 'incomplete'">
-          {{ word }} {{ $t("tooltips.incomplete") }}
-        </span>
-        <span v-if="tooltip === 'nodef'">
-          {{ word }} {{ $t("tooltips.nodef") }}</span>
-        <span v-if="tooltip === 'noarrow'">
-          {{ word }} {{ $t("tooltips.noarrow") }}</span>
-        <span v-if="tooltip === 'too-many-arrows'">
-          {{ word }} {{ $t("tooltips.toomanyarrows") }}</span>
-        <span v-if="tooltip === 'heatmap' && (hotLetters.length || cellHeat.length)">
-          {{ hotLetters }}
-        </span>
+    </span>
+    <span v-if="visible && tooltip" :class="['tooltip', { 'tooltip--interactive': interactive }]" :style="tooltipStyle"
+      @mouseenter="hovered = true" @mouseleave="hovered = false">
+      <span v-if="tooltip === 'unknown'">
+        <n-button @click="add" circle> + </n-button>
+        {{ $t("tooltips.add", { word }) }}
+      </span>
+      <span v-if="tooltip === 'incomplete'">
+        {{ word }} {{ $t("tooltips.incomplete") }}
+      </span>
+      <span v-if="tooltip === 'nodef'">
+        {{ word }} {{ $t("tooltips.nodef") }}</span>
+      <span v-if="tooltip === 'noarrow'">
+        {{ word }} {{ $t("tooltips.noarrow") }}</span>
+      <span v-if="tooltip === 'too-many-arrows'">
+        {{ word }} {{ $t("tooltips.toomanyarrows") }}</span>
+      <span v-if="tooltip === 'heatmap' && (hotLetters.length || cellHeat.length)">
+        {{ hotLetters }}
       </span>
     </span>
   </div>
@@ -82,10 +84,14 @@ const props = defineProps<{
    * The grid to edit
    */
   cell: Cell;
+  /** Mouse position over the grid (viewport px): where the tooltip shows. */
+  pointer: { x: number; y: number };
   /** AC-3 analysis of the grid (heatmap and blocked squares). */
   analysis: HandAnalysis | null;
   /** Slots blocking the grid, outlined on the heatmap. */
   blocked?: BlockedSlot[];
+  /** Outline the blocking slots in a mode without heatmap (which draws its own). */
+  outlineBlocked?: boolean;
   mode: Mode;
   grid: Grid;
   style: GridStyle;
@@ -119,6 +125,12 @@ const visible = computed(() => {
 });
 const cellWidth = ref(0);
 const tooltip = ref<string>("");
+/** Word under the pointer (direction and first cell). */
+const wordKey = ref("");
+const container = ref<HTMLDivElement | null>(null);
+/** The tooltip of an unknown word holds the "add to dictionary" button. */
+const interactive = computed(() => tooltip.value === "unknown");
+const tooltipStyle = ref<Record<string, string>>({});
 function refreshValidity() {
   workerController.checkGrid(props.grid);
 }
@@ -157,6 +169,7 @@ watchEffect(() => {
     return;
   }
   const { cells, length } = bounds;
+  wordKey.value = `${props.dir}-${bounds.start.y}-${bounds.start.x}`;
   word.value = cells.map((cell) => cell.text).join("");
   width.value = cellAndBorderSize(
     props,
@@ -170,6 +183,27 @@ watchEffect(() => {
   const cellVal =
     validity.value[props.dir][`${bounds.start.y}-${bounds.start.x}`];
   tooltip.value = cellVal ? cellVal.problem : "";
+});
+
+/**
+ * Shows the tooltip at the pointer. It follows the mouse, except when it holds
+ * a button: it then stays where the pointer entered the word, to be reachable.
+ */
+watch([() => props.pointer, tooltip, wordKey], ([pointer, kind, key], [, oldKind, oldKey]) => {
+  if (!container.value || hovered.value) return;
+  if (interactive.value && kind === oldKind && key === oldKey) return;
+  const rect = container.value.getBoundingClientRect();
+  const x = pointer.x - rect.left;
+  const y = pointer.y - rect.top;
+  // On the right half of the grid it opens to the left, to stay on screen.
+  const shiftX = x > rect.width / 2 ? "-100%" : "0";
+  // No gap above the pointer when interactive: the mouse must not cross another word.
+  const gap = interactive.value ? 0 : 8;
+  tooltipStyle.value = {
+    left: `${x}px`,
+    top: `${y - gap}px`,
+    transform: `translate(${shiftX}, -100%)`,
+  };
 });
 
 const highlights = computed(() => {
@@ -207,6 +241,28 @@ const mentionBoxes = computed(() =>
     },
   }))
 );
+
+/** The squares to blame, then an outline around each blocking slot. */
+const blockedBoxes = computed(() => {
+  if (!props.outlineBlocked) return [];
+  const box = (kind: string, cell: { x: number; y: number }, w: number, h: number) => ({
+    kind,
+    key: `${kind}-${cell.x}-${cell.y}-${w}-${h}`,
+    style: {
+      width: cellAndBorderSize(props, w),
+      height: cellAndBorderSize(props, h),
+      transform: useTransform(props, cell as Cell),
+    },
+  });
+  const blocked = props.blocked ?? [];
+  const causes = new Map(blocked.flatMap((b) => b.causes).map((c) => [`${c.x},${c.y}`, c]));
+  return [
+    ...[...causes.values()].map((c) => box("blocked-cause", c, 1, 1)),
+    ...blocked.map(({ bounds, dir }) =>
+      box("blocked-slot", bounds.cells[0], dir === "horizontal" ? bounds.length : 1, dir === "horizontal" ? 1 : bounds.length)
+    ),
+  ];
+});
 
 function getLetters(cell: Cell, analysis: HandAnalysis | null) {
   if (!analysis || !cell) return "";
@@ -331,10 +387,11 @@ function refreshThemeHeat() {
   }
 }
 
-function onMouseMove(evt: MouseEvent) { }
 function add() {
   api.db.pushWord(toRaw(word.value)).then(() => {
     tooltip.value = "";
+    // the tooltip is removed under the mouse: no mouseleave will come
+    hovered.value = false;
     emit("update");
   });
 }
@@ -350,6 +407,7 @@ function add() {
 
 <style>
 .gridhighlightcontainer {
+  position: relative;
   pointer-events: none;
   display: grid;
 }
@@ -381,12 +439,10 @@ function add() {
   border-radius: 3px;
 }
 
-.gridhighlightcontainer>.gridhighlight>.tooltip {
-  pointer-events: visible;
+.gridhighlightcontainer>.tooltip {
+  pointer-events: none;
   position: absolute;
-  left: calc(100% + 5px);
-  top: 50%;
-  transform: translateY(-50%);
+  z-index: 10;
   padding: 6px 10px;
   background-color: var(--mf-surface);
   color: var(--mf-ink);
@@ -399,6 +455,10 @@ function add() {
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+
+.gridhighlightcontainer>.tooltip--interactive {
+  pointer-events: auto;
 }
 
 .gridhighlightcontainer>.heatmap {
@@ -443,6 +503,18 @@ function add() {
   outline: 3px solid var(--mf-primary);
   outline-offset: -1px;
   border-radius: 3px;
+}
+
+.gridhighlightcontainer>.blocked-cause {
+  pointer-events: none;
+  background: v-bind("overlay.heatNone");
+}
+
+.gridhighlightcontainer>.blocked-slot {
+  pointer-events: none;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--mf-error) 12%, transparent);
+  border: 3px solid v-bind("overlay.blockedOutline");
 }
 
 .problem.incomplete {

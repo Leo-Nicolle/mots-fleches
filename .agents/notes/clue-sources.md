@@ -170,7 +170,7 @@ node scripts/build-morphology.mjs --locale es-es --freeling sources/dictionaries
                                   --kaikki-forms sources/kaikki/kaikki.org-eswiktionary-Espanol.jsonl --write-zip
 ```
 
-That is 76 660 clue lines + 261 693 map lines, a 3.61 MB zip, and **233 844 of
+That was, when first built, 76 660 clue lines + 261 693 map lines, a 3.61 MB zip, and **233 844 of
 456 962 forms resolvable (51.2 %)** — verified end-to-end by
 `client/test/unit/definitions-locales.test.ts`, which loads the shipped zip and
 checks that `CASA` answers with its own gloss, `ABANDONANDO` with
@@ -188,7 +188,11 @@ resolvable (36.8 %)**. Note how little the map adds there: the corpus already
 clues the inflected forms themselves (`HOUSES`, `WALKED`, `RUNNING` all have
 their own entries), so the lemma fallback only reaches the **7 750** forms that
 have no clue of their own — the note ("plural of HOUSE") is an extra block, not
-a replacement. That is *why* English needs no re-inflection.
+a replacement.
+
+(Figures from before 2026-12-12, when the word list was trimmed to 315 253 entries and
+the map rebuilt with every reading. Rebuild the map after replacing the clues: it keeps
+the lemmas that have clues or are used in one.)
 
 Still open:
 

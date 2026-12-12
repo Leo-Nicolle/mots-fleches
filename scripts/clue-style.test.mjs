@@ -144,6 +144,25 @@ test("the rendered profile is compact, grounded and carries the constraints", ()
   assert.doesNotMatch(refined, /pas encore de lecture qualitative/);
 });
 
+test("a profile is written in its locale's language, with that locale's examples", () => {
+  const rows = selectMultiClueRows(parseClueLines(DEFS));
+  const stats = styleStats(rows);
+  const sample = sampleRows(rows, { count: 2 });
+  const en = renderProfile({ stats, sample, locale: "en-en", generatedAt: "2026-01-01" });
+  assert.match(en, /^# Clue register — en-en/m);
+  assert.match(en, /## Measurements/);
+  assert.match(en, /## Constraints the generator must keep/);
+  assert.match(en, /"STRAND" or "DESERT" for ABANDON/);
+  const es = renderProfile({ stats, sample, locale: "es-es", generatedAt: "2026-01-01" });
+  assert.match(es, /^# Estilo de las definiciones — es-es/m);
+  assert.match(es, /## Medidas/);
+  assert.match(es, /«CURA», «PÁRROCO» para ABAD/);
+  // the French profile keeps its own voice
+  const fr = renderProfile({ stats, sample, locale: "fr-fr", generatedAt: "2026-01-01" });
+  assert.match(fr, /^# Style des définitions — fr-fr/m);
+  assert.match(fr, /"HAI" pour ABHORRE/);
+});
+
 test("the sample block shows morphology next to the word", () => {
   const block = renderSampleBlock([{ key: "MINIME", clues: ["INFIME"] }], MORPHO);
   assert.match(block, /MINIME — MINIME \(Adjectif qualificatif invariable singular\)/);

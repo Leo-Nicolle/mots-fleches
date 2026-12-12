@@ -61,6 +61,7 @@ import { Handle } from "../../types";
 import { definitionLines, definitionSplit, definitionTextSize, useSvgSizes, useTransform } from "./utils";
 import { displayParagraph, getParagraph, SPLIT } from "../../js/definitionText";
 import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
+import { history, LETTERS_WINDOW } from "../../js/history";
 /**
  * Component to type text on the grid
  */
@@ -199,10 +200,12 @@ function onDefInput(evt: Event, index: number) {
   }
   const text = layoutDefinitionText(raw, props.style, props.zoom);
   props.grid.setText(props.cell, text);
+  labelDefinition(props.cell);
   emit("update");
   const cell = props.cell;
   relayoutWhenFontReady(cell, props.style, (t) => {
     props.grid.setText(cell, t);
+    labelDefinition(cell);
     emit("update");
   }, props.zoom);
   const splitNow = text.includes(SPLIT);
@@ -224,6 +227,10 @@ function onDefInput(evt: Event, index: number) {
   }
   focusField(index, caret);
 }
+/** Every keystroke in one definition is part of a single undo step. */
+function labelDefinition(cell: Cell) {
+  history.label("edit-definition", { mergeKey: `def:${cell.x},${cell.y}` });
+}
 function onDefKeydown(evt: KeyboardEvent, index: number) {
   const textarea = evt.target as HTMLTextAreaElement;
   // Backspace at the very start of the bottom clue: back to the end of the
@@ -240,6 +247,7 @@ function onDefKeydown(evt: KeyboardEvent, index: number) {
     drafts.value = {};
     const bottom = getParagraph(current, 1);
     props.grid.setText(props.cell, layoutDefinitionText(bottom ? `${top}\n${bottom}` : top, props.style, props.zoom));
+    labelDefinition(props.cell);
     emit("update");
     focusField(0, top.length);
   }
@@ -366,6 +374,16 @@ function onChange(evt: Event) {
     });
   }
   props.grid.setText({ x, y }, text);
+  if (props.cell.definition) {
+    labelDefinition(props.cell);
+  } else {
+    // letters typed in a row in the same word: one undo step
+    const start = props.grid.getBounds(props.cell, props.dir).start;
+    history.label("type-letters", {
+      mergeKey: `letters:${props.dir}:${start.x},${start.y}`,
+      mergeWindow: LETTERS_WINDOW,
+    });
+  }
   emit("update");
   if (props.grid.isDefinition(props.cell)) {
     return;
@@ -412,11 +430,13 @@ function onKeyup(evt: KeyboardEvent) {
   // | and _ are used to toggle spaceH and spaceV
   if (matches(evt, "verticalSplit")) {
     props.grid.setSpaceH(props.cell, !props.cell.spaceH);
+    history.label("toggle-wall");
     emit("update");
     return;
   }
   if (matches(evt, "horizontalSplit")) {
     props.grid.setSpaceV(props.cell, !props.cell.spaceV);
+    history.label("toggle-wall");
     emit("update");
     return;
   }
@@ -430,6 +450,7 @@ function onKeyup(evt: KeyboardEvent) {
     if (!props.grid.isValid(props.cell)) return;
     props.grid.setDefinition(props.cell, !props.cell.definition);
     props.grid.setText(props.cell, "");
+    history.label("toggle-definition-cell");
     emit("update");
     return;
   }
@@ -488,6 +509,7 @@ function onKeyup(evt: KeyboardEvent) {
 function setArrow(dir: ArrowDir, index: number) {
   Grid.setArrow(props.cell, index, dir);
   container.value.querySelector("textarea")?.focus();
+  history.label("set-arrow");
   emit("update");
 }
 const handleW = 4;

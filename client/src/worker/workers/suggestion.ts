@@ -13,13 +13,15 @@ const options = { sharedArray: new Int8Array(1) };
 onmessage = function (e) {
   const { type, data } = e.data;
   if (e.data.words && e.data.flags) {
-    const { words, flags, bannedWords } = e.data as {
+    const { words, flags, bannedWords, frequencies } = e.data as {
       words: string[],
       bannedWords: string[],
       flags: ArrayBuffer;
+      /** Knowability grades from the zip's `freq.bin` (see `utils/frequency`). */
+      frequencies?: Uint8Array | null;
     };
     options.sharedArray = new Int8Array(flags);
-    dico.load(words, bannedWords);
+    dico.load(words, bannedWords, frequencies ?? null);
     return this.postMessage({ type: 'loaded' });
   }
   if (type === 'run') {

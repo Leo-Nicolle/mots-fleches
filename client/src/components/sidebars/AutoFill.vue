@@ -28,6 +28,9 @@
         </button>
       </div>
 
+      <UnblockSolutions v-if="blocked || result?.status === 'unsolved'" :grid="grid" :search-key="grid.id"
+        @update="emit('place')" @applied="offerFill" />
+
       <div class="au-run">
         <button v-if="!best || deepening" type="button" class="mf-btn mf-btn--primary au-btn" :disabled="deepening" @click="start">
           <n-spin v-if="deepening" :size="14" />
@@ -55,20 +58,20 @@
       <!-- A cut ladder is not a dead end: `budget` must never claim impossibility. -->
       <p v-if="cut" class="au-unverified">{{ $t("theme.deepenCut") }}</p>
       <p v-else-if="result && result.status === 'unsolved'" class="au-deadend" role="alert">
-        {{ $t("theme.deadEnd") }} ({{ result.deadSlots.length }})
+        {{ $t("theme.deadEnd") }}
       </p>
     </template>
 
     <div class="au-spacer"></div>
     <div class="au-foot">
       <span>{{ $t("auto.stepByStep") }} <button type="button" class="link-btn au-inline-link" @click="emit('mode', 'assisted')">{{ $t("fill.modes.assisted") }}</button></span>
-      <button type="button" class="link-btn au-inline-link" :disabled="!canUndo" @click="undo">{{ $t("theme.undo") }}</button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { UnblockSolution } from "auto-fill";
 import type { Grid } from "grid";
 import { workerController } from "../../worker";
 import { postEvent } from "../../js/telemetry";
@@ -79,10 +82,11 @@ import {
   lockedWords,
   previewPlacements,
   themeQuery,
-  undoLast,
   useFillSession,
   type FillMode,
 } from "../../js/fillSession";
+import { history } from "../../js/history";
+import UnblockSolutions from "../steps/UnblockSolutions.vue";
 import { deepenPresentation } from "../../worker/utils/deepen";
 import type { DeepenProgress, DeepenResult, DeepenSolution, ThemeHeat } from "../../worker/utils/theme";
 
@@ -90,6 +94,8 @@ const props = defineProps<{
   grid: Grid;
   /** Grid edit counter from the editor. */
   edits: number;
+  /** Some slots have no word left: the solver cannot finish as is. */
+  blocked: boolean;
 }>();
 const emit = defineEmits<{
   (event: "place"): void;
@@ -123,7 +129,6 @@ const locked = computed(() => {
   props.edits;
   return lockedWords(s, props.grid);
 });
-const canUndo = computed(() => s.log.some((p) => !p.locked));
 
 function start() {
   if (deepening.value) return;
@@ -154,6 +159,22 @@ function onResult(r: DeepenResult) {
   if (r.status === "solved") previewBest();
 }
 
+// A verdict is about the grid it was reached on.
+watch(
+  () => props.edits,
+  () => (result.value = null)
+);
+
+/** The fix came with a complete fill of the fixed grid: offer it right away. */
+async function offerFill({ placements }: UnblockSolution) {
+  await nextTick(); // `edits` counts the fix
+  if (deepening.value || !placements.length) return;
+  result.value = null;
+  best.value = { placements, quality: 0 };
+  bestEdits = props.edits;
+  previewBest();
+}
+
 function previewBest() {
   if (best.value && bestEdits === props.edits) previewPlacements(props.grid, best.value.placements);
 }
@@ -164,6 +185,7 @@ function accept() {
   for (const p of ps) commitWord(s, props.grid, p.word, { x: p.cells[0].x, y: p.cells[0].y }, p.direction, false);
   clearPreview(props.grid);
   best.value = null;
+  history.label("auto-fill");
   emit("place");
 }
 
@@ -174,15 +196,9 @@ function acceptOne() {
   // The rest of the same completion still fits: keep offering it.
   best.value = rest.length ? { placements: rest, quality: best.value!.quality } : null;
   bestEdits = props.edits + 1;
+  history.label("auto-fill");
   emit("place");
   previewBestSoon();
-}
-
-function undo() {
-  if (!undoLast(s, props.grid)) return;
-  best.value = null;
-  clearPreview(props.grid);
-  emit("place");
 }
 
 /** The preview is redrawn after the editor has taken the placement in. */

@@ -303,3 +303,88 @@ candidate, applying and undoing the move in place). Long words: fewer theme
 words on big grids means fewer long entries (words ≥10: 2.1 → 1.0 per grid);
 `maxLen: 11` gets some back at a small cost in solve rate. That is the next
 gap to the magazine, with clue density (20 vs 19 %).
+
+### Diagonal clue cells (2026-12-11)
+
+`touchingShare` counts side-by-side clue cells only; the magazine comparison
+never checked corner-to-corner adjacency. New metric `diagonalShare` (`diag%`):
+ours ran at ~67 % against the magazine's ~17 % — the largest layout gap.
+
+New knobs: `CutWeights.touchDiag` (default 1, soft penalty in the shaper),
+`GRID_SCORE_WEIGHTS.shortShare` (-0.5) and `diagonalShare` (-1) in best-of-N.
+
+| 13×20 / 13×21 | checked | 2-let | ≤3 | touching | diag | theme words | solved |
+|---|---|---|---|---|---|---|---|
+| magazine | 98 % | 9 % | 34 % | 1 % | 17 % | — | |
+| before | 94 % | 11 % | 33 % | 3 % | 67 % | 13.4 | 36/36 |
+| now | 96 % | 10 % | 32 % | 2 % | 57 % | 13.6 | 36/36 |
+
+`touchDiag` swept 0–3 at 13×20 (6 themes × 3 seeds): 1 is the sweet spot —
+higher keeps cutting `diag%` (47 % at 3) but drops the solve rate (16–17/18).
+A packing-side diagonal penalty was measured and reverted (no `diag%` gain,
+theme words down). The rest of the `diag%` gap is packing closures, which the
+shaper cannot move.
+
+### Word families, long words, moving theme words (2026-12-11)
+
+Theme words may go in as any **word family** form (`wordFamily`: prefix
+search, client filter = embedding similarity ≥ 0.5; replaces the fixed
+`INFLECTIONS` list). Benches pass the same filter (`relatedBy`).
+`reference-grids.ts` gained `LONG_FIRST=n` (the n longest pool words first,
+as the client packs the user's long picks).
+
+13×20, 6 themes × 3 seeds (× 6 where noted):
+
+| change | checked | 2-let | touching | words ≥10 | row 1 longest | theme words | kept |
+|---|---|---|---|---|---|---|---|
+| suffix list (before, 6 × 6) | 95 % | 11 % | 3 % | 1.0 | — | 13.2 | |
+| word families | 95 % | 10 % | 4 % | 0.9 | 50 % | 13.5 | **yes** |
+| + re-place each word at its best spot, 1 / 2 passes | 95 / 94 % | 11 % | 5 / 4 % | 1.1 / 1.0 | 50 % | 13.7 / 13.5 | no |
+| + pack & shape 4 / 8 candidates, fill the best shape | 95 % | 11 / 10 % | 4 % | 1.1 | 55 % | 12.8 / 13.4 | no |
+| + word value × length / 6 | 94 % | 11 % | 4 % | 1.3 | 58 % | 13.2 | no |
+| all long words first | 94 % | 14 % | 5 % | **4.1** | 56 % | 11.7 | (pool order) |
+| 2 longest first | 93 % | 14 % | 6 % | 2.2 | 51 % | 13.0 | (pool order) |
+| `showcase` 4, × 6 seeds | 94 % (95) | 12 % (11) | 4 % | 1.1 (1.1) | **60 %** (52) | 13.5 (13.4) | **yes** (default) |
+| `showcase` 4 + 2 longest first, × 6 seeds | 94 % (94) | 13 % (12) | 3 % (4) | 2.2 (2.3) | **68 %** (49) | 13.1 (12.8) | |
+
+(Brackets: the same run without `showcase`.)
+
+- **Why long words go missing**: the look-ahead cost of a placement grows
+  with the word's length, against a flat `wordValue`, so long words are the
+  first skipped. The bench pools held 6–13 words of ≥ 10 letters per theme;
+  ~1 got placed. Packed first, they get in — at the cost of ~2 points of
+  2-letter words and, all of them, 2 theme words.
+- **Moving words did nothing**: re-placing each word given all the others
+  barely moves the packing score's optimum, and picking the best of 8 shapes
+  before filling is undone by the fill's repair cuts and by fewer best-of-N
+  rounds. Removed.
+- **Showcase**: a long word on row 1 (the magazine's 63 %), neutral on
+  everything else.
+
+Smaller grids with the new defaults (theme, 6 × 3): 10×10 checked 94 %,
+2-let 10 %, touching 4 %, 5.4 theme words; 13×13 95 %, 9 %, 2 %, 8.8.
+
+### How many long words to pack first (2026-12-11)
+
+`LONG_FIRST=n` (the n longest pool words first, rest by relevance), defaults,
+13×20, 6 themes × 6 seeds:
+
+| long first | words ≥10 | words ≥8 | row 1 longest | theme words | checked | 2-let | ≤3 | touching | solved |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1.1 | 7.2 | 58 % | 13.5 | 94 % | 12 % | 35 % | 4 % | 35/36 |
+| 1 | 1.5 | 6.9 | 68 % | 13.1 | 94 % | 11 % | 36 % | 3 % | 36/36 |
+| 2 | 2.1 | 7.2 | 67 % | 13.2 | 94 % | 12 % | 34 % | 3 % | 36/36 |
+| 3 | 2.8 | 7.4 | 72 % | 12.1 | 94 % | 12 % | 37 % | 3 % | 35/36 |
+| 4 | 3.5 | 7.0 | 73 % | 12.4 | 94 % | 13 % | 36 % | 5 % | 35/36 |
+| 6 | 4.3 | 8.2 | 71 % | 11.5 | 94 % | 11 % | 34 % | 4 % | 36/36 |
+| magazine | 3.9 | 10.3 | 63 % | — | 98 % | 9 % | 34 % | 1 % | |
+
+Grid quality does not move with n (all within noise). Each long word packed
+first adds ~0.5 words of ≥ 10 letters and costs ~0.3 theme words — fewer but
+longer theme words. 4–6 long picks reach the magazine's long words.
+
+Smaller grids (`grid-quality.ts`, `LONG_FIRST`, 6 × 6; "long" = words of the
+client's long band, 7+ at 10×10, 8+ at 13×13): 2 → 4 long first gives
+10×10 long 5.3 → 5.4, theme words 5.8 → 5.3, touching 4 → 7 %; 13×13 long
+4.9 → 5.4, theme words 8.5 → 8.1, the rest flat. **Adopted**: the build panel
+asks for 4 long picks on grids of ≥ 200 cells, 2 elsewhere (`bandMinimums`).

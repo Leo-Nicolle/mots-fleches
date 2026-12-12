@@ -29,6 +29,8 @@
  *   --locale  locale key matching client/public/{locale}.zip (default fr-fr)
  *   --vec     path to a .vec or .vec.gz file (word per line: "word v1 v2 …")
  *   --out     output directory (default client/public)
+ *   --min-zipf <z>  keep only words the zip's `freq.bin` scores above z
+ *   --exclude <f>   leave out the words of this file (one per line)
  *   --limit   stop after N matched words (for smoke tests)
  *   --selftest  run an in-process round-trip check and exit
  */
@@ -38,6 +40,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import AdmZip from "adm-zip";
+import { decodeFreq, fromGrade } from "./build-frequency.mjs";
 
 const MAGIC = Buffer.from("MFVEC", "ascii");
 const VERSION = 1;
@@ -116,6 +119,30 @@ function readDictionary(zipPath) {
   return set;
 }
 
+/**
+ * Drop the words that are not worth a download: excluded ones, and those the
+ * zip's `freq.bin` scores at `minZipf` or below. The first spelling of a word
+ * gives its score, as in the client.
+ */
+export function trimDictionary(dict, zipPath, { minZipf = 0, exclude = [] }) {
+  const out = new Set(dict);
+  for (const w of exclude) out.delete(normalizeDictWord(w));
+  if (minZipf > 0) {
+    const zip = new AdmZip(zipPath);
+    const freq = zip.getEntry("freq.bin");
+    if (!freq) throw new Error(`--min-zipf needs freq.bin in ${zipPath}`);
+    const grades = decodeFreq(zip.readFile(freq));
+    const seen = new Set();
+    zip.readAsText("dico.txt").trim().split(",").forEach((raw, i) => {
+      const w = normalizeDictWord(raw);
+      if (seen.has(w)) return;
+      seen.add(w);
+      if (fromGrade(grades[i]) <= minZipf) out.delete(w);
+    });
+  }
+  return out;
+}
+
 /** Stream a .vec/.vec.gz file, invoking onWord(word, vecFloatArray) per line. */
 async function streamVec(vecPath, onHeader, onWord) {
   const readStream = createReadStream(vecPath);
@@ -143,8 +170,8 @@ async function streamVec(vecPath, onHeader, onWord) {
   }
 }
 
-export async function buildEmbeddings({ zipPath, vecPath, outDir, limit }) {
-  const dict = readDictionary(zipPath);
+export async function buildEmbeddings({ zipPath, vecPath, outDir, limit, minZipf, exclude }) {
+  const dict = trimDictionary(readDictionary(zipPath), zipPath, { minZipf, exclude });
   const needed = new Set([...dict].map((w) => w.toLowerCase()));
 
   let dim = 0;
@@ -226,6 +253,10 @@ async function main() {
   const outDir = get("out", "client/public");
   const limit = get("limit") ? Number(get("limit")) : undefined;
 
+  const minZipf = Number(get("min-zipf", "0"));
+  const excludePath = get("exclude");
+  const exclude = excludePath ? readFileSync(excludePath, "utf8").split("\n").filter(Boolean) : [];
+
   if (!vecPath) {
     console.error("Missing --vec <path/to/cc.XX.NNN.vec[.gz]>");
     process.exit(1);
@@ -234,7 +265,7 @@ async function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const zipPath = path.join(root, "client/public", `${locale}.zip`);
 
-  const result = await buildEmbeddings({ zipPath, vecPath, outDir: path.resolve(root, outDir), limit });
+  const result = await buildEmbeddings({ zipPath, vecPath, outDir: path.resolve(root, outDir), limit, minZipf, exclude });
   console.log(
     `wrote ${result.outPath}\n` +
       `  dict words: ${result.dictWords}\n` +

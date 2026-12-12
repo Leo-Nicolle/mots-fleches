@@ -14,13 +14,14 @@
         </div>
         <template v-else>
           <div ref="gridFrame" class="superpose grid-frame">
-            <SVGGrid @focus="onGridFocus" @hover="(cell) => (hoveredCell = cell)" @toggle-direction="toggleDirection"
+            <SVGGrid @focus="onGridFocus" @hover="onGridHover" @toggle-direction="toggleDirection"
               :grid="grid" :focus="focus" :dir="dir" :style="style" :zoom="1 / zoom" :forced="forced" class="svg-grid" :export-options="{
                 ...defaultExportOptions,
                 texts: true,
                 highlight: true,
               }"></SVGGrid>
-            <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :analysis="analysis" :blocked="dead" :zoom="zoom"
+            <GridHighlight :grid="grid" :style="style" :cell="hoveredCell" :pointer="pointer" :analysis="analysis" :blocked="dead"
+              :outline-blocked="step === 'fill' && fillMode === 'auto'" :zoom="zoom"
               :mode="highlightMode" :offset="offset" :dir="dir" :theme-heat="themeHeat"
               :recommended-slot="recommendedSlot" :mentions="mentions" @update="onGridUpdate" />
             <CollabCursors v-if="remoteUsers && remoteUsers.length" :style="style" :zoom="zoom"
@@ -46,6 +47,16 @@
                 <span class="hint"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd><span>{{ $t("shortcuts.moveAround") }}</span></span>
                 <span class="hint"><kbd>Esc</kbd><span>{{ $t("shortcuts.toggleDefinition") }}</span></span>
               </div>
+              <div class="history-btns">
+                <button type="button" class="zoom-btn history-btn" :disabled="!history.canUndo.value"
+                  :title="undoTitle" :aria-label="undoTitle" @click="onUndo">
+                  <n-icon size="17"><ArrowUndoOutline /></n-icon>
+                </button>
+                <button type="button" class="zoom-btn history-btn" :disabled="!history.canRedo.value"
+                  :title="redoTitle" :aria-label="redoTitle" @click="onRedo">
+                  <n-icon size="17"><ArrowRedoOutline /></n-icon>
+                </button>
+              </div>
               <div class="zoom">
                 <button type="button" class="zoom-btn" :aria-label="$t('tooltips.zoomOut')" @click="onZoomOut">−</button>
                 <span class="mf-mono zoom-value">{{ Math.round(zoom * 100) }} %</span>
@@ -54,6 +65,7 @@
             </div>
           </div>
         </template>
+        <EditorToast :text="toast?.text ?? ''" @close="hideToast" />
       </div>
     </template>
 
@@ -119,6 +131,10 @@ import type { AgreementIssue } from "../worker/utils/definition-search";
 import { heatColors } from "../theme/heat";
 import { provideMentions, type Mention } from "../js/mentions";
 import type { FillMode } from "../js/fillSession";
+import { history, type HistoryLabel, type RestoreResult } from "../js/history";
+import preferences from "../js/preferences";
+import EditorToast from "./EditorToast.vue";
+import { ArrowUndoOutline, ArrowRedoOutline } from "@vicons/ionicons5";
 /**
  * Component to edit a grid, one step at a time:
  * Remplir › Flèches › Définitions › Vérifier › Exporter
@@ -141,11 +157,30 @@ const focus = ref<Cell>(nullCell);
 /** Paragraph (0 = top, 1 = bottom) of `focus` a definition step should open. */
 const focusLine = ref<number | undefined>();
 const hoveredCell = ref<Cell>(nullCell);
+/** Last mouse position over the grid (viewport px), for the highlight's tooltip. */
+const pointer = ref({ x: 0, y: 0 });
+function onGridHover(cell: Cell, evt: MouseEvent) {
+  hoveredCell.value = cell;
+  pointer.value = { x: evt.clientX, y: evt.clientY };
+}
 const container = ref(null as unknown as HTMLDivElement);
 const offset = ref<[number, number]>([0, 0]);
 const method = ref<Method>("accurate");
 const ordering = ref<Ordering>("best");
-const orderings = ref<Ordering[]>(["best", "alpha", "inverse-alpha", "random"]);
+/**
+ * The orderings the current method offers; `frequent` is the worker's
+ * knowability order, which only the simple method returns (the accurate one
+ * ranks its own words and calls that `best`).
+ */
+const orderings = computed<Ordering[]>(() =>
+  method.value === "accurate"
+    ? ["best", "alpha", "inverse-alpha", "random"]
+    : ["frequent", "alpha", "inverse-alpha", "random"]
+);
+// Switching method can leave the ordering outside the new method's list.
+watch(method, () => {
+  if (!orderings.value.includes(ordering.value)) ordering.value = orderings.value[0];
+});
 const zoom = ref(1);
 // "Partir d’un thème" on the grids page opens the new grid with ?fill=theme.
 const fillMode = ref<FillMode>(route.query.fill === "theme" ? "theme" : "hand");
@@ -254,11 +289,14 @@ function onAgreementApply(row: AgreementRow) {
   if (!row.expected) return;
   const fixed = replaceHeadWord(getParagraph(text, row.line), row.head, row.expected);
   if (fixed === getParagraph(text, row.line)) return;
+  const mergeKey = `fix:${cell.x},${cell.y}:${Date.now()}`;
   grid.value.setText(cell, layoutDefinitionText(setParagraph(text, row.line, fixed), props.style));
+  history.label("agreement-fix", { mergeKey });
   onGridUpdate();
   // the cell may have measured with a fallback font: lay it out again once loaded
   relayoutWhenFontReady(cell, props.style, (laid) => {
     grid.value.setText(cell, laid);
+    history.label("agreement-fix", { mergeKey });
     onGridUpdate();
   });
 }
@@ -284,7 +322,8 @@ watch(dead, (d) => {
   const blocked = d.length > 0;
   if (grid.value.blocked !== blocked) {
     grid.value.blocked = blocked;
-    onGridUpdate();
+    // Saved, but not an edit: results computed for this grid still hold.
+    emit("update");
   }
 });
 
@@ -349,6 +388,8 @@ function refreshSimpleSearch() {
 }
 const throttledRefresSimpleSearch = throttle(refreshSimpleSearch, 60);
 function onGridUpdate() {
+  // what the action changed becomes one step (named by `history.label`)
+  history.commit();
   version.value++;
   edits.value++;
   refreshAnalysis();
@@ -430,6 +471,71 @@ onMounted(() => {
   }
 });
 
+// ── Undo / redo ──────────────────────────────────────────────────────────
+// The history follows this grid; opening another grid starts a new one.
+history.attach(() => grid.value);
+watch(() => grid.value.id, () => history.reset());
+onBeforeUnmount(() => history.attach(() => undefined));
+
+const undoTitle = computed(() => historyTitle("undo", history.undoLabel.value));
+const redoTitle = computed(() => historyTitle("redo", history.redoLabel.value));
+function historyTitle(kind: "undo" | "redo", label: HistoryLabel | null) {
+  const keys = kind === "undo" ? "Ctrl+Z" : "Ctrl+Shift+Z";
+  return label ? `${t(`history.${kind}.${label}`)} (${keys})` : t(`history.nothing.${kind}`);
+}
+function afterRestore(r: RestoreResult) {
+  if (!r.done) return;
+  onGridUpdate();
+  if (r.skipped) showToast(t("history.partialRestore"));
+}
+function onUndo() {
+  afterRestore(history.undo());
+}
+function onRedo() {
+  afterRestore(history.redo());
+}
+/** A field where Ctrl+Z belongs to the text being typed (the browser's own undo). */
+function ownsUndo(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  const textEntry = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
+  if (!textEntry) return false;
+  // the grid's letter field types one letter at a time: undo there is the grid's
+  const gridLetter = el.tagName === "TEXTAREA" && !!el.closest(".grid-input") && !el.classList.contains("def-field");
+  return !gridLetter;
+}
+function onWindowKeydown(evt: KeyboardEvent) {
+  const undo = matches(evt, "undo");
+  const redo = !undo && matches(evt, "redo");
+  if (!undo && !redo) return;
+  if (ownsUndo(evt.target as Element | null)) return;
+  // a dialog is open over the editor
+  if (document.querySelector('[aria-modal="true"]')) return;
+  evt.preventDefault();
+  if (undo) onUndo();
+  else onRedo();
+}
+onMounted(() => window.addEventListener("keydown", onWindowKeydown));
+onBeforeUnmount(() => window.removeEventListener("keydown", onWindowKeydown));
+
+// ── Toast (first-time tip, partial restore) ──────────────────────────────
+const toast = ref<{ text: string } | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function showToast(text: string, ms = 6000) {
+  toast.value = { text };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, ms);
+}
+function hideToast() {
+  clearTimeout(toastTimer);
+  toast.value = null;
+}
+onBeforeUnmount(() => clearTimeout(toastTimer));
+onMounted(() => {
+  if (preferences.get("tips.hasSeenUndoTip")) return;
+  preferences.set("tips.hasSeenUndoTip", true);
+  showToast(t("history.undoTip"), 10000);
+});
+
 function onZoomIn() {
   zoom.value = Math.round((zoom.value + 0.1) * 10) / 10;
 }
@@ -452,6 +558,7 @@ function onClick(value: string) {
   // draws the word wall between its parts (`workerController.spaced`).
   grid.value.setWord(workerController.spaced(value), cells[0], dir.value);
   postEvent("suggestion-click");
+  history.label("apply-suggestion");
   onGridUpdate();
 }
 function toggleDirection() {
@@ -467,6 +574,7 @@ function focusCell(cell: Cell, d?: Direction, line?: number) {
 function makeDefinition(cell: Cell) {
   grid.value.setDefinition(cell, true);
   grid.value.setText(cell, "");
+  history.label("make-definition");
   onGridUpdate();
 }
 function onCheckGo(s: Step, cell?: Cell, d?: Direction, line?: number) {
@@ -498,7 +606,7 @@ function onKeyUp(evt: KeyboardEvent) {
   // otherwise typing a space or < > would trigger them.
   if (!focus.value.definition) {
     if (matches(evt, "cycleOrdering")) {
-      const ords = unref(orderings);
+      const ords = orderings.value;
       ordering.value =
         ords[(ords.findIndex((o) => o === ordering.value) + 1) % ords.length];
       consumed = true;
@@ -713,6 +821,23 @@ const isLoadingSuggestions = computed(() => {
   color: var(--mf-ink);
   font-size: 16px;
   line-height: 1;
+}
+
+.history-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.history-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.history-btn:disabled {
+  cursor: default;
+  opacity: .4;
 }
 
 .zoom-value {

@@ -185,6 +185,108 @@ export function renderSampleBlock(sample, morphoText = "") {
     .join("\n\n");
 }
 
+/** The language of a locale, for the words a profile is written in. */
+export function languageOf(locale = "fr-fr") {
+  if (locale.startsWith("es")) return "es";
+  if (locale.startsWith("en")) return "en";
+  return "fr";
+}
+
+/**
+ * The prose of a profile, per language. The *numbers* are the same everywhere
+ * (they come from the data); only the sentences around them change, because the
+ * profile is injected verbatim into a prompt for that language.
+ */
+const PROFILE_TEXT = {
+  fr: {
+    measured: (stats, model, seed, generatedAt) =>
+      `> Mesuré le ${generatedAt} sur ${stats.words} mots-réponses / ${stats.clues} définitions de\n` +
+      `> \`definitions.txt\` (\`scripts/learn-clue-style.mjs\`, graine \`${seed}\`${model ? `, lecture \`${model}\`` : ""}).`,
+    notEdited: "> **Ne pas éditer à la main** : relancer le script (la moitié chiffrée est recalculée).",
+    measures: "## Mesures",
+    register: "## Le registre",
+    exemplars: "## Exemplaires réels (variation sur un même mot)",
+    constraints: "## Contraintes à respecter",
+    emptyReading: "(pas encore de lecture qualitative — relancer `node scripts/learn-clue-style.mjs --refine`)",
+    lines: (stats, s) => [
+      `- longueur : médiane **${stats.length.median}**, p90 **${stats.length.p90}**, p99 ${stats.length.p99} caractères ; ` +
+        `**${s.upTo20} %** font ≤ 20 caractères, ${s.over40} % dépassent 40.`,
+      `- forme : **${s.oneWord} %** tiennent en un seul mot (un synonyme sec : \`HAI\`, \`SAPIN\`), ` +
+        `${s.twoOrThreeWords} % en 2-3 mots, ${s.fourWordsOrMore} % en 4 mots et plus.`,
+      `- ponctuation : ${s.exclamation} % de « ! », ${s.question} % de « ? », ${s.comma} % de virgule, ` +
+        `${s.ou} % de « OU », ${s.et} % de « ET » — la maison n'apostrophe pas le lecteur.`,
+      `- ouvertures : déterminant ${s.determinerStart} %, QUI/QUE/DONT ${s.relativeStart} %, ` +
+        `infinitif ${s.infinitiveStart} %, ACTION/ART/FAIT/MANIÈRE/PERSONNE ${s.actionStart} %.`,
+    ],
+    bullets: [
+      `- Commence par chercher un **synonyme d'un seul mot** : si un synonyme exact existe ("HAI" pour ABHORRE, "SAPIN" pour ABIÉTIN), écris-le seul, sans article, sans « se dit de ». Une définition de 2 à 4 mots vient ensuite, une phrase en dernier recours.`,
+      "- La définition se comprend seule, sans la grille : pas d'allusion à une autre case.",
+      "- Jamais le mot-réponse ni un mot de sa famille dans la définition.",
+      "- Accord avec la réponse : genre et nombre d'un nom ou d'un adjectif, mode et temps d'un verbe.",
+      "- Majuscules, sans point final, sans guillemets, sans point d'exclamation.",
+      "- Le jeu de mots, quand il vient, passe par le double sens ou l'expression détournée — jamais par une exclamation ni une devinette.",
+    ],
+  },
+  es: {
+    measured: (stats, model, seed, generatedAt) =>
+      `> Medido el ${generatedAt} sobre ${stats.words} palabras-respuesta / ${stats.clues} definiciones de\n` +
+      `> \`definitions.txt\` (\`scripts/learn-clue-style.mjs\`, semilla \`${seed}\`${model ? `, lectura de \`${model}\`` : ""}).`,
+    notEdited: "> **No editar a mano**: volver a ejecutar el script (la mitad numérica se recalcula).",
+    measures: "## Medidas",
+    register: "## El registro",
+    exemplars: "## Ejemplos reales (variación sobre una misma palabra)",
+    constraints: "## Restricciones que debe respetar el generador",
+    emptyReading: "(aún sin lectura cualitativa — ejecutar `node scripts/learn-clue-style.mjs --refine`)",
+    lines: (stats, s) => [
+      `- longitud: mediana **${stats.length.median}**, p90 **${stats.length.p90}**, p99 ${stats.length.p99} caracteres; ` +
+        `**${s.upTo20} %** tienen 20 caracteres o menos, ${s.over40} % pasan de 40.`,
+      `- forma: **${s.oneWord} %** caben en una sola palabra (un sinónimo seco: \`CURA\`, \`PÁRROCO\`), ` +
+        `${s.twoOrThreeWords} % en 2-3 palabras, ${s.fourWordsOrMore} % en 4 o más.`,
+      `- puntuación: ${s.exclamation} % de «!», ${s.question} % de «?», ${s.comma} % de coma, ` +
+        `${s.ou} % de « O », ${s.et} % de « Y » — el diccionario no interpela al lector.`,
+      `- aperturas: determinante ${s.determinerStart} %, QUI/QUE ${s.relativeStart} %, ` +
+        `infinitivo ${s.infinitiveStart} %, NOMBRE/ACCIÓN/ARTE/PERSONA ${s.actionStart} %.`,
+    ],
+    bullets: [
+      `- Empieza por buscar un **sinónimo de una sola palabra**: si existe uno exacto («CURA», «PÁRROCO» para ABAD), escríbelo solo, sin artículo y sin «se dice de». Una definición de 2 a 4 palabras viene después, una frase como último recurso.`,
+      "- La definición se entiende sola, sin la cuadrícula: nada de alusiones a otra casilla.",
+      "- Nunca la palabra-respuesta ni una palabra de su familia.",
+      "- Concordancia con la respuesta: género y número de un nombre o adjetivo, modo y tiempo de un verbo.",
+      "- Mayúsculas, sin punto final, sin comillas, sin signo de exclamación.",
+      "- El juego de palabras, cuando aparece, va por el doble sentido o la expresión desviada — nunca por una exclamación ni una adivinanza.",
+    ],
+  },
+  en: {
+    measured: (stats, model, seed, generatedAt) =>
+      `> Measured ${generatedAt} over ${stats.words} answer words / ${stats.clues} clues from\n` +
+      `> \`definitions.txt\` (\`scripts/learn-clue-style.mjs\`, seed \`${seed}\`${model ? `, \`${model}\` reading` : ""}).`,
+    notEdited: "> **Never edit by hand**: re-run the script (the numeric half is recomputed).",
+    measures: "## Measurements",
+    register: "## The register",
+    exemplars: "## Real exemplars (variation on one word)",
+    constraints: "## Constraints the generator must keep",
+    emptyReading: "(no qualitative reading yet — run `node scripts/learn-clue-style.mjs --refine`)",
+    lines: (stats, s) => [
+      `- length: median **${stats.length.median}**, p90 **${stats.length.p90}**, p99 ${stats.length.p99} characters; ` +
+        `**${s.upTo20} %** are 20 characters or fewer, ${s.over40} % exceed 40.`,
+      `- shape: **${s.oneWord} %** are a single word (a bare synonym: \`STRAND\`, \`DESERT\`), ` +
+        `${s.twoOrThreeWords} % are 2-3 words, ${s.fourWordsOrMore} % are 4 or more.`,
+      `- punctuation: ${s.exclamation} % use «!», ${s.question} % use «?», ${s.comma} % a comma, ` +
+        `${s.ou} % « OR », ${s.et} % « AND » — this dictionary never shouts at the solver.`,
+      `- openings: determiner ${s.determinerStart} %, WHO/THAT ${s.relativeStart} %, ` +
+        `infinitive ${s.infinitiveStart} %, ACT/ART/PERSON ${s.actionStart} %.`,
+    ],
+    bullets: [
+      `- Start by looking for a **one-word synonym**: if an exact one exists ("STRAND" or "DESERT" for ABANDON, "STERNWARD" for ABAFT), write it alone, no article. A 2-4 word definition comes next; a full sentence is the last resort.`,
+      "- A clue reads on its own, without the grid: no reference to another entry.",
+      "- Never the answer, nor a word of its family, inside the clue.",
+      "- Agree with the answer: gender and number for a noun or adjective, tense for a verb.",
+      "- Uppercase, no final full stop, no quotation marks, no exclamation mark.",
+      "- Wordplay, when it comes, works through a double meaning or a turned expression — never through an exclamation or a riddle.",
+    ],
+  },
+};
+
 /**
  * Render the profile file. Everything here is injected into **every** request of
  * `--style corpus`, so it is kept to a few hundred tokens (~2-4 KB): the compact
@@ -212,56 +314,40 @@ export function renderProfile({
   generatedAt = new Date().toISOString().slice(0, 10),
 }) {
   const s = stats.shares;
+  const lang = languageOf(locale);
+  const text = PROFILE_TEXT[lang] ?? PROFILE_TEXT.fr;
   const quoted = sample.slice(0, exemplars);
+  const firstWords = stats.firstWords
+    .slice(0, 12)
+    .map((entry) => `\`${entry.word}\` ${entry.share} %`)
+    .join(" · ");
   const lines = [
-    `# Style des définitions — ${locale}`,
+    `# ${lang === "fr" ? "Style des définitions" : lang === "es" ? "Estilo de las definiciones" : "Clue register"} — ${locale}`,
     "",
-    `> Mesuré le ${generatedAt} sur ${stats.words} mots-réponses / ${stats.clues} définitions de`,
-    `> \`definitions.txt\` (\`scripts/learn-clue-style.mjs\`, graine \`${seed}\`${model ? `, lecture \`${model}\`` : ""}).`,
-    "> **Ne pas éditer à la main** : relancer le script (la moitié chiffrée est recalculée).",
+    text.measured(stats, model, seed, generatedAt),
+    text.notEdited,
     "",
-    "## Mesures",
+    text.measures,
     "",
-    `- longueur : médiane **${stats.length.median}**, p90 **${stats.length.p90}**, p99 ${stats.length.p99} caractères ; ` +
-      `**${s.upTo20} %** font ≤ 20 caractères, ${s.over40} % dépassent 40.`,
-    `- forme : **${s.oneWord} %** tiennent en un seul mot (un synonyme sec : \`HAI\`, \`SAPIN\`), ` +
-      `${s.twoOrThreeWords} % en 2-3 mots, ${s.fourWordsOrMore} % en 4 mots et plus.`,
-    `- ponctuation : ${s.exclamation} % de « ! », ${s.question} % de « ? », ${s.comma} % de virgule, ` +
-      `${s.ou} % de « OU », ${s.et} % de « ET » — la maison n'apostrophe pas le lecteur.`,
-    `- ouvertures : déterminant ${s.determinerStart} %, QUI/QUE/DONT ${s.relativeStart} %, ` +
-      `infinitif ${s.infinitiveStart} %, ACTION/ART/FAIT/MANIÈRE/PERSONNE ${s.actionStart} %.`,
-    `- premiers mots : ${stats.firstWords
-      .slice(0, 12)
-      .map((entry) => `\`${entry.word}\` ${entry.share} %`)
-      .join(" · ")}.`,
+    ...text.lines(stats, s),
+    lang === "fr" ? `- premiers mots : ${firstWords}.` : lang === "es" ? `- primeras palabras: ${firstWords}.` : `- most common openings: ${firstWords}.`,
     "",
-    "## Le registre",
+    text.register,
     "",
   ];
   if (reading) {
     lines.push(reading.trim(), "");
   } else {
-    lines.push(
-      "(pas encore de lecture qualitative — relancer `node scripts/learn-clue-style.mjs --refine`)",
-      ""
-    );
+    lines.push(text.emptyReading, "");
   }
   lines.push(
-    "## Exemplaires réels (variation sur un même mot)",
+    text.exemplars,
     "",
     ...quoted.map((entry) => `- **${entry.key}** — ${entry.clues.slice(0, 6).map((clue) => `« ${clue} »`).join(" · ")}`),
     "",
-    "## Contraintes à respecter",
+    text.constraints,
     "",
-    // The measured register is short because the corpus reaches for a one-word
-    // synonym first (15 % of its clues). Models asked for "a definition" write a
-    // phrase instead — this rule is the one the first comparison showed ignored.
-    `- Commence par chercher un **synonyme d'un seul mot** : si un synonyme exact existe (${'"HAI" pour ABHORRE, "SAPIN" pour ABIÉTIN'}), écris-le seul, sans article, sans « se dit de ». Une définition de 2 à 4 mots vient ensuite, une phrase en dernier recours.`,
-    "- La définition se comprend seule, sans la grille : pas d'allusion à une autre case.",
-    "- Jamais le mot-réponse ni un mot de sa famille dans la définition.",
-    "- Accord avec la réponse : genre et nombre d'un nom ou d'un adjectif, mode et temps d'un verbe.",
-    "- Majuscules, sans point final, sans guillemets, sans point d'exclamation.",
-    "- Le jeu de mots, quand il vient, passe par le double sens ou l'expression détournée — jamais par une exclamation ni une devinette.",
+    ...text.bullets,
     ""
   );
   return lines.join("\n");

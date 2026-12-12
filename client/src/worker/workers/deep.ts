@@ -5,7 +5,9 @@ import {
   mergeSplitRoot,
   planSplitRoot,
   planUnblockEdits,
+  rankRepairs,
   rankUnblockSolutions,
+  repairLayout,
   verifyUnblockCandidate,
 } from "auto-fill";
 import type {
@@ -20,6 +22,7 @@ import { Grid } from "grid";
 import type { GridState } from "grid";
 import { buildRawSlots, normalizeWord, toCells } from "../utils/theme";
 import { AutoDictionary } from "../utils/auto-dictionary";
+import { admitsWord, gradePerSpelling, KNOWLEDGE_WEIGHT, KnowabilityTable } from "../utils/frequency";
 import type {
   DeepReply,
   DeepRequest,
@@ -37,6 +40,12 @@ import type {
  * user already wrote in the grid (`AutoDictionary`).
  */
 let auto: AutoDictionary | null = null;
+/**
+ * What the Auto mode fills from: `auto` without the words nobody knows. A
+ * repair must use it, or Auto could not finish the grid it repaired. Built on
+ * the first repair only (a second index of the whole dictionary).
+ */
+let graded: (() => { auto: AutoDictionary; knowability?: KnowabilityTable }) | null = null;
 
 /**
  * Deep-search worker (`solver-completeness.md` §5, phases 5-6).
@@ -53,13 +62,30 @@ let auto: AutoDictionary | null = null;
  */
 onmessage = function (e) {
   if (e.data && e.data.words) {
+    const raw = e.data.words as string[];
+    const rawGrades = gradePerSpelling(raw, e.data.frequencies ?? null);
     const seen = new Set<string>(((e.data.bannedWords as string[]) || []).map(normalizeWord));
-    const normalized = (e.data.words as string[]).map(normalizeWord).filter((w) => {
-      if (seen.has(w)) return false;
+    const normalized: string[] = [];
+    const grades: number[] = [];
+    raw.forEach((spelling, i) => {
+      const w = normalizeWord(spelling);
+      if (seen.has(w)) return;
       seen.add(w);
-      return true;
+      normalized.push(w);
+      if (rawGrades) grades.push(rawGrades[i]);
     });
-    auto = new AutoDictionary(normalized, ((e.data.autoBanned as string[]) || []).map(normalizeWord));
+    const banned = ((e.data.autoBanned as string[]) || []).map(normalizeWord);
+    const plain = new AutoDictionary(normalized, banned);
+    auto = plain;
+    let built: ReturnType<NonNullable<typeof graded>> | null = null;
+    graded = () => {
+      if (built) return built;
+      const knowability = KnowabilityTable.from(normalized, rawGrades && Float32Array.from(grades)) ?? undefined;
+      built = knowability
+        ? { auto: new AutoDictionary(normalized, banned, { allow: (w) => admitsWord(knowability.get(w)) }), knowability }
+        : { auto: plain };
+      return built;
+    };
     return postMessage({ type: "loaded" });
   }
   try {
@@ -127,7 +153,7 @@ function handle(msg: DeepRequest) {
       return reply(msg.id, solutions);
     }
     case "rank-solutions": {
-      const ranked: UnblockSolution[] = rankUnblockSolutions(msg.solutions);
+      const ranked: UnblockSolution[] = (msg.repairs ? rankRepairs : rankUnblockSolutions)(msg.solutions);
       return reply(msg.id, ranked);
     }
     case "explore": {
@@ -139,6 +165,18 @@ function handle(msg: DeepRequest) {
         exploreOptions(msg.options)
       );
       return reply(msg.id, solutions);
+    }
+    case "repair": {
+      if (!graded) throw new Error("deep worker: dictionary not loaded");
+      const { auto: words, knowability } = graded();
+      const grid = Grid.unserialize(msg.grid);
+      const solution = repairLayout(words.forGrid(grid), toCells(grid), {
+        timeBudgetMs: msg.timeBudgetMs,
+        rng: seededRandom(msg.seed),
+        knowability,
+        knowabilityWeight: KNOWLEDGE_WEIGHT,
+      });
+      return reply(msg.id, solution);
     }
     default:
       throw new Error(`unknown deep request "${(msg as { type?: string }).type}"`);
@@ -198,6 +236,17 @@ function exploreOptions(options: DeepRequestOptions = {}): ExploreOptions {
 function dictionary(grid: Grid | GridState): DictionaryIndex {
   if (!auto) throw new Error("deep worker: dictionary not loaded");
   return auto.forGrid(grid);
+}
+
+/** mulberry32: a small repeatable random source, one path per seed. */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 function reply<T>(id: number, result: T) {

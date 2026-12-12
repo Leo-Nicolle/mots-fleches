@@ -52,6 +52,13 @@ export interface GridQuality {
    * clue cell beside them (as in `gridLayout`). Magazine grids: ~1 %.
    */
   touchingShare: number;
+  /**
+   * Share of clue cells off the row-0 / column-0 staircase with another clue
+   * cell diagonally adjacent (corner-to-corner). `touchingShare` counts only
+   * side-by-side neighbours; diagonal pairs are the softer echo of a wall and
+   * also eat two letter cells that could have been checked.
+   */
+  diagonalShare: number;
 }
 
 export interface Word {
@@ -199,12 +206,16 @@ export function gridQuality(cells: GridCell[][]): GridQuality {
   }
   let inner = 0;
   let touching = 0;
+  let diagonal = 0;
   const innerClue = (x: number, y: number) => x >= 1 && y >= 1 && x < cols && y < rows && cells[y][x].definition;
+  const diagClue = (x: number, y: number) =>
+    innerClue(x - 1, y - 1) || innerClue(x + 1, y - 1) || innerClue(x - 1, y + 1) || innerClue(x + 1, y + 1);
   for (let y = 1; y < rows; y++)
     for (let x = 1; x < cols; x++) {
       if (!cells[y][x].definition) continue;
       inner++;
       if (innerClue(x - 1, y) || innerClue(x + 1, y) || innerClue(x, y - 1) || innerClue(x, y + 1)) touching++;
+      if (diagClue(x, y)) diagonal++;
     }
   const last = total - 1;
   const connectivity = algebraicConnectivity(words.length, edges);
@@ -228,22 +239,27 @@ export function gridQuality(cells: GridCell[][]): GridQuality {
     cornerAcross: across[last] >= 0 ? words[across[last]].cells.length : 0,
     cornerDown: down[last] >= 0 ? words[down[last]].cells.length : 0,
     touchingShare: inner ? touching / inner : 0,
+    diagonalShare: inner ? diagonal / inner : 0,
   };
 }
 
 /**
  * Weights of {@link gridScore}. Theme letters come first (they are why the
  * grid exists); then crossings, word length, few short words — especially in
- * the bottom-right corner — and few clue cells.
+ * the bottom-right corner — and few clue cells, whether side by side
+ * ({@link GridQuality.touchingShare}) or corner-to-corner
+ * ({@link GridQuality.diagonalShare}).
  */
 export const GRID_SCORE_WEIGHTS = {
   themeCoverage: 3,
   checkedRate: 1,
   avgLength: 0.25,
   twoShare: -1,
+  shortShare: -0.5,
   cornerShortShare: -0.5,
   clueDensity: -1,
   touchingShare: 0,
+  diagonalShare: -1,
 };
 
 export type GridScoreWeights = typeof GRID_SCORE_WEIGHTS;
@@ -259,8 +275,10 @@ export function gridScore(q: GridQuality, themeCoverage = 0, weights: Partial<Gr
     w.checkedRate * q.checkedRate +
     w.avgLength * q.avgLength +
     w.twoShare * q.twoShare +
+    w.shortShare * q.shortShare +
     w.cornerShortShare * q.cornerShortShare +
     w.clueDensity * q.clueDensity +
-    w.touchingShare * q.touchingShare
+    w.touchingShare * q.touchingShare +
+    w.diagonalShare * q.diagonalShare
   );
 }

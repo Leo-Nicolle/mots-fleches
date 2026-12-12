@@ -14,6 +14,8 @@ export type Preferences = {
   };
   tips:{
     hasSeenAutoLayoutTip: boolean;
+    /** the "you can now undo" toast was shown once */
+    hasSeenUndoTip: boolean;
   };
   meta: {
     /** version of the stored preferences, see PREFERENCES_VERSION */
@@ -45,6 +47,7 @@ const defaults: Preferences = {
   },
   tips: {
     hasSeenAutoLayoutTip: false,
+    hasSeenUndoTip: false,
   },
   meta: {
     version: PREFERENCES_VERSION,

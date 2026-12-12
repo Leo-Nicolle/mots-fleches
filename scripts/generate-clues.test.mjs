@@ -18,6 +18,7 @@ import {
   chunk,
   estimateTokens,
   formatGenerated,
+  isWordKey,
   mergeGenerated,
   normalizeClue,
   parseArgs,
@@ -51,6 +52,20 @@ const MAP = [
 ].join("\n");
 
 const DEFS = ['CHAT,"FÉLIN DOMESTIQUE"', 'NAÎTRE,"VOIR LE JOUR","VENIR AU MONDE"'].join("\n");
+
+test("a key that is not a word is never generated", () => {
+  // scraped artifacts and source fragments
+  for (const key of ["FOR30", "SORRY2004", "CALL911", "ROOM222", "J3", "V1", "KSS!", "POCHETRON!"]) {
+    assert.equal(isWordKey(key), false, key);
+  }
+  assert.equal(isWordKey("DEPITEN_DE"), false);
+  assert.equal(isWordKey("CARAMBA"), true);
+  assert.equal(isWordKey("ACONTRELUMIERE"), true);
+  assert.equal(isWordKey("BŒUF"), true);
+  // too long to be an answer, and shorter than two letters
+  assert.equal(isWordKey("ACRYLONITRILEBUTADIENESTYRENE"), false);
+  assert.equal(isWordKey("A"), false);
+});
 
 test("splitDico splits commas and the glued newline pairs, keeping the spelling", () => {
   assert.deepEqual(splitDico("CHAT,CHATTE\nNAÎTRE,À CONTRE-LUMIÈRE\n"), [

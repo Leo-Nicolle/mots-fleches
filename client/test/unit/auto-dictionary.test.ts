@@ -36,6 +36,27 @@ describe("AutoDictionary", () => {
     expect(auto.forWords([]).getWords(3, auto.forWords([]).getMatchingWords(3, "SA*")!)).toEqual(["SAC"]);
   });
 
+  it("drops the words its `allow` filter rejects (the knowability floor)", () => {
+    // `SEX` is unattested in the asset: the machine may not introduce it...
+    const zipf = new Map([
+      ["SEX", 0],
+      ["SAC", 3.5],
+      ["TET", 4],
+    ]);
+    const auto = new AutoDictionary(WORDS, [], { allow: (w) => (zipf.get(w) ?? 1) > 0 });
+    const index = auto.forWords([]);
+    // Every fixture word is 3 letters.
+    const words = index.getWords(3, index.getMatchingWords(3, "***")!);
+    expect(words).not.toContain("SEX");
+    expect(words).toContain("SAC");
+    // ...but a word with no grade at all (a user's own addition) is not dropped:
+    // the floor removes the *unknown*, never the *unmeasured*.
+    expect(words).toContain("XIS");
+    // And a floor-filtered word the user wrote herself stays placeable for that grid.
+    const withOwn = auto.forWords(["SEX"]);
+    expect(withOwn.getWords(3, withOwn.getMatchingWords(3, "SE*")!)).toEqual(["SEX"]);
+  });
+
   it("keeps a banned word the user already wrote in full", () => {
     const auto = new AutoDictionary(WORDS, ["SEX"]);
     const grid = emptyGrid();

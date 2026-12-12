@@ -89,6 +89,9 @@ function answer(request: Record<string, any>) {
       return { id: request.id, ok: true, result: request.solutions };
     case "explore":
       return { id: request.id, ok: true, result: [] };
+    case "repair":
+      // Only one of the workers finds something.
+      return { id: request.id, ok: true, result: request.seed === 1 ? { edits: [] } : null };
     default:
       return { id: request.id, ok: false, error: `unknown request ${request.type}` };
   }
@@ -236,6 +239,19 @@ describe("measured defaults", () => {
     expect(explore[0].options.maxEdits).toBe(2);
     // Compound edits are not shardable: no candidate fan-out happens.
     expect(requestsOfType("plan-edits")).toHaveLength(0);
+    pool.destroy();
+  });
+});
+
+describe("repairLayout", () => {
+  it("gives every worker its own seed and ranks what they found", async () => {
+    const pool = fakePool();
+    const solutions = await pool.repairLayout(grid);
+    const seeds = requestsOfType("repair").map((r) => r.seed);
+    expect(seeds).toHaveLength(pool.size);
+    expect(new Set(seeds).size).toBe(pool.size);
+    expect(requestsOfType("rank-solutions")[0].solutions).toHaveLength(1);
+    expect(solutions).toHaveLength(1);
     pool.destroy();
   });
 });

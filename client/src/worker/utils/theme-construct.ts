@@ -8,7 +8,15 @@
  */
 import { themeConstruct } from "auto-fill";
 import type { DictionaryIndex, Placement, ThemePlacement } from "auto-fill";
-import { buildPriority, embedQuery, rankCandidates, normalizeWord, type ThemeVectors } from "./theme";
+import {
+  buildPriority,
+  embedQuery,
+  rankCandidates,
+  wordSimilarity,
+  normalizeWord,
+  type KnowledgeOptions,
+  type ThemeVectors,
+} from "./theme";
 import { lengthBands, maxThemeLength } from "./length-bands";
 
 export { lengthBands, maxThemeLength } from "./length-bands";
@@ -53,6 +61,30 @@ function inDictionary(dict: DictionaryIndex, word: string): boolean {
   return !!bits && !bits.isEmpty();
 }
 
+/**
+ * How close a pick must be to a seed to steer the search. In fr-fr, the words
+ * listed for AMOUR score 0.4-0.65 against it and at most 0.32 against INDUSTRIE;
+ * 0.35 is about the 1000th closest word of a seed.
+ */
+const STEER_SIMILARITY = 0.35;
+
+/**
+ * The query of the "Mots proches" list: the seeds, counted twice so they keep
+ * steering, and the picks, which broaden the search. The query is embedded as
+ * one averaged vector, so picks left from a replaced seed would outvote the new
+ * one: only the picks close to a current seed count. Without a usable seed
+ * the picks are all there is to go by, and they all count.
+ */
+export function vocabularyQuery(vectors: ThemeVectors | null, seeds: string[], picks: string[]): string {
+  const seedVectors = vectors ? seeds.map((s) => embedQuery(vectors, s)).filter((v) => v !== null) : [];
+  const steering = seedVectors.length
+    ? picks.filter((pick) => {
+        const p = embedQuery(vectors!, pick);
+        return !!p && seedVectors.some((v) => v!.reduce((dot, x, d) => dot + x * p[d], 0) >= STEER_SIMILARITY);
+      })
+    : picks;
+  return [...seeds, ...seeds, ...steering].join(" ");
+}
 
 /** How deep to look into the theme ranking: long theme words are rare near the top. */
 const VOCAB_DEPTH = 4000;
@@ -158,11 +190,21 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Pack the picks (topped up from the theme), shape the grid, prove it fillable. */
+/**
+ * Pack the picks (topped up from the theme), shape the grid, prove it fillable.
+ *
+ * @param known the knowability term for the fill (see `theme.ts`'s
+ *   `KnowledgeOptions`): the last line of defence for this path, since the theme
+ *   words are the user's own picks and only the filler's words are the engine's.
+ */
+/** Least embedding similarity for a form to stand for a theme word. */
+const RELATED_MIN = 0.5;
+
 export function constructTheme(
   dict: DictionaryIndex | null,
   vectors: ThemeVectors | null,
-  req: ConstructThemeRequest
+  req: ConstructThemeRequest,
+  known: KnowledgeOptions = {}
 ): ConstructThemeResult {
   const t0 = performance.now();
   const { rows, cols } = req;
@@ -189,6 +231,12 @@ export function constructTheme(
     // more crossings, more theme letters): see auto-fill/bench/GRID-QUALITY.md.
     qualityMs: req.qualityMs ?? 1000,
     priority,
+    knowability: known.knowability,
+    knowabilityWeight: known.knowabilityWeight,
+    // A theme word may be placed as another form of it (PIRATES for PIRATE)
+    // only when the two mean the same: a shared prefix alone also gives
+    // RHUM → RHUME, PORT → PORTE (similarity ~0.3 vs ~0.7 for plurals).
+    related: (form, word) => !!vectors && wordSimilarity(vectors, form, word) >= RELATED_MIN,
   });
   const ms = performance.now() - t0;
   if (res.status !== "solved" || !res.cells) return { ...empty, ms };

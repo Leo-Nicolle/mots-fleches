@@ -19,8 +19,11 @@ then let the shape-first machinery that already works finish the rest.
    picks first), each to its best legal spot: crossings `+3`, new clue cells
    `-0.5`, clue cells touching clue cells `-2`, closures on the last
    row/column `-1.5`, random tie-break. Side-by-side contacts with another
-   theme word are forbidden. A word may also go in as an inflection (plural,
-   singular, suffix feminine; `-1.5`). A placed word
+   theme word are forbidden. A word may also go in as another form of its
+   **word family** (`wordFamily`: prefix search `DictionaryIndex.withPrefix`,
+   shared prefix ≥ max(4, shorter − 1), ±2 letters, and in the client an
+   embedding similarity ≥ 0.5 so RHUM → RHUME / PORT → PORTE stay out; `-1.5`).
+   A long word on row 1 / column 1 gets a bonus (`showcase`). A placed word
    closes itself with clue cells before/after; at the edge its clue must be the
    perpendicular neighbour. Feasibility = `segmentAlive`: every contiguous
    perpendicular letter segment must still extend to a dictionary word.
@@ -141,6 +144,56 @@ almost never side by side (1 %). Lessons (`bench/GRID-QUALITY.md`):
 - `bench/grid-defects.ts` attributes touching pairs / unchecked letters to
   theme closures, theme letters or the shaper — run it before tuning a weight.
 
+## Diagonal clue cells (2026-12-11)
+
+"Touching" was always the 4-neighbourhood only (`x±1,y`, `x,y±1`): a clue cell
+diagonally adjacent was never penalised (the hard rules only forbid a full 2×2
+block or 3-in-a-line). Measured: **~67 % of interior clue cells have a diagonal
+neighbour** against ~17 % in the magazine — the largest layout gap we had, far
+bigger than touching (3 % vs 1 %).
+
+- `GridQuality.diagonalShare` (new metric, `diag%` in the benches);
+  `touchingShare` stays orthogonal-only so the magazine comparison holds.
+- `CutWeights.touchDiag` (default 1): soft penalty in `scoreCut` per clue cell
+  diagonally adjacent to a new cut. Softer than `touch` (a diagonal neighbour
+  does not block a run).
+- `GRID_SCORE_WEIGHTS.shortShare: -0.5` (≤3-letter words, previously unscored)
+  and `diagonalShare: -1` for best-of-N selection.
+
+One soft knob moved all three quality goals at once (13×20/13×21, 1000 ms
+best-of-N, 6 themes × 3 seeds, 100 % solved): checked 94 → 96 %, 2-letter
+11 → 10 %, ≤3 33 → 32 %, touching 3 → 2 %, clues 20 → 19 %, **diagonal
+67 → 57 %**, theme words 13.4 → 13.6 (kept).
+
+- `touchDiag` is a sweet-spot knob, not "more is better": swept 0–3, the best
+  is 1. Higher (1.5–3) keeps cutting `diag%` (to ~47 %) but drops grids
+  unsolved at 13×20 (16–17/18) — the soft reorder shifts the shaper into
+  unlucky dead-ends, like the touching rule did.
+- A packing-side diagonal penalty (`PackOptions.touchDiagPenalty`) was measured
+  and reverted: closures are few and mostly forced, so it reorders where theme
+  words go (theme words down, `touch%` up) without lowering `diag%`.
+- The remaining ~57 % is packing closures (placed before the shaper, which
+  cannot move them) and forced cuts — the next lever if wanted.
+
+## Word families, long words, moving theme words (2026-12-11)
+
+- `INFLECTIONS` (a fixed suffix list) gave way to `wordFamily`: prefix search
+  on the per-position index (`withPrefix`, one pattern per length; no trie
+  needed) and the near-duplicate rule. A prefix alone drifts in meaning
+  (RHUME 0.36, PORTE 0.32, BERGE 0.21 vs plurals ~0.7), hence the client's
+  `related` filter (`wordSimilarity` ≥ 0.5). Quality and theme words: same.
+- **Long theme words are dropped by the look-ahead**: their cost grows with
+  length against a flat `wordValue`; the bench pools held 6–13 words of ≥ 10
+  letters per theme and placed ~1. Packing the 2 longest first (what the
+  client does with the user's long picks) doubles words ≥ 10 (1.1 → 2.2 per
+  13×20 grid) for −0.4 theme words and ~+2 points of 2-letter words; all of
+  them first reaches the magazine (4.1) but costs 2 theme words.
+- Tried and removed (no effect, 13×20): re-placing each packed word at its
+  best spot given the others (1–2 passes), packing + shaping 4–8 candidates
+  and filling the best shape, a word value growing with length. A closing
+  clue cell is forced by its word (a run must end), so moving a clue cell
+  means moving the word: that is what re-placing tried.
+
 ## Picking by word length (2026-12-09)
 
 The build panel picks in three steps, longest first (`worker/utils/length-bands.ts`):
@@ -148,9 +201,11 @@ long (8 → max, lower on small grids), medium (5–7), short (3–4). The worke
 returns up to 15 words per band from the top 4000 of the theme ranking
 (`themeVocabulary(…, perBand)`, ~200–300 ms): long theme words are rare near
 the top, so a top-40 list almost never offered any. Picks go to the packer
-longest band first. Suggested picks per band: 2 long, ~40 % medium, rest
-short (`bandQuotas`). Next: put a picked long word on the full-length row 1 /
-column 1 (engine `anchorWords`, not done).
+longest band first. The build needs `bandMinimums` picks per band: 2 each,
+but 4 long ones on grids of ≥ 200 cells (13×20: words ≥ 10 letters 2.1 →
+3.5 per grid for −0.8 theme words, quality unchanged; on 10×10 / 13×13 the
+gain is marginal). The engine's `showcase` bonus puts one of them on row 1 /
+column 1.
 
 ## Offensive words: machine only (2026-12-10)
 
@@ -162,3 +217,32 @@ worker (vocabulary, construction, resolve, place, finish, next, deepen) and the
 deep worker search an `AutoDictionary` without them. The hand analysis keeps the
 full index. A banned word the user wrote in full in the grid stays allowed for
 that grid, so finishing works around it (index rebuilt, ~65 ms, cached).
+
+## Repairing a grid that cannot be filled (`repair-layout.ts`)
+
+`exploreUnblocks` tries one edit and rejects any that reveals another block, so
+it finds nothing on a grid with several independent blocks. `repairLayout`
+chains cuts (`firstDeadRun` → `bestCut`) until the grid really fills, then takes
+clue cells away with a local refill (`tryChange`) to stay dense.
+
+- A grid with **no blocked slot is not a fillable grid**: a hand repair that
+  cleared every red slot still had no fill. Always end on a real fill.
+- A full diagnosis per candidate (~250 ms) is too slow for a beam search;
+  greedy cuts with random restarts (~350 ms per attempt) work.
+- When the slot that died cannot be cut, cut the next one or a crossing word,
+  or every restart dies in the same corner.
+- Cap each removal at 150 ms: one refill took 6 s of an 8 s budget.
+- It must use the graded dictionary of the Auto mode, or Auto could not finish
+  the grid it repaired.
+
+## Assisted mode when a word is refused
+
+A refused click used to be a dead end: an error line and nothing else. Now
+`Assisted.vue` removes the word and starts `UnblockSolutions`; the fill that
+comes back is kept (`provenFill`, read by `wordOfFill`) and its word is listed
+first, so the next clicks follow a path known to work until the user leaves it.
+
+- `nextPlacement` gives each word a 150 ms look. That proves some blocking
+  words, not all: on a 13×20 grid a full check takes up to 3 s per word.
+- A click that ends `unknown` is still placed, so a grid that is already
+  blocked may only show it a few words later.

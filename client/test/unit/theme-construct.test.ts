@@ -6,6 +6,7 @@ import {
   poolSize,
   buildPool,
   themeVocabulary,
+  vocabularyQuery,
   constructTheme,
 } from "../../src/worker/utils/theme-construct";
 import type { ThemeVectors } from "../../src/worker/utils/theme";
@@ -75,6 +76,34 @@ describe("poolSize", () => {
     expect(poolSize(13, 13)).toBe(21);
     expect(poolSize(13, 20)).toBe(32);
     expect(poolSize(30, 30)).toBe(32);
+  });
+});
+
+describe("vocabularyQuery", () => {
+  // Two orthogonal themes: love on the first axis, industry on the second.
+  const love = ["AMOUR", "TENDRESSE", "DESIR", "ARDEUR", "PASSION"];
+  const industry = ["INDUSTRIE", "USINE", "ACIER"];
+  const words = [...love, ...industry];
+  const matrix = new Int8Array(words.flatMap((w) => (love.includes(w) ? [127, 0] : [0, 127])));
+  const vecs: ThemeVectors = { dim: 2, words, index: new Map(words.map((w, i) => [w, i])), matrix };
+
+  it("follows a replaced seed, whatever the picks left from the old one", () => {
+    const query = vocabularyQuery(vecs, ["industrie"], ["TENDRESSE", "AMOUR", "DESIR", "ARDEUR"]);
+    expect(query).toBe("industrie industrie");
+    const list = themeVocabulary(new DictionaryIndex(words), vecs, query, 13, 13).map((v) => v.word);
+    expect(list.slice(0, 3).sort()).toEqual(["ACIER", "INDUSTRIE", "USINE"]);
+  });
+
+  it("keeps the picks close to any of the seeds", () => {
+    expect(vocabularyQuery(vecs, ["industrie"], ["DESIR", "USINE"])).toBe("industrie industrie USINE");
+    expect(vocabularyQuery(vecs, ["industrie", "amour"], ["DESIR", "USINE"])).toBe(
+      "industrie amour industrie amour DESIR USINE"
+    );
+  });
+
+  it("uses every pick when no seed has a vector", () => {
+    expect(vocabularyQuery(vecs, [], ["DESIR", "USINE"])).toBe("DESIR USINE");
+    expect(vocabularyQuery(vecs, ["xyz"], ["DESIR"])).toBe("xyz xyz DESIR");
   });
 });
 

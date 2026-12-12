@@ -18,13 +18,31 @@
         </span>
       </section>
 
+      <!-- The words of this slot block the grid: the solver looks for a way out. -->
+      <template v-if="needsRescue">
+        <div class="callout callout--error" role="alert">
+          <template v-if="candidates.length">
+            <h3>{{ $t("assisted.doubtTitle") }}</h3>
+            <p class="step-note">{{ $t("assisted.doubtText") }}</p>
+          </template>
+          <template v-else>
+            <h3>{{ $t("theme.stuckTitle", { slot: slotLabel }) }}</h3>
+            <p class="step-note">{{ $t("theme.stuckText") }}</p>
+          </template>
+        </div>
+        <UnblockSolutions :grid="grid" :search-key="stuckKey" @update="onUnblocked" @applied="onApplied" />
+      </template>
+
+      <p v-if="refusedWord" class="as-deadend" role="alert">{{ $t("assisted.refused", { word: displayWord(refusedWord) }) }}</p>
+
       <section v-if="candidates.length" class="as-cands" :aria-label="$t('fill.candidates')" @keydown="onCandKeydown"
         @mouseleave="previewActive">
         <button v-for="(c, i) in shown" :key="c.word" type="button" :class="['as-cand', i === candidateIndex && 'is-active']"
           :aria-pressed="i === candidateIndex" @click="choose(i)" @dblclick="place(c)" @mouseenter="preview(c)" @focus="choose(i)">
           <span class="as-cand-top">
             <span class="as-cand-word mf-mono">{{ displayWord(c.word) }}</span>
-            <span class="as-cand-suites mf-mono">{{ $t("theme.suites", { n: c.possibilities }, c.possibilities) }}</span>
+            <span v-if="c.word === provenWord" class="as-cand-suites">✓ {{ $t("assisted.verified") }}</span>
+            <span v-else class="as-cand-suites mf-mono">{{ $t("theme.suites", { n: c.possibilities }, c.possibilities) }}</span>
           </span>
           <span class="as-cand-sub">{{ relevanceLabel(c) }}</span>
         </button>
@@ -33,19 +51,7 @@
         </button>
       </section>
 
-      <!-- Every word of the slot blocks the grid: the solver looks for a way out. -->
-      <template v-else-if="stepResult?.stuck">
-        <div class="callout callout--error" role="alert">
-          <h3>{{ $t("theme.stuckTitle", { slot: slotLabel }) }}</h3>
-          <p class="step-note">{{ $t("theme.stuckText") }}</p>
-        </div>
-        <UnblockSolutions :grid="grid" :search-key="stuckKey" @update="onUnblocked" />
-      </template>
       <p v-else-if="loading" class="step-empty">{{ $t("assisted.searching") }}</p>
-
-      <p v-if="placeError" class="as-deadend" role="alert">{{ $t("theme.placeDeadEnd") }}</p>
-      <!-- Bounded search was cut before a verdict: NOT a dead end. -->
-      <p v-else-if="placeUnknown" class="as-unverified">{{ $t("theme.placeUnverified") }}</p>
 
       <p class="step-note">{{ $t("assisted.otherCell") }}</p>
 
@@ -63,8 +69,16 @@
           {{ $t("assisted.progress", { k: placedHere + 1, n: placedHere + slotsRemaining }) }} ·
           <button type="button" class="link-btn as-inline-link" @click="emit('mode', 'auto')">{{ $t("assisted.finishAuto") }}</button>
         </span>
-        <button type="button" class="link-btn as-inline-link" :disabled="!canUndo" @click="undo">{{ $t("theme.undo") }}</button>
       </div>
+    </template>
+
+    <!-- No slot to recommend, yet cells are empty: blocked, not finished. -->
+    <template v-else-if="stepResult && slotsRemaining > 0">
+      <div class="callout callout--error" role="alert">
+        <h3>{{ $t("assisted.blockedTitle") }}</h3>
+        <p class="step-note">{{ $t("assisted.blockedText") }}</p>
+      </div>
+      <UnblockSolutions :grid="grid" :search-key="stuckKey" @update="onUnblocked" @applied="onApplied" />
     </template>
 
     <template v-else-if="stepResult">
@@ -72,21 +86,22 @@
         <h3>{{ $t("assisted.doneTitle") }}</h3>
         <p class="step-note">{{ $t("assisted.doneText") }}</p>
       </section>
-      <button type="button" class="link-btn as-inline-link" :disabled="!canUndo" @click="undo">{{ $t("theme.undo") }}</button>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import type { Placement, UnblockSolution } from "auto-fill";
 import type { Grid } from "grid";
 import { workerController } from "../../worker";
 import { postEvent } from "../../js/telemetry";
 import { displayWord } from "../../js/wordDisplay";
-import { crossingBounds } from "../../js/slots";
+import { crossingBounds, wordOfFill } from "../../js/slots";
 import { gridSlots } from "../../js/gridProgress";
-import { clearPreview, commitWord, themeQuery, undoLast, useFillSession, type FillMode } from "../../js/fillSession";
+import { clearPreview, commitWord, themeQuery, useFillSession, type FillMode } from "../../js/fillSession";
+import { history } from "../../js/history";
 import UnblockSolutions from "../steps/UnblockSolutions.vue";
 import type { PlaceResult, StepCandidate, StepResult, ThemeHeat } from "../../worker/utils/theme";
 
@@ -106,13 +121,10 @@ const s = useFillSession(props.grid.id);
 
 const loading = ref(false);
 const placing = ref(false);
-const placeError = ref(false);
-/**
- * The bounded click-path search was cut before a verdict (`status: "unknown"`).
- * Kept apart from {@link placeError} so "couldn't verify in time" is never
- * shown as "this word breaks the grid".
- */
-const placeUnknown = ref(false);
+/** The word the last click proved would block the grid. */
+const refusedWord = ref("");
+/** Last complete fill found for this grid: it shows a word that surely works. */
+const provenFill = shallowRef<Placement[]>([]);
 const pending = ref<{ word: string; start: { x: number; y: number }; direction: "horizontal" | "vertical" } | null>(null);
 const stepResult = ref<StepResult | null>(null);
 const candidateIndex = ref(0);
@@ -123,14 +135,28 @@ const placedHere = ref(0);
 const refused = ref<Set<string>>(new Set());
 
 const slot = computed(() => stepResult.value?.slot ?? null);
-const candidates = computed<StepCandidate[]>(() =>
-  (stepResult.value?.candidates ?? []).filter((c) => !refused.value.has(c.word))
-);
+const provenWord = computed(() => {
+  props.edits;
+  const sl = slot.value;
+  return sl && provenFill.value.length ? wordOfFill(props.grid, provenFill.value, sl.start, sl.direction) : null;
+});
+/** The word known to work comes first. */
+const candidates = computed<StepCandidate[]>(() => {
+  const all = (stepResult.value?.candidates ?? []).filter((c) => !refused.value.has(c.word));
+  const word = provenWord.value;
+  if (!word) return all;
+  const proven = all.find((c) => c.word === word) ?? { word, possibilities: 0, relevance: 0 };
+  return [proven, ...all.filter((c) => c.word !== word)];
+});
+/** No word known to work here, and signs that there may be none. */
+const needsRescue = computed(() => {
+  const r = stepResult.value;
+  return !loading.value && !provenWord.value && !!r && (r.stuck || !!r.doubtful || refused.value.size > 0);
+});
 const PAGE = 6;
 const limit = ref(PAGE);
 const shown = computed(() => candidates.value.slice(0, Math.max(limit.value, candidateIndex.value + 1)));
 const activeCandidate = computed<StepCandidate | null>(() => candidates.value[candidateIndex.value] ?? null);
-const canUndo = computed(() => s.log.some((p) => !p.locked));
 
 const slotsRemaining = computed(() => {
   props.edits;
@@ -231,15 +257,21 @@ watch(
 
 function requestNext() {
   loading.value = true;
-  placeError.value = false;
-  placeUnknown.value = false;
+  refusedWord.value = "";
   clearPreview(props.grid);
   workerController.nextPlacement(themeQuery(s), props.grid, 50, skipped.value);
 }
 
 function onNextResult(result: StepResult) {
+  // Every slot left was passed over ("Autre emplacement"): start the round again.
+  if (!result.slot && !result.hasDeadEnd && skipped.value.length) {
+    skipped.value = [];
+    requestNext();
+    return;
+  }
   loading.value = false;
   stepResult.value = result;
+  if (result.fill) provenFill.value = result.fill;
   candidateIndex.value = 0;
   limit.value = PAGE;
   refused.value = new Set();
@@ -252,8 +284,7 @@ function place(c: StepCandidate) {
   const sl = slot.value;
   if (placing.value || !sl) return;
   pending.value = { word: c.word, start: sl.start, direction: sl.direction };
-  placeError.value = false;
-  placeUnknown.value = false;
+  refusedWord.value = "";
   placing.value = true;
   preview(c);
   postEvent("theme-place");
@@ -262,27 +293,33 @@ function place(c: StepCandidate) {
 
 /**
  * Tri-state answer of the bounded click-path search: `solved` commits,
- * `unsolved` is the dead-end copy, and `unknown` (search cut before a verdict)
- * gets its own "couldn't verify in time" message — never the dead-end one.
+ * `unsolved` is the dead-end copy and is refused. `unknown` (search cut before
+ * a verdict) commits too: it is not a dead end, and on a large, mostly empty
+ * grid the 3 s search can never finish a whole fill, so refusing it would make
+ * the first words unplaceable. Such a word may still block the grid: the next
+ * request then reports it (stuck slot or blocked grid) with the ways out.
  */
 function onPlaceResult(result: PlaceResult) {
   if (!placing.value) return;
   placing.value = false;
   const p = pending.value;
   pending.value = null;
-  if (result.status === "solved" && p) {
+  if (result.status !== "unsolved" && p) {
+    if (result.fill) provenFill.value = result.fill;
     clearPreview(props.grid);
     commitWord(s, props.grid, p.word, p.start, p.direction, false);
     placedHere.value++;
+    history.label("assisted-place");
     emitPlace();
     skipped.value = [];
     requestNext();
     return;
   }
   // A proven dead end is not offered again for this slot.
-  if (result.status === "unsolved" && p) refused.value = new Set([...refused.value, p.word]);
-  placeError.value = result.status === "unsolved";
-  placeUnknown.value = result.status === "unknown";
+  if (p) {
+    refused.value = new Set([...refused.value, p.word]);
+    refusedWord.value = p.word;
+  }
   previewActive();
 }
 
@@ -294,18 +331,20 @@ function pass() {
   requestNext();
 }
 
-function undo() {
-  if (!undoLast(s, props.grid)) return;
-  placedHere.value = Math.max(0, placedHere.value - 1);
-  emitPlace();
-  requestNext();
-}
-
 /** A fix from the solver was applied: save, then ask for the next placement. */
 function onUnblocked() {
+  history.label("unblock");
   emitPlace();
   skipped.value = [];
   requestNext();
+}
+
+/** The solution came with a complete fill: follow it from here. */
+function onApplied({ placements }: UnblockSolution) {
+  provenFill.value = placements;
+  candidateIndex.value = 0;
+  refusedWord.value = "";
+  previewActive();
 }
 
 onMounted(() => {
@@ -349,6 +388,7 @@ onBeforeUnmount(() => {
 
 .as-boxes {
   display: flex;
+  flex-wrap: wrap;
   gap: 3px;
 }
 
@@ -454,14 +494,9 @@ onBeforeUnmount(() => {
   color: var(--mf-error);
 }
 
-.as-unverified {
-  margin: 0;
-  font-size: 13px;
-  color: var(--mf-ink-2);
-}
-
 .as-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

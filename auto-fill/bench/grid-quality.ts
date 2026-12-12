@@ -10,9 +10,9 @@
 import { DictionaryIndex } from "../src/dictionary-index";
 import { themeConstruct } from "../src/theme-pack";
 import type { ConstructOptions } from "../src/theme-pack";
-import { gridQuality } from "../src/grid-quality";
+import { gridQuality, wordsOf } from "../src/grid-quality";
 import type { GridQuality } from "../src/grid-quality";
-import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
+import { mulberry32, loadWords, loadVectors, themeWords, relatedBy } from "./bench-data";
 
 const env = (k: string, d: string) => process.env[k] || d;
 const sizes = env("SIZES", "10x10,13x13,13x20").split(",").map((s) => s.split("x").map(Number) as [number, number]);
@@ -30,6 +30,8 @@ const words = loadWords("fr-fr");
 const dict = new DictionaryIndex(words);
 const dictSet = new Set(words);
 const vectors = loadVectors("fr-fr");
+// The client lets a theme word go in as another form only above this similarity.
+const related = relatedBy(vectors);
 
 const poolSize = (rows: number, cols: number) => Math.min(32, Math.max(12, Math.round((rows * cols) / 8)));
 
@@ -47,7 +49,9 @@ const keys: [keyof GridQuality, string, number][] = [
   ["cornerAcross", "BR→", 1],
   ["cornerDown", "BR↓", 1],
   ["touchingShare", "touch%", 100],
+  ["diagonalShare", "diag%", 100],
   ["score" as keyof GridQuality, "score", 1],
+  ["longWords" as keyof GridQuality, "long", 1],
 ];
 
 console.log(
@@ -62,16 +66,22 @@ for (const [rows, cols] of sizes) {
     let ms = 0;
     let placed = 0;
     for (const theme of themes) {
-      const pool = mode === "blank" ? [] : themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, poolSize(rows, cols));
+      const raw = mode === "blank" ? [] : themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, poolSize(rows, cols));
+      // LONG_FIRST=n: the n longest words first (the client packs long picks first).
+      const long = [...raw].sort((a, b) => b.length - a.length).slice(0, Number(env("LONG_FIRST", "0")));
+      const pool = [...long, ...raw.filter((w) => !long.includes(w))];
       for (let s = 0; s < seeds; s++) {
         runs++;
-        const options: ConstructOptions = { rng: mulberry32(7919 * s + 17), budgetMs: budget, shape: shapeOpt, pack: packOpt, anchors, qualityMs: Number(env("QUALITY_MS", "0")) };
+        const options: ConstructOptions = { rng: mulberry32(7919 * s + 17), related, budgetMs: budget, shape: shapeOpt, pack: packOpt, anchors, qualityMs: Number(env("QUALITY_MS", "0")) };
         const res = themeConstruct(dict, rows, cols, pool, options);
         ms += res.stats.ms;
         if (res.status !== "solved" || !res.cells) continue;
         ok++;
         placed += res.placed.length;
-        const q = { ...gridQuality(res.cells), score: res.stats.score ?? 0 };
+        // Long words: the client's long band (8+, lower on small grids).
+        const longMin = Math.max(6, Math.min(8, Math.max(rows, cols) - 3));
+        const longWords = wordsOf(res.cells).filter((w) => w.cells.length >= longMin).length;
+        const q = { ...gridQuality(res.cells), score: res.stats.score ?? 0, longWords };
         for (const [k] of keys) sum.set(k, (sum.get(k) ?? 0) + (q[k] as number));
         if (verbose && s === 0 && theme === themes[0]) {
           console.log(res.cells.map((r) => r.map((c) => (c.definition ? "■" : c.text)).join(" ")).join("\n"));

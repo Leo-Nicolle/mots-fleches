@@ -171,8 +171,19 @@ describe("replaceHeadWord", () => {
     expect(replaceHeadWord("sai-\nsit vite", "saisit", "SAISIR")).toBe("saisir vite");
   });
 
+  it("finds a head word that ends its line", () => {
+    expect(replaceHeadWord("el médico\nde cabecera", "médico", "MÉDICOS")).toBe("el médicos\nde cabecera");
+  });
+
   it("keeps the punctuation the clue word carried", () => {
     expect(replaceHeadWord("saisit, puis court", "saisit,", "SAISIR")).toBe("saisir, puis court");
+    expect(replaceHeadWord("saisit, puis court", "saisit", "SAISIR")).toBe("saisir, puis court");
+  });
+
+  it("replaces several words together, over a line break", () => {
+    expect(replaceHeadWord("A SMALL\nCAT, E.G.", "A SMALL CAT", "SMALL CATS")).toBe("SMALL CATS, E.G.");
+    expect(replaceHeadWord("a cat", "A CAT", "CATS")).toBe("cats");
+    expect(replaceHeadWord("a dog", "A CAT", "CATS")).toBe("a dog");
   });
 
   it("leaves the clue alone when the word is not there", () => {

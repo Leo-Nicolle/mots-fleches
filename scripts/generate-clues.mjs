@@ -85,8 +85,12 @@
  *   --no-reuse-rejects    do not re-admit clues an earlier report rejected (see
  *                         `recoverRejected`: a tightened-then-relaxed rule can
  *                         turn paid-for text into valid clues for free)
- *   --freq <path|auto|off> corpus used for the order (default: ./cc.fr.300.vec.gz
- *                         for fr-fr when present, else the dictionary order)
+ *   --freq <path|auto|zip|off>  what decides the order the words are generated in:
+ *                         a FastText `.vec` corpus (`auto` = ./cc.fr.300.vec.gz
+ *                         when present), **`zip`** = the locale's own `freq.bin`
+ *                         knowability grades (fallback of `auto`), or `off` for
+ *                         the dictionary order. The order only decides which
+ *                         words run first and what `--limit` samples.
  *   --freq-limit <n>      corpus lines read for the order (default 200000: the
  *                         order only decides *which* residue words run first)
  *   --cache-dir <dir>     default `.cache/llm-clues`
@@ -95,6 +99,9 @@
  *   --dry-run             scope + cost estimate; no request, no API key needed
  *   --review              (default) write the files and the report, leave the zip
  *   --write-zip           append the new lines to the zip's definitions.txt (.bak kept)
+ *   --include-offensive   also generate clues for the words the app never places
+ *                         (`client/src/worker/utils/offensive-words.ts`); they are
+ *                         skipped by default, like the words that are not words
  *   --placeholder <text>  a clue for a word the model could not define, so a run
  *                         can reach 100 % anyway (off by default: invented filler
  *                         is worse than a reported gap)
@@ -136,6 +143,8 @@ import {
   resolveApiKey,
 } from "./lib/llm.mjs";
 import { corpusSystemPrompt } from "./lib/clue-style.mjs";
+import { decodeFreq, rankByKnowability } from "./lib/knowability.mjs";
+import { offensiveKeys } from "./lib/offensive.mjs";
 
 /**
  * The clue registers. `flat` is one short definition per clue — the register a
@@ -177,6 +186,18 @@ export const REJECT_REASONS = new Set([
   "contains the answer",
   "contains a form of the answer",
 ]);
+
+/**
+ * Whether a folded key can be an answer at all. `dico.txt` carries scraped
+ * artifacts — `FOR30`, `SORRY2004`, `CALL911`, `ROOM222`, `J3`, `KSS!`, the `_`
+ * fragments the French source could not spell — and the knowability asset grades
+ * some of them *high*, because they were common tokens wherever the grades came
+ * from. They are not words: no grid can hold them, and a generated "clue" for
+ * them is waste. Keys are folded (letters only when the word is a word).
+ */
+export function isWordKey(key) {
+  return typeof key === "string" && /^[A-ZÀ-ÖØ-ÞŒÆ]{2,24}$/.test(key);
+}
 
 /* ─────────────────────────────── parsing ─────────────────────────────── */
 
@@ -238,6 +259,7 @@ export function selectResidue({
   definitionsText,
   morphoMapText = "",
   skip = new Set(),
+  excluded = new Set(),
   only = null,
 }) {
   const spellings = buildSpellings(words);
@@ -251,12 +273,22 @@ export function selectResidue({
     viaLemma: 0,
     cached: 0,
     outOfScope: 0,
+    notWords: 0,
+    offensive: 0,
     residue: 0,
   };
   const residue = [];
   for (const [key, list] of spellings) {
     if (key.length < 2) continue;
     stats.forms++;
+    if (!isWordKey(key)) {
+      stats.notWords++;
+      continue;
+    }
+    if (excluded.has(key)) {
+      stats.offensive++;
+      continue;
+    }
     if (defined.has(key)) {
       stats.own++;
       continue;
@@ -323,6 +355,7 @@ Reglas:
 - La definición nunca contiene la palabra-respuesta ni una palabra de su familia.
 - La definición concuerda con la respuesta en género y número (nombre, adjetivo) y en modo y tiempo (verbo).
 - Las definiciones de una misma palabra deben ser distintas: sentido propio, figurado, sinónimo, expresión.
+- Si existe un sinónimo exacto de una sola palabra, escríbelo solo: es la definición preferida del diccionario.
 - Nada de traducciones, números de acepción ni comentarios.
 ${playful ? "- Escribe 2 definiciones: la primera el sentido propio, la segunda un juego de palabras o una expresión con doble sentido (un retruécano justo, nunca forzado)." : ""}
 
@@ -338,6 +371,7 @@ Rules:
 - A clue never contains the answer or a word of its family.
 - The clue must fit the answer's part of speech and number ("HOUSES" → "DWELLINGS", not "DWELLING").
 - The clues for one word must differ: literal sense, figurative sense, synonym, common phrase.
+- If an exact one-word synonym exists, write it alone: it is the dictionary's preferred clue.
 - No translations, sense numbers or commentary.
 ${playful ? "- Write 2 clues: the first the literal sense, the second a pun, wordplay or double meaning that still points at the answer (never a forced one)." : ""}
 
@@ -747,12 +781,12 @@ export function parseGeneratedKeys(text) {
  * The words a `--redo` run re-asks: dictionary forms this generator already
  * wrote a line for (`generatedKeys`), joined back to their faithful spelling.
  */
-export function selectRedo({ words, generatedKeys, only = null }) {
+export function selectRedo({ words, generatedKeys, only = null, excluded = new Set() }) {
   const spellings = buildSpellings(words);
   const onlySet = only?.length ? new Set(only.map(fold).filter(Boolean)) : null;
   const entries = [];
   for (const [key, list] of spellings) {
-    if (key.length < 2 || !generatedKeys.has(key)) continue;
+    if (key.length < 2 || !isWordKey(key) || excluded.has(key) || !generatedKeys.has(key)) continue;
     if (onlySet && !onlySet.has(key)) continue;
     entries.push({ key, word: pickSpelling(list), spellings: list });
   }
@@ -949,11 +983,15 @@ async function main() {
   }
   const cacheFromEarlier = cache.size;
 
+  // The words the app never places are not worth a request (the machine will
+  // not put them in a grid); `--include-offensive` restores the old scope.
+  const excluded = flags.has("include-offensive") ? new Set() : offensiveKeys(locale);
   let { residue, stats } = selectResidue({
     words,
     definitionsText,
     morphoMapText,
     skip: new Set(cache.keys()),
+    excluded,
     only,
   });
 
@@ -979,7 +1017,7 @@ async function main() {
     // `--limit N` walks the frequency-ordered head in chunks instead of
     // re-buying the same N words. `--force` re-asks them (a new temperature).
     const alreadyInStyle = force ? new Set() : new Set(cache.keys());
-    redoEntries = selectRedo({ words, generatedKeys, only }).filter(
+    redoEntries = selectRedo({ words, generatedKeys, only, excluded }).filter(
       (entry) => !alreadyInStyle.has(entry.key)
     );
     if (!redoEntries.length) {
@@ -1041,30 +1079,44 @@ async function main() {
   // Order by frequency: the ~500 frequent residue words matter in real grids,
   // the tail does not — `--limit` is meant to sample the useful part.
   let freqPath = String(get("freq", "auto"));
-  if (freqPath === "auto") {
-    const candidate = path.join(root, "cc.fr.300.vec.gz");
-    freqPath = locale.startsWith("fr") && existsSync(candidate) ? candidate : "off";
-  }
   const rank = new Map();
   // The order only picks which words run first (and what --limit samples), so a
-  // plain --dry-run does not pay for the 1.2 GB corpus read.
+  // plain --dry-run does not pay for the corpus read.
   const needOrder = !dryRun || limit !== null;
+  const zipHasFreq = Boolean(zip.getEntry("freq.bin"));
+  if (freqPath === "auto") {
+    // The French corpus only orders French; every other locale falls back to the
+    // zip's own knowability grades (`freq.bin`), which is what the app grades
+    // words by — an alphabetical order would sample `AA…` words and nothing else.
+    const frCorpus = path.join(root, "cc.fr.300.vec.gz");
+    freqPath = locale.startsWith("fr") && existsSync(frCorpus) ? frCorpus : zipHasFreq ? "zip" : "off";
+  }
   if (needOrder && freqPath !== "off") {
-    if (!existsSync(freqPath)) {
-      console.error(`--freq ${freqPath} does not exist (use --freq off for the dictionary order)`);
-      process.exit(1);
-    }
-    if (!quiet) process.stderr.write(`reading the corpus order from ${path.basename(freqPath)}… `);
     const wanted = redo ? redoEntries : residue;
-    const corpus = await readCorpusSpellings(
-      freqPath,
-      new Set(wanted.map((entry) => entry.key)),
-      freqLimit * (redo ? 4 : 1) // the generated words are the frequent ones
-    );
-    for (const [key, list] of corpus) {
-      rank.set(key, Math.min(...list.map((entry) => entry.rank)));
+    if (freqPath === "zip" || freqPath === "auto") {
+      const grades = decodeFreq(zip.getEntry("freq.bin")?.getData());
+      if (!grades) {
+        console.error(`--freq zip: ${zipPath} has no usable freq.bin (use --freq off)`);
+        process.exit(1);
+      }
+      for (const [key, value] of rankByKnowability(words, grades)) rank.set(key, value);
+      if (!quiet) process.stderr.write(`${rank.size} of ${wanted.length} words ranked by the zip's freq.bin\n`);
+    } else {
+      if (!existsSync(freqPath)) {
+        console.error(`--freq ${freqPath} does not exist (use --freq off for the dictionary order)`);
+        process.exit(1);
+      }
+      if (!quiet) process.stderr.write(`reading the corpus order from ${path.basename(freqPath)}… `);
+      const corpus = await readCorpusSpellings(
+        freqPath,
+        new Set(wanted.map((entry) => entry.key)),
+        freqLimit * (redo ? 4 : 1) // the generated words are the frequent ones
+      );
+      for (const [key, list] of corpus) {
+        rank.set(key, Math.min(...list.map((entry) => entry.rank)));
+      }
+      if (!quiet) process.stderr.write(`${rank.size} of ${wanted.length} ranked\n`);
     }
-    if (!quiet) process.stderr.write(`${rank.size} of ${wanted.length} ranked\n`);
   }
   const order = (entry) => rank.get(entry.key) ?? Number.POSITIVE_INFINITY;
   const queue = redo ? redoEntries : residue;
@@ -1092,6 +1144,12 @@ async function main() {
     `defined lemma:     ${stats.viaLemma} (${pct(stats.viaLemma, stats.forms)})`,
     `already generated: ${stats.cached}${cacheFromEarlier ? ` (cache: ${cacheFromEarlier} words)` : ""}` +
       (recovered.size ? ` + ${recovered.size} re-admitted from the last report` : ""),
+    ...(stats.notWords
+      ? [`not words:         ${stats.notWords} dico entries (digits, symbols, fragments) — never generated`]
+      : []),
+    ...(stats.offensive
+      ? [`not placed:        ${stats.offensive} words the app never places (--include-offensive to include)`]
+      : []),
     `residue:           ${redo ? `${residueBeforeRecovery} (not touched: --redo)` : `${residueBeforeRecovery} (${pct(residueBeforeRecovery, stats.forms)})`}` +
       (only.length ? ` — restricted to --words (${targets.length} in scope)` : ""),
     `this run:          ${targets.length} words, ${estimate.requests} requests, ` +
@@ -1107,6 +1165,9 @@ async function main() {
   console.log(header);
 
   if (dryRun) {
+    if (limit !== null && !quiet) {
+      console.log(`\nfirst words: ${targets.slice(0, 25).map((entry) => entry.word).join(", ")}`);
+    }
     return;
   }
   if (!targets.length && !writeZip) {
@@ -1257,6 +1318,8 @@ async function main() {
     "| | |",
     "|---|---|",
     `| dictionary forms | ${stats.forms} |`,
+    `| … not words (never generated) | ${stats.notWords} |`,
+    `| … not placed by the app (skipped) | ${stats.offensive} |`,
     `| own clues | ${stats.own} (${pct(stats.own, stats.forms)}) |`,
     `| resolved by a lemma | ${stats.viaLemma} (${pct(stats.viaLemma, stats.forms)}) |`,
     `| **residue** | **${residue.length}** (${pct(residue.length, stats.forms)}) |`,

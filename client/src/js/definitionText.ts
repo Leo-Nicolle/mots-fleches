@@ -59,19 +59,25 @@ function matchCase(value: string, like: string): string {
  * Replace the clue's head word with its agreed form, keeping everything else as
  * written: `saisit vite` + `saisit` → `SAISIR` gives `saisir vite`.
  *
- * The cell stores the clue **as drawn**, so the head word can be split across a
- * line (`sai-\nsit`): tokens are compared through `normalizeClue`, which undoes
- * the layout's hyphen break, and only the matching token is rewritten.
+ * The cell stores the clue **as drawn**, so a word ends at a line break and the
+ * head word can itself be split across one (`sai-\nsit`): tokens are compared
+ * through `normalizeClue`, which undoes the layout's hyphen break, and without
+ * their punctuation. Only the first match is rewritten. `head` can be several
+ * words (`A CAT` → `CATS`), replaced together.
  */
 export function replaceHeadWord(paragraph: string, head: string, expected: string): string {
-  const wanted = normalizeClue(head).toLowerCase();
-  if (!wanted) return paragraph;
-  const tokens = paragraph.split(" ");
-  const index = tokens.findIndex((token) => normalizeClue(token).toLowerCase() === wanted);
-  if (index < 0) return paragraph;
-  const token = tokens[index];
-  const lead = token.match(/^[^\p{L}\p{N}]*/u)?.[0] ?? "";
-  const trail = token.match(/[^\p{L}\p{N}]*$/u)?.[0] ?? "";
-  tokens[index] = `${lead}${matchCase(expected, token.slice(lead.length, token.length - trail.length))}${trail}`;
-  return tokens.join(" ");
+  const bare = (token: string) => normalizeClue(token).toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, "");
+  const wanted = head.split(/\s+/).map(bare).filter(Boolean);
+  if (!wanted.length) return paragraph;
+  const tokens = [...paragraph.matchAll(/(?:-\s*\n\s*|\S)+/g)];
+  const at = tokens.findIndex((_, i) => wanted.every((word, k) => tokens[i + k] && bare(tokens[i + k][0]) === word));
+  if (at < 0) return paragraph;
+  const last = tokens[at + wanted.length - 1];
+  const from = tokens[at].index!;
+  const to = last.index! + last[0].length;
+  const text = paragraph.slice(from, to);
+  const lead = text.match(/^[^\p{L}\p{N}]*/u)?.[0] ?? "";
+  const trail = text.match(/[^\p{L}\p{N}]*$/u)?.[0] ?? "";
+  const fixed = matchCase(expected, text.slice(lead.length, text.length - trail.length));
+  return `${paragraph.slice(0, from)}${lead}${fixed}${trail}${paragraph.slice(to)}`;
 }

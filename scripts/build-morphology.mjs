@@ -48,6 +48,8 @@
  *   --treebank <paths>   a directory of `*.conllu` files, or a comma-separated list
  *   --kaikki-forms <f>   a Wiktextract `.jsonl`; only its `form_of` links are used
  *   --out-dir <dir>      also write `morpho-map.txt` here (inspect before the zip)
+ *   --all-lemmas         keep forms whose lemma has no clue: for the frequency build
+ *                        (`build-frequency.mjs --morphology`), not for the zip
  *   --write-zip          replace the `morpho-map.txt` entry inside the locale zip
  *                        (backup at `<zip>.bak`); added when the entry is absent
  *   --min-length <n>     shortest form kept (default 2 — one-letter words are
@@ -68,6 +70,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import AdmZip from "adm-zip";
 import { buildSpellings, fold } from "./build-definitions.mjs";
+import { decodeFreq } from "./build-frequency.mjs";
 
 /** The canonical category a UPOS tag maps to; anything else is not agreed. */
 export const UPOS_CATEGORIE = {
@@ -241,8 +244,9 @@ export function morphoOfEagles(tag) {
   if (nonFinite) {
     return {
       categorie: "Verbe",
-      genre: EAGLES_GENDER[t[2] === "P" ? t[3] : ""] ?? "",
-      nombre: EAGLES_NUMBER[t[2] === "P" ? t[4] : ""] ?? "",
+      // `VMP00SF`: a participle states number then gender, after two empty slots.
+      genre: EAGLES_GENDER[t[2] === "P" ? t[6] : ""] ?? "",
+      nombre: EAGLES_NUMBER[t[2] === "P" ? t[5] : ""] ?? "",
       mode: nonFinite,
       temps: nonFinite === "participle" ? "past" : "",
       personne: "",
@@ -286,6 +290,31 @@ export function morphoOfPenn(tag) {
   };
 }
 
+/** Verbs FreeLing's English dictionary leaves out, as `form TAG` pairs. */
+const PENN_MISSING_VERBS = {
+  be: "be VB am VBP are VBP is VBZ was VBD were VBD been VBN being VBG",
+  do: "do VB do VBP does VBZ did VBD done VBN doing VBG",
+  go: "go VB go VBP goes VBZ went VBD gone VBN going VBG",
+  have: "have VB have VBP has VBZ had VBD had VBN having VBG",
+  need: "need VB need VBP needs VBZ needed VBD needed VBN needing VBG",
+};
+
+/**
+ * Regular verbs FreeLing gives an unchanged past it took from a homograph (*I
+ * wound the clock* is WIND, not WOUND).
+ */
+const PENN_REGULAR_PAST = new Set(["found", "ground", "saw", "skid", "smelt", "weed", "wound"]);
+
+/** FreeLing's English entries, completed and without its wrong pasts. */
+export function fixPenn(entries) {
+  const wrong = ({ form, lemma, morpho }) =>
+    form === lemma && PENN_REGULAR_PAST.has(lemma) && morpho.categorie === "Verbe" && morpho.temps === "past";
+  const missing = Object.entries(PENN_MISSING_VERBS).flatMap(([lemma, forms]) =>
+    [...forms.matchAll(/(\S+) (\S+)/g)].map(([, form, tag]) => ({ form, lemma, morpho: morphoOfPenn(tag) }))
+  );
+  return [...entries.filter((entry) => !wrong(entry)), ...missing];
+}
+
 /**
  * Read a directory of FreeLing `entries` files into `{ form, lemma, morpho }`.
  *
@@ -306,7 +335,7 @@ export function readFreeLing(dir, tagset) {
       entries.push({ form: cols[0], lemma: cols[1], morpho });
     }
   }
-  return entries;
+  return tagset === "penn" ? fixPenn(entries) : entries;
 }
 
 // ── the map ────────────────────────────────────────────────────────────────
@@ -321,38 +350,48 @@ export function conlluRows(tokens) {
   return rows;
 }
 
+const MORPHO_FIELDS = ["categorie", "genre", "nombre", "mode", "temps", "personne"];
+
 /** How much a morphology actually says (`genre`, `nombre`, `mode`… filled in). */
 function weight(morpho) {
-  return ["categorie", "genre", "nombre", "mode", "temps", "personne"].reduce(
-    (n, field) => n + (morpho[field] ? 1 : 0),
-    0
-  );
+  return MORPHO_FIELDS.reduce((n, field) => n + (morpho[field] ? 1 : 0), 0);
+}
+
+/** Does `rich` say everything `poor` says (so `poor` adds nothing)? */
+function covers(rich, poor) {
+  return MORPHO_FIELDS.every((field) => !poor[field] || poor[field] === rich[field]);
 }
 
 /**
  * Build the map rows: one line per `(form, lemma, reading)`.
  *
- * A *reading* is the category — `houses → house` is both a noun plural and a
- * verb form, and collapsing them would decide the note the pane shows by a
- * tiebreak instead of by what the word is. Both lines are kept; the noun sorts
- * first (alphabetically, `Nom commun` before `Verbe`), and the resolver takes
- * the first reading of a lemma, so an English plural reads "plural of HOUSE"
- * rather than "3rd person singular present tense of HOUSE".
+ * A pair has as many readings as the language gives it, and the check step needs
+ * them all — it stays quiet as soon as one agrees, so a missing one is a false
+ * alarm:
  *
- * Within one reading several sources can attest the same pair — FreeLing knows
- * the features, a Wiktionary `form_of` link knows only the lemma — so the
- * **richest morphology wins**, and a lemma-only link is dropped when a
- * structured reading of the same pair exists.
+ * - another category: `houses → house` is a noun plural and a verb form;
+ * - another person or mood: `cantaba` is the 1st *and* the 3rd person;
+ * - another spelling of the same fold: `canto` and `cantó` are both the grid
+ *   answer `CANTO`.
+ *
+ * Categories sort alphabetically (`Nom commun` before `Verbe`) and the resolver
+ * notes the first reading of a lemma, so an English plural reads "plural of
+ * HOUSE". Within a category the richest reading comes first, then source order.
+ *
+ * Several sources can attest the same reading — FreeLing knows the features, a
+ * Wiktionary `form_of` link knows only the lemma — so a reading that says
+ * nothing more than a richer one is dropped.
  *
  * @param entries `{ form, lemma, morpho }` from {@link readFreeLing},
  *   {@link conlluRows} or {@link readKaikkiForms}
  * @param dictionary the folded dictionary keys (`dico.txt`)
- * @param spellings folded key → the dictionary's faithful spellings, so the map
- *   shows the spelling the app shows (`ABANDONÓ`, not the source's case)
+ * @param spellings folded key → the dictionary's faithful spellings. They spell
+ *   the lemma and the lemma-only links; a structured form keeps its source's
+ *   accents, which are what tells its readings apart (`CANTO` / `CANTÓ`)
  * @param minLength shortest folded form to keep
  */
 export function buildMorphoMap(entries, dictionary, spellings, minLength = 2) {
-  /** pair → category → the richest row for that reading. */
+  /** pair → category → its readings, none covered by another. */
   const pairs = new Map();
   for (const entry of entries) {
     const formKey = fold(entry.form);
@@ -366,22 +405,25 @@ export function buildMorphoMap(entries, dictionary, spellings, minLength = 2) {
       pairs.set(id, readings);
     }
     const categorie = entry.morpho.categorie;
-    const known = readings.get(categorie);
-    if (known && weight(known) >= weight(entry.morpho)) continue;
-    // The dictionary's own spelling wins (it is the one the pane renders), then
-    // the source's.
-    const form = spellings.get(formKey)?.[0] ?? entry.form.toUpperCase();
+    const known = readings.get(categorie) ?? [];
+    const dictionarySpelling = spellings.get(formKey)?.[0];
+    const form = (categorie ? entry.form.toUpperCase() : dictionarySpelling) ?? entry.form.toUpperCase();
+    if (known.some((row) => row.form === form && covers(row, entry.morpho))) continue;
     const lemma = spellings.get(lemmaKey)?.[0] ?? entry.lemma.toUpperCase();
-    readings.set(categorie, { formKey, lemmaKey, form, lemma, ...entry.morpho });
+    readings.set(categorie, [
+      ...known.filter((row) => row.form !== form || !covers(entry.morpho, row)),
+      { formKey, lemmaKey, form, lemma, ...entry.morpho },
+    ]);
   }
 
   const rows = [];
   for (const readings of pairs.values()) {
+    for (const list of readings.values()) list.sort((a, b) => weight(b) - weight(a));
     // A morphology-less link is a fallback for the pair, not a reading of its
     // own: keep it only when nothing structured was found.
-    const structured = [...readings.values()].filter((row) => row.categorie);
-    if (structured.length) rows.push(...structured);
-    else rows.push(...readings.values());
+    const all = [...readings.values()].flat();
+    const structured = all.filter((row) => row.categorie);
+    rows.push(...(structured.length ? structured : all));
   }
   return rows.sort((a, b) =>
     a.formKey === b.formKey
@@ -390,6 +432,16 @@ export function buildMorphoMap(entries, dictionary, spellings, minLength = 2) {
         : a.lemmaKey.localeCompare(b.lemmaKey)
       : a.formKey.localeCompare(b.formKey)
   );
+}
+
+/** The rows by descending knowability grade of their form; ties keep their order. */
+export function commonestFirst(rows, words, grades) {
+  const grade = new Map();
+  words.forEach((word, i) => {
+    const key = fold(word);
+    grade.set(key, Math.max(grade.get(key) ?? 0, grades[i] ?? 0));
+  });
+  return [...rows].sort((a, b) => (grade.get(b.formKey) ?? 0) - (grade.get(a.formKey) ?? 0));
 }
 
 /**
@@ -535,20 +587,31 @@ function main() {
       for (const row of forms) entries.push(row);
     }
 
-    const rows = buildMorphoMap(entries, dictionary, spellings, minLength);
+    let rows = buildMorphoMap(entries, dictionary, spellings, minLength);
+    // English has rival spellings of one form (`LEARNED` / `LEARNT`, `DOVE` /
+    // `DIVED`): the runtime writes the first it reads, so the commonest leads.
+    const freqEntry = zip.getEntry("freq.bin");
+    if (tagset === "penn" && freqEntry) rows = commonestFirst(rows, rawWords, decodeFreq(zip.readFile(freqEntry)));
 
     // Same rule as the French map: only keep a form whose lemma has clues, since
-    // a lemma with no clue list has nothing to reuse. A locale whose
+    // a lemma with no clue list has nothing to reuse — or is used in one. A locale whose
     // `definitions.txt` is empty keeps everything — the map is then the only
     // asset there is, and it is what the resolver will use once clues exist.
     const defined = new Set();
+    /** Every word the clues are written with. */
+    const clueWords = new Set();
     for (const line of (defsEntry ? zip.readAsText(defsEntry) : "").split("\n")) {
       const comma = line.indexOf(",");
       if (comma < 0) continue;
       const key = fold(line.slice(0, comma));
       if (key) defined.add(key);
+      for (const word of line.slice(comma + 1).match(/\p{L}+/gu) ?? []) clueWords.add(fold(word));
     }
-    const pruned = defined.size > 0 ? rows.filter((r) => defined.has(r.lemmaKey)) : rows;
+    // A clue is re-inflected through its own words, so their lemmas stay too,
+    // clue or not (`RESARCIR UN DAÑO` needs the paradigm of RESARCIR).
+    const kept = new Set(defined);
+    for (const row of rows) if (row.categorie && clueWords.has(row.formKey)) kept.add(row.lemmaKey);
+    const pruned = defined.size > 0 && !args.includes("--all-lemmas") ? rows.filter((r) => kept.has(r.lemmaKey)) : rows;
     const mapText = pruned.map(formatMapLine).join("\n") + "\n";
 
     const lemmas = new Set(pruned.map((r) => r.lemmaKey));
@@ -563,7 +626,7 @@ function main() {
         `sources:           ${sources.join("; ")}\n` +
         `dictionary forms:  ${dictionary.size}\n` +
         `defined forms:     ${defined.size}\n` +
-        `map lines:         ${pruned.length} (${rows.length - pruned.length} dropped: lemma without clues)\n` +
+        `map lines:         ${pruned.length} (${rows.length - pruned.length} dropped: lemma without clues, nor used in one)\n` +
         `lemmas:            ${lemmas.size}\n` +
         `forms covered:     ${covered.size} (${pct(covered.size)} of the dictionary)\n` +
         `forms resolvable:  ${resolvable} (${pct(resolvable)}: own clue or a defined lemma)\n` +

@@ -25,7 +25,7 @@ import type { Board, ThemePlacement } from "../src/theme-pack";
 import { gridQuality } from "../src/grid-quality";
 import type { GridQuality } from "../src/grid-quality";
 import type { GridCell } from "../src/ac3-solver";
-import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
+import { mulberry32, loadWords, loadVectors, themeWords, relatedBy } from "./bench-data";
 
 const env = (k: string, d: string) => process.env[k] || d;
 const sizes = env("SIZES", "13x20").split(",").map((s) => s.split(/[x×]/).map(Number) as [number, number]);
@@ -40,6 +40,8 @@ const words = loadWords("fr-fr");
 const dict = new DictionaryIndex(words);
 const dictSet = new Set(words);
 const vectors = loadVectors("fr-fr");
+// The client lets a theme word go in as another form only above this similarity.
+const related = relatedBy(vectors);
 const pc = new PatternCounter(dict);
 
 const TAGS = ["parallel", "closure", "cross-end", "edge", "theme", "none"] as const;
@@ -129,7 +131,7 @@ for (const [cols, rows] of sizes) {
   for (const theme of themes) {
     const pool = themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, Math.min(32, Math.max(12, Math.round((rows * cols) / 8))));
     for (let s = 0; s < seeds; s++) {
-      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, shape, pack, anchors: anchorsOpt });
+      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, related, shape, pack, anchors: anchorsOpt });
       if (!res.cells) continue;
       n++;
       themeN += res.placed.length;

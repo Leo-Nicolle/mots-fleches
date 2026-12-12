@@ -18,7 +18,7 @@ import { DictionaryIndex } from "../src/dictionary-index";
 import { AC3Solver } from "../src/ac3-solver";
 import { Constructor } from "../src/constructor";
 import { buildRuns } from "../src/slots";
-import { loadZipWords } from "./profile";
+import { loadZipWords } from "./dictionary";
 import type { GridCell } from "../src/ac3-solver";
 import type { RawSlot } from "../src/filler";
 

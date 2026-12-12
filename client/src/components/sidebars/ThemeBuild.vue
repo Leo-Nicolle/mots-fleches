@@ -55,15 +55,15 @@
           </span>
         </div>
         <div class="tb-bands">
-          <div v-for="(b, i) in bands" :key="b.key" :class="['tb-band', counts[i] < MIN_PER_BAND && 'is-short']">
+          <div v-for="(b, i) in bands" :key="b.key" :class="['tb-band', counts[i] < minimums[i] && 'is-short']">
             <span class="tb-band-label">{{ bandLabel(i) }}</span>
             <span class="tb-band-count">
               <b class="mf-mono">{{ counts[i] }}</b>
-              <span> {{ $t("theme.pick.minimum", { n: MIN_PER_BAND }) }}</span>
+              <span> {{ $t("theme.pick.minimum", { n: minimums[i] }) }}</span>
             </span>
           </div>
         </div>
-        <p class="tb-note">{{ $t("theme.pick.selectionNote", { n: MIN_PER_BAND }) }}</p>
+        <p class="tb-note">{{ $t("theme.pick.selectionNote") }}</p>
       </section>
 
       <section class="tb-near" :aria-label="$t('theme.pick.near')">
@@ -192,8 +192,8 @@ import type { Grid } from "grid";
 import { workerController } from "../../worker";
 import { postEvent } from "../../js/telemetry";
 import { displayWord } from "../../js/wordDisplay";
+import { history } from "../../js/history";
 import {
-  MIN_PER_BAND,
   clearPreview,
   commitWord,
   normalizePick,
@@ -201,10 +201,9 @@ import {
   picksPerBand,
   themeQuery,
   useFillSession,
-  vocabularyQuery,
   type FillMode,
 } from "../../js/fillSession";
-import { bandIndex, lengthBands, maxThemeLength } from "../../worker/utils/length-bands";
+import { bandIndex, bandMinimums, lengthBands, maxThemeLength } from "../../worker/utils/length-bands";
 import type { ConstructThemeResult, VocabularyWord } from "../../worker/utils/theme-construct";
 
 const props = defineProps<{
@@ -224,7 +223,8 @@ const bands = computed(() => lengthBands(props.grid.rows, props.grid.cols));
 const maxLen = computed(() => maxThemeLength(props.grid.rows, props.grid.cols));
 const ordered = computed(() => orderedPicks(s.picks, bands.value));
 const counts = computed(() => picksPerBand(s.picks, bands.value));
-const ready = computed(() => counts.value.every((n) => n >= MIN_PER_BAND));
+const minimums = computed(() => bandMinimums(bands.value, props.grid.rows, props.grid.cols));
+const ready = computed(() => counts.value.every((n, i) => n >= minimums.value[i]));
 const gridHasLetters = computed(() => props.grid.cells.some((row) => row.some((c) => !c.definition && c.text)));
 
 function bandRange(i: number) {
@@ -236,7 +236,7 @@ function bandLabel(i: number) {
 }
 const missing = computed(() => {
   const parts = bands.value
-    .map((b, i) => ({ key: b.key, n: MIN_PER_BAND - counts.value[i], range: bandRange(i) }))
+    .map((b, i) => ({ key: b.key, n: minimums.value[i] - counts.value[i], range: bandRange(i) }))
     .filter((m) => m.n > 0)
     .map((m) => t(`theme.pick.missing.${m.key}`, { n: m.n, range: m.range }, m.n));
   return parts.length ? t("theme.pick.missingLead", { parts: parts.join(", ") }) : "";
@@ -296,18 +296,18 @@ let vocabTimer: ReturnType<typeof setTimeout> | undefined;
 function requestVocabulary() {
   clearTimeout(vocabTimer);
   vocabTimer = setTimeout(() => {
-    const q = vocabularyQuery(s);
-    if (!q.trim()) {
+    if (!s.seeds.length && !s.picks.length) {
       vocabulary.value = [];
       vocabLoading.value = false;
       return;
     }
-    if (q === askedQuery && vocabulary.value.length) return;
-    askedQuery = q;
+    const asked = JSON.stringify([s.seeds, s.picks]);
+    if (asked === askedQuery && vocabulary.value.length) return;
+    askedQuery = asked;
     pendingPicks = s.picks.filter((w) => !askedPicks.includes(w));
     askedPicks = [...s.picks];
     vocabLoading.value = true;
-    workerController.themeVocabulary(q, props.grid.rows, props.grid.cols, 40, 40);
+    workerController.themeVocabulary(s.seeds, s.picks, props.grid.rows, props.grid.cols, 40, 40);
   }, 250);
 }
 
@@ -438,10 +438,11 @@ function onConstructResult(result: ConstructThemeResult) {
       cell.spaceV = false;
     })
   );
-  s.log = [];
+  s.themeWords = [];
   for (const p of result.themeWords) commitWord(s, props.grid, p.word, { x: p.x, y: p.y }, p.direction, true);
   // Only the theme letters are written; the solver's completion is kept for Auto.
   s.buildEdits = props.edits + 1;
+  history.label("theme-build");
   emit("place");
 }
 

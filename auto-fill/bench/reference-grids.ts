@@ -13,7 +13,7 @@ import { gridLayout } from "../src/grid-layout";
 import type { GridLayout } from "../src/grid-layout";
 import type { GridQuality } from "../src/grid-quality";
 import type { GridCell } from "../src/ac3-solver";
-import { mulberry32, loadWords, loadVectors, themeWords } from "./bench-data";
+import { mulberry32, loadWords, loadVectors, themeWords, relatedBy } from "./bench-data";
 
 const file = process.env.GRIDS ?? new URL("../../grids-sample.md", import.meta.url).pathname;
 const text = readFileSync(file, "utf8");
@@ -110,6 +110,7 @@ const keys: [keyof GridQuality, string, number][] = [
   ["cornerAcross", "BR→", 1],
   ["cornerDown", "BR↓", 1],
   ["touchingShare", "touch%", 100],
+  ["diagonalShare", "diag%", 100],
 ];
 const row = (label: string, qs: GridQuality[], extra = "") =>
   console.log(
@@ -170,6 +171,8 @@ const words = loadWords("fr-fr");
 const dict = new DictionaryIndex(words);
 const dictSet = new Set(words);
 const vectors = loadVectors("fr-fr");
+// The client lets a theme word go in as another form only above this similarity.
+const related = relatedBy(vectors);
 const themes = (process.env.THEMES ?? "animaux,cuisine,mer,musique,sport,jardin").split(",");
 const seeds = Number(process.env.SEEDS ?? "2");
 const sizesOnly = process.env.SIZES?.split(",");
@@ -187,9 +190,16 @@ for (const size of bySize.keys()) {
   const built: GridCell[][][] = [];
   for (const theme of themes) {
     // BLANK=1: no theme words, the shaper alone (magazine grids have no theme).
-    const pool = process.env.BLANK ? [] : themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, Math.min(32, Math.max(12, Math.round((rows * cols) / 8))));
+    // LONG_FIRST=n: the n longest words first, the rest by relevance — the
+    // client packs the user's picks longest band first (~2 long ones).
+    const sortPool = (ws: string[]) => {
+      const n = Number(process.env.LONG_FIRST ?? 0);
+      const long = [...ws].sort((a, b) => b.length - a.length).slice(0, n);
+      return [...long, ...ws.filter((w) => !long.includes(w))];
+    };
+    const pool = process.env.BLANK ? [] : sortPool(themeWords(vectors, theme, dictSet, Math.max(rows, cols) - 1, Math.min(32, Math.max(12, Math.round((rows * cols) / 8)))));
     for (let s = 0; s < seeds; s++) {
-      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, shape: { ...(maxLen ? { maxLen } : {}), ...(process.env.SHAPE ? JSON.parse(process.env.SHAPE, (_, v) => (v === "Infinity" ? Infinity : v)) : {}) }, pack: process.env.PACK ? JSON.parse(process.env.PACK, (_, v) => (v === "Infinity" ? Infinity : v)) : undefined, scoreWeights: process.env.SCORE ? JSON.parse(process.env.SCORE) : undefined, relaxWeights: process.env.RELAX ? JSON.parse(process.env.RELAX) : undefined, anchors: process.env.ANCHORS ? JSON.parse(process.env.ANCHORS) : undefined, cleanupMs: process.env.CLEANUP_MS ? Number(process.env.CLEANUP_MS) : undefined });
+      const res = themeConstruct(dict, rows, cols, pool, { rng: mulberry32(31 * s + 7), qualityMs: 1000, related, shape: { ...(maxLen ? { maxLen } : {}), ...(process.env.SHAPE ? JSON.parse(process.env.SHAPE, (_, v) => (v === "Infinity" ? Infinity : v)) : {}) }, pack: process.env.PACK ? JSON.parse(process.env.PACK, (_, v) => (v === "Infinity" ? Infinity : v)) : undefined, scoreWeights: process.env.SCORE ? JSON.parse(process.env.SCORE) : undefined, relaxWeights: process.env.RELAX ? JSON.parse(process.env.RELAX) : undefined, anchors: process.env.ANCHORS ? JSON.parse(process.env.ANCHORS) : undefined, cleanupMs: process.env.CLEANUP_MS ? Number(process.env.CLEANUP_MS) : undefined });
       packMs += res.stats.packMs;
       totalMs += res.stats.ms;
       cleaned += res.stats.cleaned ?? 0;

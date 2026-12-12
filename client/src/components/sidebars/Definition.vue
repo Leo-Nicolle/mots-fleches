@@ -27,6 +27,7 @@ import throttle from "lodash.throttle";
 import { Cell, Grid, Direction, GridStyle, Vec } from "grid";
 import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
 import { setParagraph } from "../../js/definitionText";
+import { history } from "../../js/history";
 const props = defineProps<{
   grid: Grid;
   focus: Cell;
@@ -142,9 +143,13 @@ function onSetDefinition(event: MouseEvent, text: string) {
     ? `${current}${current.length ? '\n' : ''}${text}`
     : setParagraph(current, props.paragraph, text);
   props.grid.setText(cell, layoutDefinitionText(combined, props.style));
+  // the suggestion and its later re-layout are one step
+  const mergeKey = `suggestion:${cell.x},${cell.y}:${Date.now()}`;
+  history.label("apply-suggestion", { mergeKey });
   emit("update");
   relayoutWhenFontReady(cell, props.style, (t) => {
     props.grid.setText(cell, t);
+    history.label("apply-suggestion", { mergeKey });
     emit("update");
   });
 }

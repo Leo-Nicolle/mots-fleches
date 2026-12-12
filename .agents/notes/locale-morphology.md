@@ -38,8 +38,8 @@ Two producers write that format:
 | locale | producer | source | file in the zip | lines |
 |---|---|---|---|---|
 | fr-fr | `scripts/build-definitions.mjs --morphalou` | Morphalou 3.1 (695 k inflected forms) | `morphalou-map.txt` | 445 739 |
-| es-es | `scripts/build-morphology.mjs` | **FreeLing** Spanish dictionary (667 k lines) + Wikcionario `form_of` (897 k links) | `morpho-map.txt` | 262 351 |
-| en-en | `scripts/build-morphology.mjs` | FreeLing English (`--tagset penn`) | `morpho-map.txt` | 57 153 |
+| es-es | `scripts/build-morphology.mjs` | **FreeLing** Spanish dictionary (667 k lines) + Wikcionario `form_of` (897 k links) | `morpho-map.txt` | 439 935 |
+| en-en | `scripts/build-morphology.mjs` | FreeLing English (`--tagset penn`) | `morpho-map.txt` | 75 280 |
 
 The runtime reads `morpho-map.txt` first, then `morphalou-map.txt`
 (`ClientWorker._fetchLocale`), and a locale with neither simply gets no lemma
@@ -69,9 +69,26 @@ node scripts/build-morphology.mjs --locale en-en --treebank nlu/data --write-zip
 ```
 
 Like the French build, the map is pruned to lemmas that have **clues** — a lemma
-with no clue list has nothing to reuse. A locale whose `definitions.txt` is
+with no clue list has nothing to reuse — plus the lemmas of the words clues use. A locale whose `definitions.txt` is
 empty therefore keeps every line (see the coverage table below) and the script
 says so.
+
+## One line per reading
+
+A `(form, lemma)` pair gets a line per category, person, mood **and spelling**:
+`cantaba` is the 1st and the 3rd person, and the grid answer `CANTO` is *canto*
+and *cantó*. Until 2026-12-12 only the richest line per category was kept, and
+participles lost their gender and number (`VMP00SF` was read at the wrong
+positions). Suggestions hid it; the agreement check did not, since it clears a
+clue as soon as one reading agrees: 3.3 % of *correct* Spanish verb clues were
+flagged, 0 % with every reading.
+
+`FORM` keeps the source's accents (`CANTÓ`, `HARÁN`) even where `dico.txt` spells
+the word bare: that is what tells the readings apart.
+
+The map is pruned to the lemmas that have clues **or are used in one**: to turn
+`RESARCIR UN DAÑO` into `RESARCIERON UN DAÑO` the runtime needs the paradigm of
+RESARCIR, whether or not RESARCIR has a clue.
 
 ## Measured coverage
 
@@ -107,10 +124,12 @@ Phase B wired the machinery, and the source hunt plus `scripts/build-clues.mjs`
 clue lines and resolves 51.2 % of its forms**, en-en still has no clue data —
 only its licence question is open.
 
-That is also why English is scoped down (`en-en` has `inflect: false`): there is
-no clue text to re-inflect, so the only thing worth doing is the lemma fallback
-plus its note (`"plural of CAT"`), which the map alone supports. `a`/`an` is
-phonetic rather than grammatical anyway, and `the`/`this`/`that` hardly agree.
+### English specifics
+
+FreeLing's English dictionary lacks BE, DO, GO, HAVE and NEED as verbs, and gives a
+few regular verbs an unchanged past it took from a homograph (*wound*): `fixPenn` in
+the builder repairs both. Rival spellings (`LEARNED` / `LEARNT`) are written
+commonest first, by `freq.bin`, because the runtime uses the first it reads.
 
 ## What the sources do *not* give
 

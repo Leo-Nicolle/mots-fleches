@@ -177,7 +177,7 @@ re-inflected: the user wrote them for a form.
 The editor's check step (Vérifier) lists the clues typed on the grid whose head
 word is not inflected like the answer — `FÉLIN` for LIONS, `OUBLIE` for
 OMIRENT — as an **advisory** warning with the form to write. It never counts as
-a blocking point and never blocks the export. Shipped for French only.
+a blocking point and never blocks the export. Shipped for French and Spanish.
 
 `WordsSearch.checkAgreement(pairs)` (`definition-search.ts`) takes
 `{ word, clue }` pairs (the answer as the grid holds it, the typed clue) and
@@ -226,17 +226,48 @@ a context-free tagger mis-tag and a few participle homographs.
 
 **What it deliberately does not judge** (the data does not carry it):
 
-- a *Nom commun*'s **gender** — Morphalou leaves most of them empty, so `CHATTE`
+- a French *Nom commun*'s **gender** — Morphalou leaves most of them empty, so `CHATTE`
   and `CHAT` agree as far as the check knows. Adjective genders *are* compared
   (`VÉGÉTAL` for `VÉGÉTALES` is flagged), and so is a noun's **number**.
 - a clue whose head is **another family** than the answer's (a verb headed by a
   noun): there is nothing to compare, so there is no verdict.
 - a clue whose head the morphology map does not know at all.
 
-Scope per locale (`LocaleProfile.checkAgreement`): `fr-fr` on; `es-es` off (a
-Spanish "clue" in the shipped data is a Wikcionario gloss, so agreement would
-fire on the gloss's own syntax) and `en-en` off (English is not re-inflected at
-all).
+Scope per locale (`LocaleProfile.checkAgreement`): on in all three.
+
+### Spanish
+
+Same check, with what the language needs in its `LocaleProfile`:
+
+- `headStops`: no head is looked for past a preposition or a relative (`QUE NO ES
+  NUEVO`), nor in a gloss *about* the word (`DICHO DE…`, `APELLIDO`).
+- `reflexive`: `CUBRIRSE` is judged as CUBRIR and rewritten with its pronoun
+  (`ME CUBRO`). No rewrite is offered when the clue already has another person's
+  pronoun (`SE CUBRE`) or when it would be attached (`CÚBRETE`).
+- `coordinators`, `negations`: every infinitive a suggested clue lists is
+  conjugated, not just the first (`MURMURARÍA O DIRÍA MAL`, `NO SABE`).
+- a written accent picks the reading (`HABLÓ` is only the past).
+
+FreeLing states noun genders, so a noun's gender is compared when **both** nouns
+have a masculine and a feminine (FELINO for GATA). Otherwise a noun keeps its own
+(EDIFICIO is fine for CASA), and the words around it agree with *it*: `UNOS
+EDIFICIOS ALTOS` for CASAS. Both rules are generic, French just has few genders.
+
+**Measured** on the shipped `es-es` data (2026-12-12), with synonym pairs read off
+the one-word glosses and inflected from the raw FreeLing tags:
+
+| | correct clues flagged | wrong clues flagged | rewrites that are right |
+|---|---|---|---|
+| verbs | 0 % | 76 % | 99 % |
+| nouns | 0.1 % | 92 % | 98 % |
+| adjectives | 0 % | 94 % | 99 % |
+
+What is missed is mostly a homograph that agrees. 0.33 % of the glosses shipped
+for a word are flagged, and 1.1 % of the suggestions the app itself re-inflects
+(18.7 % before).
+
+Known limit: a participle answer inflects a transitive gloss as it is, object
+included (`REVUELTAS UNA COSA` for ENMARAÑADAS).
 
 The wiring is the definition worker (`checkagreement` → `checkagreement-result`,
 after the POS model has loaded, like a lookup), `workerController.checkAgreement`
@@ -280,6 +311,31 @@ Clicking a suggested definition now **replaces** the field's clue
 it used to append on a new line, which left two definitions in a single
 paragraph — one arrow's worth of text for two words, and only the first one read
 as the clue.
+
+### English
+
+`grammar: "english"` sends both halves to `client/src/worker/utils/english-clue.ts`:
+English needs other rules, not other tables.
+
+- **Suggestions**: the last noun of the phrase goes to the plural and the article
+  goes (`A SMALL FELINE` → `SMALL FELINES`, `PERSON WHO LIES` → `PEOPLE WHO LIE`);
+  a verb phrase takes the answer's form (`GO ON FOOT` → `WENT ON FOOT`). A form
+  that is a noun and a verb (`WALKS`) gives one block per reading, each with the
+  clues that suit it. A clue no reading suits comes last, as written.
+- **Check**: crossword clues change the part of speech all the time (`WANTON` for
+  ABANDONED, `THEFT` for STEALING), so only two cases are reported: a verb in the
+  wrong form, and a countable noun in the wrong number (`PLACES` for VILLAGE too,
+  unless the answer is uncountable or in `GROUPS`, or the clue in `FITS_SINGULAR`). `FITS_PLURAL` lists the
+  singulars that suit a plural (`TEAM`, `PAIR`, `FRUIT`): the heads five or more
+  published clues use that way. The rewrite can span several words.
+- **Measured** (2026-12-12) on the 239 259 published clues whose answer the map
+  knows: 1.05 % flagged. The list was built from those clues; built from one half,
+  it left 4–5 % of the multi-word clues of plural answers flagged in the other
+  (8–10 % without it). A lemma's clue typed for an inflected form is
+  flagged 49 % of the time on verbs, 51 % on nouns; the rest is mostly clues whose
+  part of speech differs. Of the app's own agreed suggestions, 0.1 % are flagged.
+- **Limits**: no comparatives (`BIGGER`; FreeLing has none), and a verb-noun
+  homograph can fool the tagger (`COIN FACTORY` → `COINS FACTORY`).
 
 ## What phase A does *not* fix: paraphrase floods and piles
 

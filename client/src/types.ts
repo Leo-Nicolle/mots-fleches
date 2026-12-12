@@ -58,7 +58,12 @@ export type Handle = {
   index: number;
   dirs: ArrowDir[];
 };
-export type Ordering = 'best' | 'alpha' | 'inverse-alpha' | 'random';
+/**
+ * How the suggestion list is ordered. `frequent` is "most likely known first"
+ * (the worker's knowability order, see `worker/utils/frequency.ts`); `best` is
+ * the solver's own freedom ranking, which only the "accurate" method has.
+ */
+export type Ordering = 'best' | 'frequent' | 'alpha' | 'inverse-alpha' | 'random';
 export type Method = 'simple' | 'accurate';
 export type Mode = "normal" | "check" | "heatmap" | "theme";
 /** The five steps of the grid editor, in order. */

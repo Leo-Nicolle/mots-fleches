@@ -50,7 +50,18 @@ node scripts/generate-clues.mjs --style corpus --redo --limit 5000 --write-zip
 ```
 
 - `--style flat` (one definition), `playful` (definition + pun, temperature 1.0),
-  **`corpus`** (the learned profile — the default choice for new work).
+  **`corpus`** (the learned profile — the default choice where the shipped clues
+  *are* crossword clues, i.e. fr-fr).
+- **Ordering**: `--freq auto` uses `./cc.fr.300.vec.gz` for French and falls back
+  to the zip's own `freq.bin` knowability grades (`--freq zip`) for every other
+  locale. Without that, `--limit` samples alphabetical order — for es-es that is
+  `AA`, `AAA`, `AAL`… and the words a player meets never get asked.
+- **Scope filters** (both on by default): keys that are not words (`FOR30`,
+  `SORRY2004`, `J3`, `KSS!`, the `_` fragments — `dico.txt` artifacts the
+  knowability asset may grade *high*) are never generated, and neither are the
+  words the app never places (`client/src/worker/utils/offensive-words.ts`,
+  reused as-is). `--include-offensive` restores them. Both counts are printed
+  and reported.
 - `--redo` re-asks words **this generator wrote** and *replaces* their lines; the
   merge is append-only otherwise, so a style change without `--redo` is a no-op.
   Repeating `--limit N` walks the frequency-ordered head in chunks; `--force`

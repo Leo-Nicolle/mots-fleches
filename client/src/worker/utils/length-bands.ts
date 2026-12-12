@@ -37,13 +37,21 @@ export function bandIndex(bands: LengthBand[], word: string): number {
   return bands.findIndex((b) => word.length >= b.min && word.length <= b.max);
 }
 
+/** Fewest picks per band before a grid can be built. */
+export const MIN_PER_BAND = 2;
+
+/** Long picks asked for on grids of at least {@link BIG_GRID_CELLS} cells. */
+export const LONG_PICKS_BIG = 4;
+export const BIG_GRID_CELLS = 200;
+
 /**
- * How many picks to suggest per band for a grid holding about `capacity` theme
- * words: two long ones (a row and a column can each take one), ~40 % medium,
- * the rest short.
+ * Fewest picks per band (same order as `bands`). Long picks are packed first,
+ * so each one adds ~0.5 words of 10+ letters to a 13×20 grid for ~0.3 theme
+ * words, at no cost in grid quality: 4 of them reach the long words of
+ * published grids. On smaller grids the gain is marginal, so 2 there
+ * (`auto-fill/bench/GRID-QUALITY.md`, "How many long words").
  */
-export function bandQuotas(capacity: number): Record<LengthBandKey, number> {
-  const long = 2;
-  const medium = Math.max(2, Math.round(capacity * 0.4));
-  return { long, medium, short: Math.max(1, capacity - long - medium) };
+export function bandMinimums(bands: LengthBand[], rows: number, cols: number): number[] {
+  const longMin = rows * cols >= BIG_GRID_CELLS ? LONG_PICKS_BIG : MIN_PER_BAND;
+  return bands.map((b) => (b.key === "long" ? longMin : MIN_PER_BAND));
 }

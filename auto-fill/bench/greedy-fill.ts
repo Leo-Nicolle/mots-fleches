@@ -20,7 +20,8 @@
  *   LOCALE=fr-fr ROWS=13 COLS=13 GRIDS=100 JSON=1 npx vite-node auto-fill/bench/greedy-fill.ts
  */
 
-import { loadZipWords, makeGrid } from "./profile";
+import { makeGrid } from "./profile";
+import { loadZipWords } from "./dictionary";
 import { DictionaryIndex } from "../src/dictionary-index";
 import { AC3Solver } from "../src/ac3-solver";
 import type { GridCell } from "../src/ac3-solver";

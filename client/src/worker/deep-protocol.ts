@@ -133,6 +133,8 @@ export interface RankSolutionsRequest {
   id: number;
   type: "rank-solutions";
   solutions: UnblockSolution[];
+  /** Layout repairs have their own order (`rankRepairs`). */
+  repairs?: boolean;
 }
 
 /**
@@ -147,6 +149,18 @@ export interface ExploreRequest {
   options?: DeepRequestOptions;
 }
 
+/**
+ * `repair` → the grid's layout changed until it fills (`repairLayout`), or
+ * null. Each worker explores its own random path: same seed, same path.
+ */
+export interface RepairRequest {
+  id: number;
+  type: "repair";
+  grid: GridState;
+  seed: number;
+  timeBudgetMs: number;
+}
+
 export type DeepRequest =
   | SplitPlanRequest
   | SplitRunRequest
@@ -154,7 +168,8 @@ export type DeepRequest =
   | PlanEditsRequest
   | VerifyEditsRequest
   | RankSolutionsRequest
-  | ExploreRequest;
+  | ExploreRequest
+  | RepairRequest;
 
 /** Reply envelope: `result` on success, an error message otherwise. */
 export type DeepReply<T> =
@@ -180,6 +195,7 @@ export interface DeepReplyMap {
   "verify-edits": (UnblockSolution | null)[];
   "rank-solutions": UnblockSolution[];
   explore: UnblockSolution[];
+  repair: UnblockSolution | null;
 }
 
 /**

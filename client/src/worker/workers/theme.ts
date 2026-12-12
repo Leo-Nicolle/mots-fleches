@@ -1,4 +1,5 @@
 import { DictionaryIndex } from "auto-fill";
+import type { Knowability } from "auto-fill";
 import {
   parseVectors,
   normalizeWord,
@@ -10,8 +11,9 @@ import {
   type ThemeVectors,
 } from "../utils/theme";
 import { analyzeHand, resetHand } from "../utils/hand";
-import { themeVocabulary, constructTheme } from "../utils/theme-construct";
+import { themeVocabulary, vocabularyQuery, constructTheme } from "../utils/theme-construct";
 import { AutoDictionary, spelledWords } from "../utils/auto-dictionary";
+import { admitsWord, gradePerSpelling, KnowabilityTable, KNOWLEDGE_WEIGHT } from "../utils/frequency";
 import { Grid } from "grid";
 
 // Bump this token to force a new hashed chunk filename (evicts clients that
@@ -23,32 +25,70 @@ let vectors: ThemeVectors | null = null;
 let dict: DictionaryIndex | null = null;
 /** What the machine places by itself: no offensive words (`offensiveWords`). */
 let auto: AutoDictionary | null = null;
+/**
+ * Knowability of the words the machine places (from the zip's `freq.bin`), so a
+ * generated grid stays in the known core. When the zip has no asset
+ * `knowability` stays undefined and the solvers rank by freedom alone, exactly
+ * as before.
+ *
+ * Only the *placing* paths take it. `canPlace` answers "does a fill exist?",
+ * and a ranking bias must never move a verdict.
+ */
+let known: { knowability?: Knowability; knowabilityWeight: number } = {
+  knowabilityWeight: KNOWLEDGE_WEIGHT,
+};
 
 onmessage = function (e) {
+  if (e.data && e.data.clearVectors) {
+    vectors = null;
+    return;
+  }
   if (e.data && e.data.buffer) {
     vectors = parseVectors(e.data.buffer);
     return postMessage({ type: "loaded" });
   }
   if (e.data && e.data.words) {
+    const raw = e.data.words as string[];
+    // The zip's grades are indexed by the *raw* spelling; folding happens here.
+    // Keep them index for index with `normalized`, so the knowability table can
+    // borrow that array instead of building a second copy of 440 k words.
+    const rawGrades = gradePerSpelling(raw, e.data.frequencies ?? null);
     const seen = new Set<string>(((e.data.bannedWords as string[]) || []).map(normalizeWord));
-    const normalized = (e.data.words as string[]).map(normalizeWord).filter((w) => {
-      if (seen.has(w)) return false;
-      seen.add(w);
-      return true;
-    });
+    const normalized: string[] = [];
+    const grades = rawGrades ? new Float32Array(raw.length).fill(NaN) : null;
+    for (let i = 0; i < raw.length; i++) {
+      const word = normalizeWord(raw[i]);
+      if (seen.has(word)) continue;
+      seen.add(word);
+      if (grades && rawGrades && i < rawGrades.length) grades[normalized.length] = rawGrades[i];
+      normalized.push(word);
+    }
     dict = new DictionaryIndex(normalized);
-    auto = new AutoDictionary(normalized, ((e.data.autoBanned as string[]) || []).map(normalizeWord));
+    const knowability = KnowabilityTable.from(normalized, grades) ?? undefined;
+    auto = new AutoDictionary(normalized, ((e.data.autoBanned as string[]) || []).map(normalizeWord), {
+      // The machine never *introduces* a word no corpus has attested; the
+      // dictionary the user edits with (`dict`) keeps every word, and so does
+      // the deep tier, whose "no fill exists" must stay true of all of them.
+      allow: knowability ? (word) => admitsWord(knowability.get(word)) : undefined,
+    });
+    known = { knowability, knowabilityWeight: KNOWLEDGE_WEIGHT };
     resetHand();
     return postMessage({ type: "loaded" });
   }
   const { type, data } = e.data;
   if (type === "analyze") {
     const { grid, focus, dir } = JSON.parse(data);
-    postMessage({ type: "analyze-result", data: analyzeHand(dict, grid, focus ?? null, dir ?? null) });
+    postMessage({
+      type: "analyze-result",
+      data: analyzeHand(dict, grid, focus ?? null, dir ?? null, known),
+    });
   }
   if (type === "resolve") {
     const { theme, grid, topN } = JSON.parse(data);
-    postMessage({ type: "theme-result", data: resolveTheme(autoFor(grid), vectors, theme, grid, topN ?? 50) });
+    postMessage({
+      type: "theme-result",
+      data: resolveTheme(autoFor(grid), vectors, theme, grid, topN ?? 50, known),
+    });
   }
   if (type === "place") {
     const { grid, word, start, direction, theme, topN } = JSON.parse(data);
@@ -62,21 +102,28 @@ onmessage = function (e) {
     if (!auto) {
       return postMessage({ type: "finish-result", data: { status: "unsolved", placements: [], deadSlots: [] } });
     }
-    postMessage({ type: "finish-result", data: finishGrid(autoFor(grid)!, vectors, grid, theme ?? null, topN ?? 50) });
+    postMessage({
+      type: "finish-result",
+      data: finishGrid(autoFor(grid)!, vectors, grid, theme ?? null, topN ?? 50, known),
+    });
   }
   if (type === "next") {
     const { grid, theme, topN, skipped } = JSON.parse(data);
     postMessage({
       type: "next-result",
-      data: nextPlacement(autoFor(grid), vectors, theme ?? "", grid, topN ?? 50, skipped ?? []),
+      data: nextPlacement(autoFor(grid), vectors, theme ?? "", grid, topN ?? 50, skipped ?? [], undefined, known),
     });
   }
   if (type === "vocab") {
-    const { theme, rows, cols, n, perBand } = JSON.parse(data);
-    postMessage({ type: "vocab-result", data: themeVocabulary(autoFor(null), vectors, theme, rows, cols, n ?? 40, perBand ?? 0) });
+    const { seeds, picks, rows, cols, n, perBand } = JSON.parse(data);
+    const query = vocabularyQuery(vectors, seeds, picks);
+    postMessage({ type: "vocab-result", data: themeVocabulary(autoFor(null), vectors, query, rows, cols, n ?? 40, perBand ?? 0) });
   }
   if (type === "construct") {
-    postMessage({ type: "construct-result", data: constructTheme(autoFor(null), vectors, JSON.parse(data)) });
+    postMessage({
+      type: "construct-result",
+      data: constructTheme(autoFor(null), vectors, JSON.parse(data), known),
+    });
   }
   if (type === "deepen") {
     const { grid, theme, topN, budget } = JSON.parse(data);
@@ -99,7 +146,9 @@ onmessage = function (e) {
         topN ?? 50,
         budget ?? 5000,
         (sol) => postMessage({ type: "deepen-solution", data: sol }),
-        (prog) => postMessage({ type: "deepen-progress", data: prog })
+        (prog) => postMessage({ type: "deepen-progress", data: prog }),
+        undefined,
+        known
       ),
     });
   }

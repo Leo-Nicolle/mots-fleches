@@ -1,7 +1,8 @@
 import { Grid, Direction } from "grid";
-import { AC3Solver, DictionaryIndex } from "auto-fill";
+import { AC3Solver, DictionaryIndex, KNOWLEDGE_PIVOT } from "auto-fill";
 import type { BlockedCell, RawSlot } from "auto-fill";
 import { gridSignature } from "../../js/slots";
+import type { KnowledgeOptions } from "./theme";
 
 /**
  * AC-3 analysis of a grid for the "by hand" fill mode: letters still playable
@@ -172,7 +173,8 @@ function suggestionsFor(
   state: State,
   grid: Grid,
   focus: { x: number; y: number } | null,
-  dir: Direction | null
+  dir: Direction | null,
+  known?: KnowledgeOptions
 ): HandAnalysis["suggestions"] {
   if (!focus || !dir) return null;
   const b = grid.getBounds(focus, dir);
@@ -183,7 +185,22 @@ function suggestionsFor(
   if (!slot) return null;
   const local = state.kept.indexOf(slot.id);
   if (local < 0 || slot.blocked) return { slotId: slot.id, words: [], total: 0 };
-  const words = state.solver.suggest(local, MAX_SUGGESTIONS).map((w) => w.word);
+  // Rank by crossing support, but let a word people know outrank an equally
+  // supportive obscurity: same blend as the generating paths (see `theme.ts`).
+  const weight = known?.knowabilityWeight ?? 0;
+  const tax = (word: string): number =>
+    weight === 0
+      ? 0
+      : weight * ((known?.knowability?.get(word) ?? KNOWLEDGE_PIVOT) - KNOWLEDGE_PIVOT);
+  const forSlot = state.solver.suggest(local, MAX_SUGGESTIONS);
+  const ordered =
+    weight === 0
+      ? forSlot
+      : forSlot
+          .map((w) => ({ w, blend: w.score + tax(w.word) }))
+          .sort((a, b) => b.blend - a.blend)
+          .map((e) => e.w);
+  const words = ordered.map((w) => w.word);
   return { slotId: slot.id, words, total: Math.max(words.length, slot.domainSize) };
 }
 
@@ -191,13 +208,14 @@ export function analyzeHand(
   dict: DictionaryIndex | null,
   gridJson: string,
   focus: { x: number; y: number } | null,
-  dir: Direction | null
+  dir: Direction | null,
+  known?: KnowledgeOptions
 ): HandAnalysis | null {
   if (!dict) return null;
   const grid = Grid.unserialize(gridJson);
   const signature = gridSignature(grid);
   if (!cache || cache.signature !== signature) cache = analyze(dict, grid, signature);
-  return { ...cache.analysis, suggestions: suggestionsFor(cache, grid, focus, dir) };
+  return { ...cache.analysis, suggestions: suggestionsFor(cache, grid, focus, dir, known) };
 }
 
 /** Forget the cached solver (the dictionary changed). */

@@ -10,7 +10,9 @@ import {
   quantize,
   encodeBin,
   buildEmbeddings,
+  trimDictionary,
 } from "./build-embeddings.mjs";
+import { encodeFreq } from "./build-frequency.mjs";
 
 test("normalizeDictWord strips accents, hyphens, apostrophes and uppercases", () => {
   assert.equal(normalizeDictWord(" Éléphant "), "ELEPHANT");
@@ -79,5 +81,17 @@ test("buildEmbeddings filters to dictionary words and writes the bin", async () 
   }
   assert.deepEqual(words.sort(), ["CHAT", "ELEPHANT"]);
 
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("trimDictionary drops excluded and rare words", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "trim-"));
+  const zipPath = path.join(dir, "xx.zip");
+  const zip = new AdmZip();
+  zip.addFile("dico.txt", Buffer.from("SOL,DÁMELO,ABABOL"));
+  zip.addFile("freq.bin", encodeFreq(Uint8Array.from([160, 160, 16])));
+  zip.writeZip(zipPath);
+  const kept = trimDictionary(new Set(["SOL", "DAMELO", "ABABOL"]), zipPath, { minZipf: 1.5, exclude: ["DAMELO"] });
+  assert.deepEqual([...kept], ["SOL"]);
   rmSync(dir, { recursive: true, force: true });
 });

@@ -109,6 +109,23 @@ describe("nextPlacement (step API)", () => {
     expect(res.stuck).toBe(true);
   });
 
+  it("returns the complete fill its word check came across", () => {
+    const grid = new Grid(3, 3);
+    const words = new Set(["ABA", "ABB", "ACA", "ACC", "BAB", "BAC", "BCB", "CCB"]);
+    const dict = new DictionaryIndex([...words]);
+    const res = nextPlacement(dict, null, "", JSON.stringify(grid.serialize()), 50);
+
+    expect(res.doubtful).toBe(false);
+    const fill = res.fill!;
+    for (const p of fill) grid.setWord(p.word, p.cells[0], p.direction);
+    expect(grid.cells.flat().every((c) => c.text)).toBe(true);
+    for (const dir of ["horizontal", "vertical"] as const)
+      for (const b of grid.getWords(dir)) expect(words.has(b.cells.map((c) => c.text).join(""))).toBe(true);
+    // The word it starts from is one of those offered.
+    const start = fill.find((p) => p.slotId === res.slot!.id)!;
+    expect(res.candidates.map((c) => c.word)).toContain(start.word);
+  });
+
   it("recommends the most constrained among equal-length slots (MRV + degree)", () => {
     const grid = bridgeGrid();
     const dict = new DictionaryIndex(WORDS);

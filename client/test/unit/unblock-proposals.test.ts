@@ -70,6 +70,30 @@ describe("describeProposal", () => {
     expect(view.mentions.map(({ x, y }) => [x, y])).toEqual([[0, 0], [2, 2]]);
   });
 
+  it("counts the edits of a rearranged layout instead of naming each square", () => {
+    const view = describeProposal(
+      solution({
+        edits: [
+          { type: "set-definition", cell: { x: 0, y: 0 } },
+          { type: "set-definition", cell: { x: 2, y: 2 } },
+          { type: "clear-definition", cell: { x: 1, y: 1 } },
+        ],
+      }),
+      grid
+    );
+    expect(view.titles).toEqual([
+      { key: "fill.unblock.addCells", params: { n: 2 } },
+      { key: "fill.unblock.removeCells", params: { n: 1 } },
+    ]);
+    expect(view.mentions).toHaveLength(3);
+  });
+
+  it("does not blame the fix for one-letter words the grid already had", () => {
+    const s = solution({ shape: { ...CLEAN, oneLetterWords: 2 } });
+    expect(describeProposal(s, grid, 2).warning).toBeNull();
+    expect(describeProposal(s, grid, 1).warning?.params.n).toBe(1);
+  });
+
   it("describes a removed definition square", () => {
     const view = describeProposal(
       solution({ edits: [{ type: "clear-definition", cell: { x: 0, y: 0 } }] }),

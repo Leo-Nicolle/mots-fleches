@@ -84,6 +84,11 @@ export type LocaleProfile = {
    */
   inflect: boolean;
   /**
+   * Whose rules agree a clue. Unset: the Romance ones of `definition-search.ts`,
+   * driven by the tables below. `english`: those of `english-clue.ts`.
+   */
+  grammar?: "english";
+  /**
    * UPOS tagger kernel + model, loaded by the definition worker. Only needed
    * when the clue is re-inflected: the tagger disambiguates homonyms
    * (`vit` = VERB, `habite` = VERB) that agreement would otherwise corrupt.
@@ -93,6 +98,23 @@ export type LocaleProfile = {
   complements: ReadonlySet<string>;
   /** Clause openers: the whole clue is left alone instead of being agreed. */
   sentenceStarters: ReadonlySet<string>;
+  /**
+   * Words the check step never looks past for a clue's head word. Empty for
+   * French, where the verb of `QUI SE RAPPORTE AUX FÉLINS` is judged.
+   */
+  headStops: ReadonlySet<string>;
+  /**
+   * What joins the infinitives of a list (`CAUSAR O HACER`), next to a comma:
+   * they are all conjugated with the first one. Empty: only the first word is.
+   */
+  coordinators: ReadonlySet<string>;
+  /** What may stand before the verb a clue opens with (`NO SABER`). */
+  negations: ReadonlySet<string>;
+  /**
+   * Pronominal verbs written as one word in the infinitive (`CUBRIRSE`), and the
+   * pronoun each person takes before the verb, by `personne nombre`.
+   */
+  reflexive?: { infinitiveSuffix: string; pronouns: Readonly<Record<string, string>> };
   /** Agreeing closed-class words, keyed by {@link functionWordKey}. */
   functionWords: Readonly<Record<string, FunctionWord>>;
   /**
@@ -226,6 +248,9 @@ export const frFr: LocaleProfile = {
   inflect: true,
   tagger: { wasm: "/upos.wasm", model: "/fr-upos.bin" },
   complements: FR_COMPLEMENTS,
+  headStops: new Set(),
+  coordinators: new Set(),
+  negations: new Set(),
   sentenceStarters: FR_SENTENCE_STARTERS,
   functionWords: FR_FUNCTION_WORDS,
   describe(meta, lemmaTitle) {
@@ -248,6 +273,26 @@ const ES_COMPLEMENTS = new Set([
   "DE", "DEL", "A", "AL", "EN", "POR", "PARA", "CON", "SIN", "SOBRE", "BAJO",
   "ENTRE", "HACIA", "DESDE", "SEGÚN", "DURANTE", "CONTRA", "COMO", "QUE",
 ]);
+
+/**
+ * A preposition or a relative opens something the clue's head is not in (`QUE NO
+ * ES NUEVO`, `EN ESPAÑA`). The last ones open a gloss *about* the word (`DICHO DE
+ * UN ANIMAL`, `APELLIDO`): they do not stand for it, so they need not agree.
+ */
+const ES_HEAD_STOPS = new Set([
+  ...ES_COMPLEMENTS, "SEGUN", "QUIEN", "QUIENES", "CUYO", "CUYA", "CUYOS", "CUYAS",
+  "DONDE", "CUANDO", "DICHO", "DICHA", "DÍCESE", "DICESE",
+  "APELLIDO", "DIMINUTIVO", "HIPOCORÍSTICO",
+]);
+
+const ES_REFLEXIVES: Record<string, string> = {
+  "firstPerson singular": "ME",
+  "secondPerson singular": "TE",
+  "thirdPerson singular": "SE",
+  "firstPerson plural": "NOS",
+  "secondPerson plural": "OS",
+  "thirdPerson plural": "SE",
+};
 
 /** Subject pronouns and demonstratives that make a clue a full clause. */
 const ES_SENTENCE_STARTERS = new Set([
@@ -352,62 +397,38 @@ function describeSpanish(meta: Meta): string {
   return parts.join(" ");
 }
 
+/**
+ * The same label, with what the check step compares and the note leaves out: a
+ * verb's number, a participle's gender and number.
+ */
+function featuresSpanish(meta: Meta): string {
+  const label = describeSpanish(meta);
+  if (meta.categorie !== "Verbe") return label;
+  const genre = meta.mode === "participle" ? meta.genre : "";
+  const agreement = describeSpanish({ ...meta, categorie: "", genre });
+  return meta.mode === "participle" || meta.personne ? [label, agreement].filter(Boolean).join(" ") : label;
+}
+
 export const esEs: LocaleProfile = {
   id: "es-es",
   inflect: true,
   tagger: { wasm: "/upos.wasm", model: "/es-upos.bin" },
   complements: ES_COMPLEMENTS,
+  headStops: ES_HEAD_STOPS,
+  coordinators: new Set(["O", "U", "Y", "E", "NI"]),
+  negations: new Set(["NO"]),
+  reflexive: { infinitiveSuffix: "SE", pronouns: ES_REFLEXIVES },
   sentenceStarters: ES_SENTENCE_STARTERS,
   functionWords: ES_FUNCTION_WORDS,
   describe(meta, lemmaTitle) {
     const label = describeSpanish(meta);
     return label ? `${label} de ${lemmaTitle}` : `forma de ${lemmaTitle}`;
   },
-  features: describeSpanish,
-  // A Spanish clue in `es-es.zip` is a Wikcionario *definition* ("Casa o
-  // edificio…"), not a one-word clue, so its head word is not the word the
-  // puzzle player meets and agreement would fire on the gloss's own syntax.
-  // Off until the C3 shortening pass gives Spanish real clues.
-  checkAgreement: false,
+  features: featuresSpanish,
+  checkAgreement: true,
 };
 
 // ── English ─────────────────────────────────────────────────────────────────
-
-/**
- * English does not re-inflect a clue (`inflect: false`, and no tagger: there is
- * no agreement to disambiguate). Two reasons, both measured rather than
- * assumed:
- *
- * 1. the morphology map derived from `UD_English-EWT` covers only ~1 % of
- *    `en-en.zip`'s 567 k dictionary forms (vs 100 % for French through
- *    Morphalou), because English treebanks carry no lexicon — so the lemma
- *    fallback exists for the closed set of forms they do cover;
- * 2. the agreement that would matter is not grammatical gender/number:
- *    `a`/`an` is phonetic, `the`/`this`/`that` are invariant, and a plural clue
- *    (`a small domesticated feline`) misreads as a definition of `CATS` but is
- *    not made *wrong* by rewriting it.
- *
- * So English gets the lemma fallback and its note (`"plural of CAT"`), which is
- * what `en-en.zip` can actually use, and the rules stay off until there is clue
- * data to measure them against.
- */
-const EN_COMPLEMENTS = new Set([
-  "OF", "IN", "ON", "AT", "TO", "FOR", "WITH", "WITHOUT", "FROM", "BY", "ABOUT",
-  "UNDER", "OVER", "INTO", "ONTO", "THAT", "WHICH", "WHO",
-]);
-
-const EN_SENTENCE_STARTERS = new Set([
-  "HE", "SHE", "IT", "THEY", "I", "YOU", "WE", "THERE", "THIS", "THAT",
-  "THESE", "THOSE", "ONE",
-]);
-
-/** English agreement is limited to `this/these` and `that/those`. */
-const EN_FUNCTION_WORDS: Record<string, FunctionWord> = {
-  THIS: { masc: "THIS", fem: "THIS", mascPl: "THESE", femPl: "THESE" },
-  THESE: { masc: "THIS", fem: "THIS", mascPl: "THESE", femPl: "THESE" },
-  THAT: { masc: "THAT", fem: "THAT", mascPl: "THOSE", femPl: "THOSE" },
-  THOSE: { masc: "THAT", fem: "THAT", mascPl: "THOSE", femPl: "THOSE" },
-};
 
 const ORDINALS: Record<string, string> = {
   firstPerson: "1st person",
@@ -451,22 +472,24 @@ function describeEnglish(meta: Meta): string {
   return parts.join(" ");
 }
 
+/** English agrees by its own rules (`english-clue.ts`), so the tables are empty. */
 export const enEn: LocaleProfile = {
   id: "en-en",
-  inflect: false,
-  tagger: null,
-  complements: EN_COMPLEMENTS,
-  sentenceStarters: EN_SENTENCE_STARTERS,
-  functionWords: EN_FUNCTION_WORDS,
+  inflect: true,
+  grammar: "english",
+  tagger: { wasm: "/upos.wasm", model: "/en-upos.bin" },
+  complements: new Set(),
+  headStops: new Set(),
+  coordinators: new Set(),
+  negations: new Set(),
+  sentenceStarters: new Set(),
+  functionWords: {},
   describe(meta, lemmaTitle) {
     const label = describeEnglish(meta);
     return label ? `${label} of ${lemmaTitle}` : `form of ${lemmaTitle}`;
   },
   features: describeEnglish,
-  // English does not re-inflect (`inflect: false`), so there is no agreement
-  // to check: `a`/`an` is phonetic and the rest of the closed class is
-  // invariant.
-  checkAgreement: false,
+  checkAgreement: true,
 };
 
 const PROFILES: Record<string, LocaleProfile> = {

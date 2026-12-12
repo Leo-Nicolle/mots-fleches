@@ -51,10 +51,11 @@ import type { Grid } from "grid";
 import { useMentions } from "../../js/mentions";
 import { workerController } from "../../worker";
 import { applyOperations, unblockOperations } from "../../worker/utils/grid-ops";
-import { describeProposal, type Message } from "../../js/unblockProposals";
+import { describeProposal, oneLetterWords, type Message } from "../../js/unblockProposals";
 import { useDeepRequest } from "../../js/useDeepRequest";
 import { useWorkerReady } from "../../js/useWorkerReady";
 import { setFillNotice } from "../../js/fillNotice";
+import { history } from "../../js/history";
 import "./steps.css";
 
 /**
@@ -73,6 +74,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** A fix was applied to the grid: save, sync and re-analyse. */
   (event: "update"): void;
+  /** The solution picked, with its proven fill: after `update`, or alone when it has no edit. */
+  (event: "applied", solution: UnblockSolution): void;
 }>();
 defineSlots<{
   default(props: { hasProposals: boolean; busy: boolean }): unknown;
@@ -99,7 +102,7 @@ function msg(m: Message): string {
 
 const proposals = computed(() =>
   solutions.value.map((solution) => {
-    const view = describeProposal(solution, props.grid);
+    const view = describeProposal(solution, props.grid, oneLetterWords(props.grid));
     return { solution, view, title: view.titles.map(msg).join(" + ") };
   })
 );
@@ -113,7 +116,12 @@ function findUnblocks() {
   showAll.value = false;
   // `toRaw` keeps Vue's proxy out of the worker payload.
   void search.run(
-    () => workerController.exploreUnblocks(toRaw(props.grid), { maxEdits: MAX_EDITS }),
+    async () => {
+      const grid = toRaw(props.grid);
+      const single = await workerController.exploreUnblocks(grid, { maxEdits: MAX_EDITS });
+      // Several blocks at once: no single edit helps, rearrange the clue cells.
+      return single.length ? single : workerController.repairLayout(grid);
+    },
     (result) => {
       solutions.value = result;
     }
@@ -151,10 +159,18 @@ watch(
 function applyProposal(solution: UnblockSolution, title: string) {
   if (busy.value) return;
   leave();
+  if (!solution.edits.length) {
+    // The grid can be finished as it is: only its fill is news.
+    dropProposals();
+    emit("applied", solution);
+    return;
+  }
   applyOperations(props.grid, unblockOperations(solution));
   setFillNotice({ kind: "success", text: t("fill.notice.applied", { title }) });
   dropProposals();
+  history.label("unblock");
   emit("update");
+  emit("applied", solution);
 }
 </script>
 

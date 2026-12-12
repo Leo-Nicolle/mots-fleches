@@ -10,8 +10,7 @@
  *   npx vite-node auto-fill/bench/profile.ts --locale=fr-fr --rows=13 --cols=13 --prefill=0.2 --json
  */
 
-import { readFileSync } from "node:fs";
-import { unzipSync } from "fflate";
+import { loadZipWords } from "./dictionary";
 import { DictionaryIndex } from "../src/dictionary-index";
 import { AC3Solver } from "../src/ac3-solver";
 import { Filler } from "../src/filler";
@@ -31,26 +30,6 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-// ─── Real dictionary loading ─────────────────────────────────────────────
-
-export function loadZipWords(locale: string): string[] {
-  const path = new URL(`../../client/public/${locale}.zip`, import.meta.url);
-  const zip = unzipSync(new Uint8Array(readFileSync(path)));
-  return new TextDecoder()
-    .decode(zip["dico.txt"])
-    .trim()
-    .split(",")
-    .map((w) =>
-      w
-        .trim()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[ '-]/g, "")
-        .toUpperCase()
-    )
-    .filter((w) => w.length >= 2);
 }
 
 // ─── Deterministic grid generation ───────────────────────────────────────

@@ -48,6 +48,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import AdmZip from "adm-zip";
 import {
+  languageOf,
   parseClueLines,
   renderProfile,
   renderSampleBlock,
@@ -65,8 +66,36 @@ import {
   resolveApiKey,
 } from "./lib/llm.mjs";
 
-/** The system turn of the refinement call. */
-export const REFINE_SYSTEM = `Tu es lexicographe, spécialiste des définitions de mots fléchés françaises.
+/** The system turn of the refinement call, in the locale's own language. */
+export function refineSystem(locale = "fr-fr") {
+  const lang = languageOf(locale);
+  if (lang === "es") {
+    return `Eres lexicógrafo, especialista en definiciones de crucigramas en español.
+Te damos las medidas de un corpus real de definiciones y una muestra de palabras-respuesta con todas sus definiciones.
+De ahí sacas una consigna de estilo, en español, que seguirá un generador automático de definiciones: qué debe imitar y qué no debe hacer nunca.
+
+Forma:
+- markdown, de 35 a 60 líneas, sin preámbulo ni conclusión cortés;
+- empieza por la longitud y la forma («el diccionario prefiere el sinónimo seco al grupo nominal»);
+- describe los tipos de definición realmente presentes, con su proporción aproximada y un ejemplo del corpus entre comillas;
+- di cómo aparece el humor cuando aparece (doble sentido, expresión desviada) y cómo no aparece nunca (sin exclamaciones, sin adivinanzas);
+- termina con los malos gustos que hay que evitar, sobre todo los de un texto generado (definición de enciclopedia, paráfrasis, palabras de relleno);
+- sé factual: lo que afirmes debe verse en las medidas o en la muestra.`;
+  }
+  if (lang === "en") {
+    return `You are a lexicographer who specialises in crossword clues in English.
+You are given the measurements of a real clue corpus and a sample of answer words with all their clues.
+From them you write a style brief, in English, that an automatic clue generator will follow: what to imitate, and what never to do.
+
+Shape:
+- markdown, 35 to 60 lines, no preamble and no polite closing;
+- start with length and shape ("this dictionary prefers the bare synonym to the noun phrase");
+- describe the clue types that are really there, with their rough share and a quoted example from the corpus;
+- say how humour shows up when it does (double meaning, a turned phrase) and how it never does (no exclamation, no riddle);
+- end with the lapses to avoid, especially the ones a generated text makes (encyclopedia gloss, paraphrase, filler words);
+- stay factual: anything you claim must be visible in the measurements or in the sample.`;
+  }
+  return `Tu es lexicographe, spécialiste des définitions de mots fléchés françaises.
 On te donne les mesures d'un corpus de définitions réelles et un échantillon de mots-réponses avec toutes leurs définitions.
 Tu en tires une consigne de style, en français, que suivra un générateur automatique de définitions : ce qu'il doit imiter, et ce qu'il ne doit jamais faire.
 
@@ -77,10 +106,42 @@ Contraintes de forme :
 - dis comment l'humour apparaît quand il apparaît (double sens, expression détournée) et comment il n'apparaît jamais (pas d'exclamation, pas de devinette) ;
 - termine par les fautes de goût à éviter, notamment celles d'un texte généré (définition d'encyclopédie, paraphrase, mots parasites) ;
 - reste factuel : ce que tu affirmes doit se voir dans les mesures ou dans l'échantillon.`;
+}
 
 /** The user turn: the numbers, then the sample, then the ask. */
-export function refinePrompt({ stats, sample, morphoText = "" }) {
+export function refinePrompt({ stats, sample, morphoText = "", locale = "fr-fr" }) {
+  const lang = languageOf(locale);
   const s = stats.shares;
+  if (lang === "es") {
+    return `## Medidas sobre ${stats.clues} definiciones (${stats.words} palabras-respuesta)
+- longitud: mediana ${stats.length.median}, p90 ${stats.length.p90}, p99 ${stats.length.p99}, máx ${stats.length.max} caracteres
+- ≤ 20 caracteres: ${s.upTo20} % · ≤ 32: ${s.upTo32} % · > 40: ${s.over40} %
+- una sola palabra: ${s.oneWord} % · 2-3 palabras: ${s.twoOrThreeWords} % · 4 o más: ${s.fourWordsOrMore} %
+- «!»: ${s.exclamation} % · «?»: ${s.question} % · coma: ${s.comma} % · « O »: ${s.ou} % · « Y »: ${s.et} %
+- empieza por determinante: ${s.determinerStart} % · por QUI/QUE: ${s.relativeStart} % · por infinitivo: ${s.infinitiveStart} % · por NOMBRE/ACCIÓN/ARTE: ${s.actionStart} %
+- definiciones por palabra: mediana ${stats.clueCount.median}, p90 ${stats.clueCount.p90}
+- primeras palabras: ${stats.firstWords.map((entry) => `${entry.word} ${entry.share} %`).join(" · ")}
+
+## Muestra (palabras y todas sus definiciones)
+${renderSampleBlock(sample, morphoText)}
+
+Escribe ahora la consigna de estilo.`;
+  }
+  if (lang === "en") {
+    return `## Measurements over ${stats.clues} clues (${stats.words} answer words)
+- length: median ${stats.length.median}, p90 ${stats.length.p90}, p99 ${stats.length.p99}, max ${stats.length.max} characters
+- ≤ 20 characters: ${s.upTo20} % · ≤ 32: ${s.upTo32} % · > 40: ${s.over40} %
+- one word: ${s.oneWord} % · 2-3 words: ${s.twoOrThreeWords} % · 4 or more: ${s.fourWordsOrMore} %
+- «!»: ${s.exclamation} % · «?»: ${s.question} % · comma: ${s.comma} % · « OR »: ${s.ou} % · « AND »: ${s.et} %
+- starts with a determiner: ${s.determinerStart} % · WHO/THAT: ${s.relativeStart} % · an infinitive: ${s.infinitiveStart} % · ACT/ART/PERSON: ${s.actionStart} %
+- clues per word: median ${stats.clueCount.median}, p90 ${stats.clueCount.p90}
+- most common openings: ${stats.firstWords.map((entry) => `${entry.word} ${entry.share} %`).join(" · ")}
+
+## Sample (words and all their clues)
+${renderSampleBlock(sample, morphoText)}
+
+Now write the style brief.`;
+  }
   return `## Mesures sur ${stats.clues} définitions (${stats.words} mots-réponses)
 - longueur : médiane ${stats.length.median}, p90 ${stats.length.p90}, p99 ${stats.length.p99}, max ${stats.length.max} caractères
 - ≤ 20 caractères : ${s.upTo20} % · ≤ 32 : ${s.upTo32} % · > 40 : ${s.over40} %
@@ -179,12 +240,12 @@ function main() {
         timeoutMs: 180000,
       });
       const messages = [
-        { role: "system", content: REFINE_SYSTEM },
-        { role: "user", content: refinePrompt({ stats, sample, morphoText }) },
+        { role: "system", content: refineSystem(locale) },
+        { role: "user", content: refinePrompt({ stats, sample, morphoText, locale }) },
       ];
       const rates = pricesFor(client.model);
       const estimate = {
-        promptTokens: Math.round((REFINE_SYSTEM.length + messages[1].content.length) / 3.6),
+        promptTokens: Math.round((messages[0].content.length + messages[1].content.length) / 3.6),
         completionTokens: 900,
       };
       if (!flags.has("quiet")) {

@@ -14,9 +14,8 @@ same for every locale; only the weights (`{locale}-upos.bin`) differ.
 - It is **not** a dependency parser — just token→UPOS, which is all the
   inflection needs. The morphology (form→lemma+features) comes from the
   **morphology map** in the JS worker; the tagger only *disambiguates*.
-- Loaded only where clues are re-inflected. French and Spanish agree their
-  clues, so they load one; English does not (`inflect: false`), so it loads no
-  model even though its weights are built (see `locale-profile.ts`).
+- Loaded only where clues are re-inflected. All three locales do
+  (`LocaleProfile.tagger`, see `locale-profile.ts`).
 
 | locale | treebank | test accuracy | model |
 |---|---|---|---|

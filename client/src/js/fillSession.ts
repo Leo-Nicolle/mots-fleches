@@ -18,22 +18,9 @@ import { bandIndex, type LengthBand } from "../worker/utils/length-bands";
 export type FillMode = "hand" | "theme" | "assisted" | "auto";
 export const fillModes: FillMode[] = ["hand", "theme", "assisted", "auto"];
 
-/** One word written by the theme panels, with what it replaced (for undo). */
-export type PlacementLogEntry = {
-  start: Vec;
-  direction: Direction;
-  word: string;
-  prev: { x: number; y: number; prev: string; wall: boolean }[];
-  /** Written by a theme build: never undone by "Annuler". */
-  locked: boolean;
-};
-
-/** Fewest picked words per length band before the grid can be built. */
-export const MIN_PER_BAND = 2;
-
 /**
  * What the fill modes share for one grid: the theme, the selection, the last
- * build and the words written by the solver panels. Kept outside the panels so
+ * build and the theme words it wrote. Kept outside the panels so
  * switching mode (which unmounts them) loses nothing.
  */
 export interface FillSession {
@@ -49,7 +36,8 @@ export interface FillSession {
   build: ConstructThemeResult | null;
   /** The grid's edit counter when `build` was written: its fill is valid until then. */
   buildEdits: number;
-  log: PlacementLogEntry[];
+  /** Words written by the last theme build (uppercase): shown as locked. */
+  themeWords: string[];
 }
 
 function emptySession(gridId: string): FillSession {
@@ -61,7 +49,7 @@ function emptySession(gridId: string): FillSession {
     themeStep: "theme",
     build: null,
     buildEdits: -1,
-    log: [],
+    themeWords: [],
   };
 }
 
@@ -76,14 +64,6 @@ export function useFillSession(gridId: string): FillSession {
 /** The theme as a query for the worker: the seeds, then the theme words placed. */
 export function themeQuery(s: FillSession): string {
   return s.seeds.join(" ");
-}
-
-/**
- * The query of the "Mots proches" list: the seeds count twice so they keep
- * steering the search while the selection broadens it.
- */
-export function vocabularyQuery(s: FillSession): string {
-  return [...s.seeds, ...s.seeds, ...s.picks].join(" ");
 }
 
 /** Picks in the order the packer places them: longest band first, then pick order. */
@@ -108,7 +88,7 @@ export function normalizePick(raw: string): string {
 
 /** Theme words written by the last build that are still in the grid. */
 export function lockedWords(s: FillSession, grid: Grid): string[] {
-  const wanted = new Set(s.log.filter((p) => p.locked).map((p) => p.word.toUpperCase()));
+  const wanted = new Set(s.themeWords);
   if (!wanted.size) return [];
   const found = new Set<string>();
   for (const dir of ["horizontal", "vertical"] as Direction[]) {
@@ -121,30 +101,16 @@ export function lockedWords(s: FillSession, grid: Grid): string[] {
   return [...found];
 }
 
-/** Write `word` and remember what it replaced. */
+/**
+ * Write `word`; a theme word (`locked`) is remembered so the panels show it
+ * as part of the theme. Taking a word back is the editor's undo (js/history).
+ */
 export function commitWord(s: FillSession, grid: Grid, word: string, start: Vec, direction: Direction, locked: boolean) {
   const bounds = grid.getBounds(start, direction);
   if (bounds.length < 2) return;
-  // The walls of the direction are part of what the placement changed (a
-  // composed answer writes them), so undo has to restore them too.
-  const wall = direction === "horizontal" ? "spaceH" : "spaceV";
-  const prev = bounds.cells.map((c) => ({ x: c.x, y: c.y, prev: c.text, wall: c[wall] }));
   // A composed answer keeps its spaces so the grid draws the word wall.
   grid.setWord(workerController.spaced(word), start, direction);
-  s.log.push({ start, direction, word, prev, locked });
-}
-
-/** Undo the last word that is not a locked theme word. False when there is none. */
-export function undoLast(s: FillSession, grid: Grid): boolean {
-  const idx = s.log.map((p) => p.locked).lastIndexOf(false);
-  if (idx < 0) return false;
-  const [p] = s.log.splice(idx, 1);
-  const wall = p.direction === "horizontal" ? "spaceH" : "spaceV";
-  for (const { x, y, prev, wall: wasWall } of p.prev) {
-    grid.setText({ x, y }, prev);
-    grid.getCell({ x, y })[wall] = wasWall;
-  }
-  return true;
+  if (locked) s.themeWords.push(word.toUpperCase());
 }
 
 /** Show solver placements in pale letters on the grid (nothing is written). */

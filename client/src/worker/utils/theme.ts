@@ -4,12 +4,29 @@ import type {
   FillBounds,
   FillReason,
   FillResult,
+  Knowability,
   Placement,
   RawSlot,
   PlacementCandidate,
 } from "auto-fill";
+import { knowledgeFraction, KNOWLEDGE_PIVOT } from "auto-fill";
 import { normalizeWord } from "./normalize";
 import { spelledWords } from "./auto-dictionary";
+
+/**
+ * The knowability input the generation paths take (see `auto-fill/knowability.ts`
+ * and `.agents/notes/word-knowability.md`). Absent = rank by freedom alone, as
+ * before the asset existed.
+ *
+ * It deliberately does **not** reach {@link canPlace} / `checkPlacement`: those
+ * answer "does a fill exist with this word in place?", and a ranking bias must
+ * never change a verdict — only which of several fills is preferred.
+ */
+export interface KnowledgeOptions {
+  knowability?: Knowability;
+  /** Tax weight; `KNOWLEDGE_WEIGHT` in `utils/frequency.ts` is the product value. */
+  knowabilityWeight?: number;
+}
 
 /** A parsed per-locale embedding asset (see scripts/build-embeddings.mjs). */
 export interface ThemeVectors {
@@ -124,6 +141,25 @@ export function embedQuery(vectors: ThemeVectors, query: string): Float32Array |
   const norm = Math.sqrt(sum) || 1;
   for (let d = 0; d < vectors.dim; d++) acc[d] /= norm;
   return acc;
+}
+
+/** Cosine similarity of two words' vectors; NaN when one has no vector. */
+export function wordSimilarity(vectors: ThemeVectors, a: string, b: string): number {
+  const i = vectors.index.get(a);
+  const j = vectors.index.get(b);
+  if (i === undefined || j === undefined) return NaN;
+  const { matrix, dim } = vectors;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let d = 0; d < dim; d++) {
+    const x = matrix[i * dim + d];
+    const y = matrix[j * dim + d];
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
+  }
+  return dot / (Math.sqrt(na * nb) || 1);
 }
 
 /** Rank all words by cosine similarity to the query (≈ dot/127). */
@@ -254,7 +290,8 @@ export function resolveTheme(
   vectors: ThemeVectors | null,
   theme: string,
   gridJson: string,
-  topN: number
+  topN: number,
+  known: KnowledgeOptions = {}
 ): ThemeResult {
   const grid = Grid.unserialize(gridJson);
   if (!dict) {
@@ -310,11 +347,16 @@ export function resolveTheme(
   // 0 possibilities = placing the word provably blocks the grid (AC-3 empties
   // a slot): it cannot be placed, so it is not offered.
   const placeable = candidates.filter((c) => c.possibilities > 0);
+  const knowability = known.knowability;
   placeable.sort((a, b) => {
     const pa = placed.has(a.word) ? 1 : 0;
     const pb = placed.has(b.word) ? 1 : 0;
     if (pa !== pb) return pa - pb; // non-placed words first (redundancy penalty)
-    return b.possibilities - a.possibilities || b.relevance - a.relevance;
+    if (a.possibilities !== b.possibilities) return b.possibilities - a.possibilities;
+    if (a.relevance !== b.relevance) return b.relevance - a.relevance;
+    // Last tiebreak only: among theme words that free the grid equally and fit
+    // the theme equally, offer the one more people know.
+    return knowledgeFraction(knowability, b.word) - knowledgeFraction(knowability, a.word);
   });
   return { candidates: placeable.slice(0, topN), slots, heat, deadSlots, hasDeadEnd };
 }
@@ -363,6 +405,8 @@ export interface PlaceResult {
   status: PlaceStatus;
   /** Slots that died during the search: the witness for an unblocking edit. */
   deadSlots: number[];
+  /** `solved` only: a complete fill of the grid, the placed word included. */
+  fill?: Placement[];
 }
 
 /**
@@ -468,9 +512,13 @@ function checkPlacement(
     shouldStop: () => Date.now() > deadline,
   });
 
+  if (result.status !== "solved") return { status: placeStatus(result), deadSlots: result.deadSlots };
+  const cellsOf = bounds.cells.map(({ x, y }) => ({ x, y }));
+  const slotId = rawSlots.findIndex((s) => s.direction === direction && s.cells[0].x === cellsOf[0].x && s.cells[0].y === cellsOf[0].y);
   return {
-    status: placeStatus(result),
-    deadSlots: result.status === "solved" ? [] : result.deadSlots,
+    status: "solved",
+    deadSlots: [],
+    fill: [{ slotId, word, direction, cells: cellsOf }, ...result.placements],
   };
 }
 
@@ -480,7 +528,8 @@ export function finishGrid(
   vectors: ThemeVectors | null,
   gridJson: string,
   theme: string | null,
-  topN: number
+  topN: number,
+  known: KnowledgeOptions = {}
 ): FinishResult {
   const grid = Grid.unserialize(gridJson);
   const cells = grid.cells.map((row, y) =>
@@ -497,6 +546,8 @@ export function finishGrid(
   const filler = new Filler(dict);
   const result = filler.fill(cells, rawSlots, {
     priority,
+    knowability: known.knowability,
+    knowabilityWeight: known.knowabilityWeight,
     maxCandidates: 40,
     variableOrder: "longest-first",
   });
@@ -539,6 +590,13 @@ export interface StepResult {
    * empty).
    */
   stuck: boolean;
+  /**
+   * Most of the words tried for this slot were proven to block the grid and
+   * none to complete it: the trouble is likely the grid, not the word.
+   */
+  doubtful?: boolean;
+  /** A complete fill of the grid, when checking the words came across one. */
+  fill?: Placement[];
 }
 
 /**
@@ -566,6 +624,14 @@ const MAX_CHECKED_THEME_WORDS = 6;
 const CHECK_WORD_BUDGET_MS = 1000;
 /** Budget of all of them together, so the list never waits more than this. */
 const DEFAULT_CHECK_BUDGET_MS = 2500;
+/**
+ * The other words get a quick look: enough to prove most blocking ones (a
+ * dead end shows in ~50 ms), not to fill a large grid.
+ */
+const QUICK_WORD_BUDGET_MS = 150;
+const QUICK_CHECK_BUDGET_MS = 1200;
+/** A slot whose first words show no trouble is not checked any further. */
+const QUICK_SAMPLE = 3;
 
 /**
  * Step mode: propose a single next placement, biased toward theme words.
@@ -580,9 +646,9 @@ const DEFAULT_CHECK_BUDGET_MS = 2500;
  * Candidates are ranked theme-relevance first, then freedom; theme words that
  * fit the slot are always included (not pruned by the freedom top-K). One
  * graph + one AC-3 pass is reused for batched scoring. Words that AC-3 shows
- * would block the grid are dropped, and so are theme words a bounded real
- * search proves would block it: every returned word can be placed as far as
- * those checks can tell.
+ * would block the grid are dropped, and so are the ones a bounded real search
+ * proves would block it (theme words first, then a quick look at the others):
+ * every returned word can be placed as far as those checks can tell.
  */
 export function nextPlacement(
   dict: DictionaryIndex | null,
@@ -595,7 +661,8 @@ export function nextPlacement(
    * Total wall-clock budget for checking the slot's theme words with a real
    * search before returning them (see below). 0 disables the check.
    */
-  checkBudgetMs = DEFAULT_CHECK_BUDGET_MS
+  checkBudgetMs = DEFAULT_CHECK_BUDGET_MS,
+  known: KnowledgeOptions = {}
 ): StepResult {
   const grid = Grid.unserialize(gridJson);
   const slots = buildSlots(grid);
@@ -680,12 +747,18 @@ export function nextPlacement(
     seen.add(s.word);
     if (picked.length >= pool) break;
   }
+  // Every picked word fits the same slot (same length), so the tax is comparable
+  // across them: `score` from `suggest` spans a few log-support points, and the
+  // tax of `knowledgeWeight` moves a word by that many zipf units.
+  const weight = known.knowabilityWeight ?? 0;
+  const taxOf = (word: string): number =>
+    weight === 0 ? 0 : weight * ((known.knowability?.get(word) ?? KNOWLEDGE_PIVOT) - KNOWLEDGE_PIVOT);
   picked.sort((a, b) => {
     const pa = placed.has(a.word) ? 1 : 0;
     const pb = placed.has(b.word) ? 1 : 0;
     if (pa !== pb) return pa - pb; // non-placed first
     if (a.relevance !== b.relevance) return b.relevance - a.relevance;
-    return b.score - a.score;
+    return b.score + taxOf(b.word) - (a.score + taxOf(a.word));
   });
 
   const scoreAll = (words: { word: string; relevance: number }[]): StepCandidate[] => {
@@ -726,6 +799,8 @@ export function nextPlacement(
   const deadline = Date.now() + checkBudgetMs;
   let checked = 0;
   const blocks = new Set<string>();
+  let fill: Placement[] | undefined;
+  let tried = 0;
   for (const c of placeable) {
     if (checked >= MAX_CHECKED_THEME_WORDS) break;
     if (c.relevance <= 0) continue;
@@ -742,6 +817,25 @@ export function nextPlacement(
       Math.min(left, CHECK_WORD_BUDGET_MS)
     );
     if (result.status === "unsolved") blocks.add(c.word);
+    fill ??= result.fill;
+  }
+  if (!fill && checkBudgetMs > 0) {
+    const quickDeadline = Date.now() + Math.min(QUICK_CHECK_BUDGET_MS, checkBudgetMs);
+    let blocking = 0;
+    for (const c of placeable) {
+      if (c.relevance > 0) continue;
+      const left = quickDeadline - Date.now();
+      if (left <= 0 || (tried >= QUICK_SAMPLE && blocking === 0)) break;
+      tried++;
+      const budget = Math.min(left, QUICK_WORD_BUDGET_MS);
+      const result = checkPlacement(dict, grid, c.word, target.start, target.direction, checkPriority, budget);
+      if (result.status === "unsolved") {
+        blocks.add(c.word);
+        blocking++;
+      }
+      fill = result.fill;
+      if (fill) break;
+    }
   }
   const candidates = placeable.filter((c) => !blocks.has(c.word)).slice(0, topN);
 
@@ -754,6 +848,8 @@ export function nextPlacement(
     hasDeadEnd: res.hasDeadEnd,
     themeExhausted,
     stuck: candidates.length === 0,
+    doubtful: !fill && blocks.size >= QUICK_SAMPLE && blocks.size * 2 > checked + tried,
+    fill,
   };
 }
 
@@ -822,7 +918,8 @@ export function deepenGrid(
   timeBudgetMs: number,
   onSolution: (s: DeepenSolution) => void,
   onProgress: (p: DeepenProgress) => void,
-  shouldStop?: () => boolean
+  shouldStop?: () => boolean,
+  known: KnowledgeOptions = {}
 ): DeepenResult {
   if (!dict) {
     // Nothing ran at all, so there is no verdict to report — and
@@ -837,6 +934,8 @@ export function deepenGrid(
   const anytime = new AnytimeFiller(dict);
   const result = anytime.search(cells, rawSlots, {
     priority,
+    knowability: known.knowability,
+    knowabilityWeight: known.knowabilityWeight,
     timeBudgetMs,
     shouldStop,
     variableOrder: "longest-first",

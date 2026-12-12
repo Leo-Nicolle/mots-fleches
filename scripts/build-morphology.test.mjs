@@ -15,6 +15,8 @@ import {
   formatMapLine,
   morphoOf,
   morphoOfEagles,
+  commonestFirst,
+  fixPenn,
   morphoOfPenn,
   parseConllu,
   parseFeats,
@@ -241,6 +243,9 @@ test("EAGLES non-finite forms: infinitive, participle (agreeing), gerund (not)",
   // `abandonado`: participle, so it keeps its gender/number
   const part = morphoOfEagles("VMP00SM");
   assert.deepEqual([part.mode, part.temps], ["participle", "past"]);
+  assert.deepEqual([part.genre, part.nombre], ["masculine", "singular"]);
+  const fem = morphoOfEagles("VMP00PF");
+  assert.deepEqual([fem.genre, fem.nombre], ["feminine", "plural"]);
   // `abandonando`: gerund, never agreed
   const ger = morphoOfEagles("VMG0000");
   assert.deepEqual([ger.mode, ger.genre, ger.nombre], ["gerund", "", ""]);
@@ -256,6 +261,25 @@ test("a Penn tag decodes into the same vocabulary", () => {
   assert.equal(morphoOfPenn("VBZ").personne, "thirdPerson");
   // a tag the resolver does not agree is skipped
   assert.equal(morphoOfPenn("RB"), null);
+});
+
+test("English gets the verbs FreeLing leaves out, not its wrong pasts", () => {
+  const rows = fixPenn([
+    { form: "wound", lemma: "wound", morpho: morphoOfPenn("VBD") },
+    { form: "wounded", lemma: "wound", morpho: morphoOfPenn("VBD") },
+    { form: "cut", lemma: "cut", morpho: morphoOfPenn("VBD") },
+  ]);
+  const past = (lemma) => rows.filter((r) => r.lemma === lemma && r.morpho.mode === "indicative" && r.morpho.temps === "past").map((r) => r.form);
+  assert.deepEqual(past("wound"), ["wounded"]);
+  assert.deepEqual(past("cut"), ["cut"]);
+  assert.deepEqual(past("go"), ["went"]);
+  assert.deepEqual(past("be"), ["was", "were"]);
+});
+
+test("the commonest spelling of a form leads", () => {
+  const rows = [{ formKey: "LEARNED" }, { formKey: "LEARNT" }, { formKey: "WENT" }];
+  const sorted = commonestFirst(rows, ["LEARNED", "LEARNT", "WENT"], [90, 40, 120]);
+  assert.deepEqual(sorted.map((r) => r.formKey), ["WENT", "LEARNED", "LEARNT"]);
 });
 
 test("FreeLing lines build the same map rows as a treebank", () => {
@@ -290,6 +314,36 @@ test("a noun plural and a verb form of one lemma stay two readings", () => {
   assert.deepEqual(rows.map((r) => r.categorie), ["Nom commun", "Verbe"]);
   // …and the noun sorts first, which is the reading the resolver shows
   assert.equal(rows[0].nombre, "plural");
+});
+
+test("every person, mood and accent of a shared form is its own line", () => {
+  const entry = (form, tag) => ({ form, lemma: "cantar", morpho: morphoOfEagles(tag) });
+  // the grid answer CANTO is *canto* and *cantó*; CANTABA is two persons
+  const words = ["CANTO", "CANTABA", "CANTAR"];
+  const rows = buildMorphoMap(
+    [entry("cantaba", "VMII1S0"), entry("cantaba", "VMII3S0"), entry("canto", "VMIP1S0"), entry("cantó", "VMIS3S0")],
+    dictionaryKeys(words),
+    buildSpellings(words)
+  );
+  assert.deepEqual(rows.map((r) => [r.form, r.temps, r.personne]), [
+    ["CANTABA", "imperfect", "firstPerson"],
+    ["CANTABA", "imperfect", "thirdPerson"],
+    ["CANTO", "present", "firstPerson"],
+    ["CANTÓ", "past", "thirdPerson"],
+  ]);
+});
+
+test("a reading that says less than another is dropped", () => {
+  const words = ["CASAS", "CASA"];
+  const rows = buildMorphoMap(
+    [
+      { form: "casas", lemma: "casa", morpho: morphoOfEagles("NCCP000") },
+      { form: "casas", lemma: "casa", morpho: morphoOfEagles("NCFP000") },
+    ],
+    dictionaryKeys(words),
+    buildSpellings(words)
+  );
+  assert.deepEqual(rows.map((r) => r.genre), ["feminine"]);
 });
 
 test("a lemma-only link fills in, but never overrides, a structured line", () => {

@@ -10,7 +10,7 @@ import {
   cluesAssignable,
   wallClues,
   lettersConnected,
-  inflections,
+  wordFamily,
   themeConstruct,
   PatternCounter,
   runsOf,
@@ -185,18 +185,35 @@ describe('lettersConnected', () => {
   })
 })
 
-describe('inflections', () => {
-  it('offers plural, singular and suffix feminines found in the dictionary', () => {
-    const dict = new DictionaryIndex(['PIRATE', 'PIRATES', 'PIRATEE', 'CHEVAL', 'CHEVAUX', 'BOULANGER', 'BOULANGERE', 'RHUM', 'RHUME'])
-    expect(inflections(dict, 'PIRATE')).toEqual(['PIRATES'])
-    expect(inflections(dict, 'CHEVAL')).toEqual(['CHEVAUX'])
-    expect(inflections(dict, 'PIRATES')).toEqual(['PIRATE'])
-    expect(inflections(dict, 'BOULANGER')).toEqual([])
-    expect(inflections(dict, 'BOULANGERE')).toEqual([])
-    // A bare "+E" changes the word (RHUM → RHUME): never offered.
-    expect(inflections(dict, 'RHUM')).toEqual([])
+describe('wordFamily', () => {
+  const dict = new DictionaryIndex(['PIRATE', 'PIRATES', 'PIRATEE', 'PIRATERIE', 'PIRAT', 'CHEVAL', 'CHEVAUX', 'CHEVALIER', 'BOULANGER', 'BOULANGERE', 'RHUM', 'RHUME', 'MER', 'MERS', 'MERLE'])
+
+  it('finds relatives by prefix, closest length first', () => {
+    expect(wordFamily(dict, 'PIRATE')).toEqual(['PIRAT', 'PIRATEE', 'PIRATES'])
+    expect(wordFamily(dict, 'PIRATES')).toEqual(['PIRATEE', 'PIRATE', 'PIRAT', 'PIRATERIE'])
+    expect(wordFamily(dict, 'CHEVAL')).toEqual(['CHEVAUX'])
+    expect(wordFamily(dict, 'BOULANGER')).toEqual(['BOULANGERE'])
+  })
+
+  it('keeps short words to their plural, and far lengths out', () => {
+    expect(wordFamily(dict, 'MER')).toEqual(['MERS'])
+    expect(wordFamily(dict, 'CHEVAL', { maxDelta: 3 })).toEqual(['CHEVAUX', 'CHEVALIER'])
+  })
+
+  it('lets the caller veto a form that changes the meaning', () => {
+    expect(wordFamily(dict, 'RHUM')).toEqual(['RHUME'])
+    expect(wordFamily(dict, 'RHUM', { related: (f) => f !== 'RHUME' })).toEqual([])
   })
 })
+
+describe('DictionaryIndex.withPrefix', () => {
+  it('matches a fixed start with any number of letters after it', () => {
+    const dict = new DictionaryIndex(['PIRATE', 'PIRATES', 'PIRATERIE', 'PIROGUE', 'RHUM'])
+    expect(dict.withPrefix('PIRAT').sort()).toEqual(['PIRATE', 'PIRATERIE', 'PIRATES'])
+    expect(dict.withPrefix('PIRAT', 7, 7)).toEqual(['PIRATES'])
+  })
+})
+
 
 describe('firstDeadRun', () => {
   it('names the first run that cannot be completed', () => {

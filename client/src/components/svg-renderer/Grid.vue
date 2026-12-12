@@ -127,7 +127,7 @@ const emit = defineEmits<{
   /**
    * Emitted when mousemove on a cell
    */
-  (event: "hover", value: Cell): void;
+  (event: "hover", value: Cell, evt: MouseEvent): void;
   /**
    * Emitted when a text cell is double-clicked
    */
@@ -272,12 +272,12 @@ function onDblClick(evt: MouseEvent) {
 function onMouseMove(evt: MouseEvent) {
   const cell = getCell(evt);
   if (!cell) return;
-  emit("hover", cell);
+  emit("hover", cell, evt);
 }
 function onMouseLeave(evt: MouseEvent) {
   const cell = getCell(evt);
   if (!cell) return;
-  emit("hover", cell);
+  emit("hover", cell, evt);
 }
 </script>
 

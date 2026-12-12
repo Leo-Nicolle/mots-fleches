@@ -120,6 +120,21 @@ export class DictionaryIndex {
     return result;
   }
 
+  /**
+   * Words starting with `prefix`, of `minLen` to `maxLen` letters: the prefix
+   * fixed, any number of wildcards after it. One pattern lookup per length on
+   * the per-position index, so no trie is needed.
+   */
+  withPrefix(prefix: string, minLen = prefix.length, maxLen = Infinity): string[] {
+    const out: string[] = [];
+    for (const len of this.lengths) {
+      if (len < Math.max(minLen, prefix.length) || len > maxLen) continue;
+      const bits = this.getMatchingWords(len, prefix);
+      if (bits && !bits.isEmpty()) out.push(...this.getWords(len, bits));
+    }
+    return out;
+  }
+
   /** Available word lengths (sorted). */
   get lengths(): number[] {
     return [...this.counts.keys()].sort((a, b) => a - b);

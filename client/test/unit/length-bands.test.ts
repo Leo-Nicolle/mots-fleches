@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { lengthBands, bandIndex, bandQuotas } from "../../src/worker/utils/length-bands";
+import { lengthBands, bandIndex, bandMinimums } from "../../src/worker/utils/length-bands";
 
 describe("lengthBands", () => {
   it("goes longest first, without gaps or overlaps from 3 letters up", () => {
@@ -28,9 +28,10 @@ describe("lengthBands", () => {
   });
 });
 
-describe("bandQuotas", () => {
-  it("suggests two long words and splits the rest", () => {
-    expect(bandQuotas(10)).toEqual({ long: 2, medium: 4, short: 4 });
-    expect(bandQuotas(3)).toEqual({ long: 2, medium: 2, short: 1 });
+describe("bandMinimums", () => {
+  it("asks for 4 long words on big grids, 2 elsewhere", () => {
+    expect(bandMinimums(lengthBands(20, 13), 20, 13)).toEqual([4, 2, 2]);
+    expect(bandMinimums(lengthBands(13, 13), 13, 13)).toEqual([2, 2, 2]);
+    expect(bandMinimums(lengthBands(10, 10), 10, 10)).toEqual([2, 2, 2]);
   });
 });

@@ -99,8 +99,8 @@ A **Clue** whose head word is inflected like the word it defines
 expects. The definitions worker builds one at runtime by re-inflecting a
 lemma's **Clue** to the form's morphology, and the check step *reports* a clue
 that breaks it (advisory, never blocking — `checkAgreement`). How far it goes is
-per **Locale profile**: French and Spanish agree the clue, English does not;
-only French also checks one.
+per **Locale profile**: all three agree and check a clue, English by its own rules
+(`english-clue.ts`).
 _Avoid_: clue agreement, accord
 
 **Morphology map**:
@@ -140,6 +140,10 @@ _Avoid_: theme word
 **Theme relevance**:
 Cosine similarity between a **Theme candidate**'s word vector and the **Theme** vector.
 _Avoid_: theme score
+
+**Word family**:
+The **Dictionary** forms that can stand for a **Theme candidate** in the grid (PIRATE → PIRATES, PIRATER; CHEVAL → CHEVAUX): found by prefix search (shared prefix ≥ max(4, shorter length − 1), at most 2 letters longer or shorter), kept only when their vectors are close (similarity ≥ 0.5) so RHUM → RHUME is not one.
+_Avoid_: inflections, variants
 
 **Freedom score**:
 AC-3's per-word ranking: how many options a word leaves open at its crossing **Slots**.

@@ -3,7 +3,15 @@ export { DictionaryIndex } from './dictionary-index'
 export { Filler } from './filler'
 export { AnytimeFiller, DEFAULT_TIERS } from './anytime-filler'
 export { DeepFiller, DEEP_TIERS, defaultTranspositionSize } from './deep-filler'
-export { scorePlacements, solutionQuality, QUALITY_THEME_WEIGHT, QUALITY_FREEDOM_WEIGHT, QUALITY_FREEDOM_SCALE } from './scoring'
+export { scorePlacements, solutionQuality, QUALITY_THEME_WEIGHT, QUALITY_FREEDOM_WEIGHT, QUALITY_FREEDOM_SCALE, QUALITY_KNOWN_WEIGHT } from './scoring'
+export {
+  knowabilityTax,
+  knowledgeFraction,
+  KNOWLEDGE_PIVOT,
+  KNOWLEDGE_FLOOR,
+  KNOWLEDGE_CEILING,
+} from './knowability'
+export type { Knowability } from './knowability'
 export {
   proposeUnblocks,
   exploreUnblocks,
@@ -69,7 +77,8 @@ export {
   wallClues,
   lettersConnected,
   clueFeeds,
-  inflections,
+  wordFamily,
+  sameFamily,
   emptyBoard,
   DEFAULT_CUT_WEIGHTS,
   PatternCounter,
@@ -88,3 +97,5 @@ export { gridQuality, gridScore, algebraicConnectivity, GRID_SCORE_WEIGHTS } fro
 export type { GridQuality } from './grid-quality'
 export { gridLayout } from './grid-layout'
 export type { GridLayout } from './grid-layout'
+export { repairLayout, rankRepairs } from './repair-layout'
+export type { RepairOptions } from './repair-layout'

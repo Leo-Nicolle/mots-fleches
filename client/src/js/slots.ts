@@ -1,6 +1,6 @@
 import { Grid } from "grid";
 import type { Bounds, Direction, Vec } from "grid";
-import type { BlockedCell } from "auto-fill";
+import type { BlockedCell, Placement } from "auto-fill";
 import type { HandAnalysis, HandSlot } from "../worker/utils/hand";
 
 /** Letters and definitions of a grid: what an AC-3 analysis depends on. */
@@ -79,4 +79,20 @@ export function blockedSlots(grid: Grid, analysis: HandAnalysis | null): Blocked
 export function blockedSlotAt(list: BlockedSlot[], bounds: Bounds | null, dir: Direction): BlockedSlot | null {
   if (!bounds) return null;
   return list.find((b) => b.dir === dir && Grid.equal(b.bounds.start, bounds.start)) ?? null;
+}
+
+/**
+ * The word a known complete fill puts in the slot starting at `start`, or null
+ * when the grid (letters or clue cells) no longer agrees with that fill.
+ */
+export function wordOfFill(grid: Grid, fill: Placement[], start: Vec, direction: Direction): string | null {
+  // By letters, not by words: a fill may leave out a slot its crossings wrote.
+  const letters = new Map<string, string>();
+  for (const p of fill) p.cells.forEach(({ x, y }, i) => letters.set(`${x},${y}`, p.word[i]));
+  for (const { x, y, definition, text } of grid.cells.flat()) {
+    const letter = letters.get(`${x},${y}`);
+    if (definition ? letter : text ? letter && letter !== text : !letter) return null;
+  }
+  const { cells } = grid.getBounds(start, direction);
+  return cells.map(({ x, y, text }) => text || letters.get(`${x},${y}`)).join("") || null;
 }

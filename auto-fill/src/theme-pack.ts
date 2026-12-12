@@ -23,6 +23,7 @@
 import { Filler } from "./filler";
 import type { Placement } from "./filler";
 import type { DictionaryIndex } from "./dictionary-index";
+import type { Knowability } from "./knowability";
 import type { Direction, GridCell } from "./ac3-solver";
 import { buildRawSlots } from "./slots";
 import { BitSet, hasOverlap } from "./bitset";
@@ -60,44 +61,42 @@ export interface ThemePlacement {
 }
 
 /**
- * Grammatical endings: [ending to strip, ending to add]. Only endings that
- * keep the meaning: a bare "+E" or a tense change too often lands on another
- * word (RHUM → RHUME, MATELOT → MATELOTE, BERGER → BERGE, PORT → PORTE).
+ * Two forms belong to one word family when they share a prefix of at least
+ * max(4, shorter length − 1) letters and differ by at most `maxDelta` letters
+ * (PIRATE / PIRATES / PIRATER, CHEVAL / CHEVAUX, FLIBUSTIER / FLIBUSTIERE);
+ * words of ≤ 3 letters only take a plural. The same rule the client uses to
+ * keep near-duplicates out of a theme pool.
  */
-const INFLECTIONS: [string, string][] = [
-  ["", "S"], // plural
-  ["", "X"], // BATEAU → BATEAUX
-  ["AL", "AUX"], // CHEVAL → CHEVAUX
-  ["S", ""], // back to singular
-  ["X", ""],
-  ["IER", "IERE"], // feminine with a telling suffix
-  ["IER", "IERES"],
-  ["EUR", "EUSE"],
-  ["EUR", "EUSES"],
-  ["IEN", "IENNE"],
-  ["IEN", "IENNES"],
-  ["IERE", "IER"],
-  ["EUSE", "EUR"],
-  ["IENNE", "IEN"],
-];
+export function sameFamily(a: string, b: string, maxDelta = 2): boolean {
+  if (a === b) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  if (l.length - s.length > maxDelta) return false;
+  let p = 0;
+  while (p < s.length && s[p] === l[p]) p++;
+  if (s.length <= 3) return p === s.length && l.length - s.length <= 1;
+  return p >= Math.max(4, s.length - 1);
+}
 
 /**
- * Inflected forms of `word` in the dictionary: plural, singular, feminine
- * (PIRATE → PIRATES, CHEVAL → CHEVAUX, FLIBUSTIER → FLIBUSTIERE). Placing one
- * instead of the word moves its closing clue cell by a cell or two while
- * keeping the theme: French is generous with suffixes.
+ * Other forms of `word` in the dictionary, found by prefix search: its
+ * {@link sameFamily} relatives, closest length first. Placing one instead of
+ * the word moves its closing clue cells while keeping the theme. A prefix
+ * also catches unrelated words (RHUM → RHUME, PORT → PORTE): pass `related`
+ * (e.g. an embedding similarity) to keep only forms with the same meaning.
  */
-export function inflections(dict: DictionaryIndex, word: string, max = 6): string[] {
-  const out: string[] = [];
-  for (const [strip, add] of INFLECTIONS) {
-    if (!word.endsWith(strip)) continue;
-    const form = word.slice(0, word.length - strip.length) + add;
-    if (form === word || form.length < 3 || out.includes(form)) continue;
-    const bits = dict.getMatchingWords(form.length, form);
-    if (bits && !bits.isEmpty()) out.push(form);
-    if (out.length >= max) break;
-  }
-  return out;
+export function wordFamily(
+  dict: DictionaryIndex,
+  word: string,
+  options: { maxDelta?: number; max?: number; related?: (form: string, word: string) => boolean } = {}
+): string[] {
+  const maxDelta = options.maxDelta ?? 2;
+  const shortest = Math.max(3, word.length - maxDelta);
+  // Every relative shares at least this prefix with the word.
+  const prefix = word.slice(0, shortest <= 3 ? 3 : Math.max(4, shortest - 1));
+  return [...new Set(dict.withPrefix(prefix, shortest, word.length + maxDelta))]
+    .filter((f) => sameFamily(word, f, maxDelta) && (!options.related || options.related(f, word)))
+    .sort((x, y) => Math.abs(x.length - word.length) - Math.abs(y.length - word.length) || (x < y ? -1 : 1))
+    .slice(0, options.max ?? 8);
 }
 
 /** Long runs reserved before packing; lengths, 0 = none. */
@@ -517,7 +516,7 @@ export interface PackOptions {
   /** Stop once theme letters cover this fraction of the grid. Default 1. */
   maxCoverage?: number;
   /**
-   * Alternative forms a theme word may be placed as (see {@link inflections}),
+   * Alternative forms a theme word may be placed as (see {@link wordFamily}),
    * tried with a small penalty against the exact word. Default: none.
    */
   variants?: (word: string) => string[];
@@ -540,6 +539,14 @@ export interface PackOptions {
    * Default {@link WORD_VALUE_CELLS} / cells; Infinity places every word that fits.
    */
   wordValue?: number;
+  /**
+   * Bonus for a long word on row 1 / column 1 (the full-length lines from the
+   * top-left): `showcase` × (2 · length / line − 1), so 0 for half the line,
+   * full for the whole line. Default 4: with the long picks packed first (as
+   * the client does), it puts one on row 1 like published grids, at no
+   * measured cost.
+   */
+  showcase?: number;
 }
 
 export interface LeftoverWeights {
@@ -589,78 +596,95 @@ export function packThemeWords(
 
   const variantPenalty = options.variantPenalty ?? 1.5;
   const touchPenalty = options.touchPenalty ?? Infinity;
+  const showcase = options.showcase ?? 4;
   const lw: LeftoverWeights = { ...DEFAULT_LEFTOVER_WEIGHTS, ...options.leftover };
   const wordValue = options.wordValue ?? WORD_VALUE_CELLS / (b.rows * b.cols);
   const lookahead = lw.single !== 0 || lw.two !== 0 || lw.parallel1 !== 0 || lw.parallel2 !== 0;
 
-  const written = new Set<string>();
-  for (const word of words) {
-    if (placed.length >= maxWords || letters / total >= maxCoverage) {
-      skipped.push(word);
-      continue;
-    }
-    const forms = [word, ...(options.variants?.(word) ?? [])].filter((f) => !written.has(f));
-    const moves: { m: Move; score: number }[] = [];
-    for (const form of forms)
-    for (const dir of ["horizontal", "vertical"] as Direction[]) {
-      for (let y = 0; y < b.rows; y++) {
-        for (let x = 0; x < b.cols; x++) {
-          const m = planMove(b, form, x, y, dir);
-          if (!m || (!allowContacts && m.contacts > 0)) continue;
-          // A clue on the last row/column can barely feed a word: it would
-          // mostly sit there unused.
-          const edgeDefs = m.newDefs.filter(
-            (i) => i % b.cols === b.cols - 1 || Math.floor(i / b.cols) === b.rows - 1
-          ).length;
-          // …and clue cells side by side read as a wall.
-          let touching = 0;
-          let inner = 0;
-          for (const i of m.newDefs) {
-            const nx = i % b.cols;
-            const ny = Math.floor(i / b.cols);
-            for (const [ax, ay] of [[nx - 1, ny], [nx + 1, ny], [nx, ny - 1], [nx, ny + 1]]) {
-              if (inside(b, ax, ay) && b.def[ay * b.cols + ax]) {
-                touching++;
-                if (ax > 0 && ay > 0 && nx > 0 && ny > 0) inner++;
-              }
-            }
-          }
-          if (inner > 0 && touchPenalty === Infinity) continue;
-          let ahead = 0;
-          if (lookahead) {
-            const l = withMove(b, m, () => leftover(b, pc, m));
-            ahead = lw.single * l.singles + lw.two * l.twos + lw.parallel1 * l.parallel1 + lw.parallel2 * l.parallel2;
-            if (ahead > wordValue) continue;
-          }
-          const score =
-            crossWeight * m.crossings -
-            ahead -
-            contactPenalty * m.contacts -
-            0.5 * m.newDefs.length -
-            1.5 * edgeDefs -
-            (touchPenalty === Infinity ? 2 : touchPenalty) * touching -
-            (form === word ? 0 : variantPenalty) +
-            rng();
-          if (form !== word) m.p.source = word;
-          moves.push({ m, score });
+  /** Score of placing `m` (form `form` of theme word `word`) on `on`, null when not allowed. */
+  const moveScore = (on: Board, m: Move, word: string, form: string): number | null => {
+    if (!allowContacts && m.contacts > 0) return null;
+    // A clue on the last row/column can barely feed a word: it would
+    // mostly sit there unused.
+    const edgeDefs = m.newDefs.filter(
+      (i) => i % on.cols === on.cols - 1 || Math.floor(i / on.cols) === on.rows - 1
+    ).length;
+    // …and clue cells side by side read as a wall.
+    let touching = 0;
+    let inner = 0;
+    for (const i of m.newDefs) {
+      const nx = i % on.cols;
+      const ny = Math.floor(i / on.cols);
+      for (const [ax, ay] of [[nx - 1, ny], [nx + 1, ny], [nx, ny - 1], [nx, ny + 1]]) {
+        if (inside(on, ax, ay) && on.def[ay * on.cols + ax]) {
+          touching++;
+          if (ax > 0 && ay > 0 && nx > 0 && ny > 0) inner++;
         }
       }
     }
-    moves.sort((a, z) => z.score - a.score);
-    let done = false;
-    for (const { m } of moves) {
-      const trial = cloneBoard(b);
-      applyMove(trial, m);
-      if (!moveAlive(trial, pc, m)) continue;
-      applyMove(b, m);
-      placed.push(m.p);
-      written.add(m.p.word);
-      letters += m.cells.length - m.crossings;
-      done = true;
-      break;
+    if (inner > 0 && touchPenalty === Infinity) return null;
+    let ahead = 0;
+    if (lookahead) {
+      const l = withMove(on, m, () => leftover(on, pc, m));
+      ahead = lw.single * l.singles + lw.two * l.twos + lw.parallel1 * l.parallel1 + lw.parallel2 * l.parallel2;
+      if (ahead > wordValue) return null;
     }
-    if (!done) skipped.push(word);
-  }
+    // A long word along row 1 / column 1 (full-length lines from the
+    // top-left) is the showcase entry of published grids.
+    const line = m.p.direction === "horizontal" ? on.cols : on.rows;
+    const onTopLine = m.p.direction === "horizontal" ? m.p.y === 1 : m.p.x === 1;
+    const show = onTopLine ? showcase * Math.max(0, (2 * form.length) / line - 1) : 0;
+    if (form !== word) m.p.source = word;
+    return (
+      crossWeight * m.crossings +
+      show -
+      ahead -
+      contactPenalty * m.contacts -
+      0.5 * m.newDefs.length -
+      1.5 * edgeDefs -
+      (touchPenalty === Infinity ? 2 : touchPenalty) * touching -
+      (form === word ? 0 : variantPenalty)
+    );
+  };
+
+  /** Allowed placements of `word` or a form of it on `on`, best (with noise) first. */
+  const candidates = (on: Board, word: string, written: Set<string>) => {
+    const forms = [word, ...(options.variants?.(word) ?? [])].filter((f) => !written.has(f));
+    const moves: { m: Move; score: number; key: number }[] = [];
+    for (const form of forms)
+      for (const dir of ["horizontal", "vertical"] as Direction[])
+        for (let y = 0; y < on.rows; y++)
+          for (let x = 0; x < on.cols; x++) {
+            const m = planMove(on, form, x, y, dir);
+            if (!m) continue;
+            const score = moveScore(on, m, word, form);
+            if (score !== null) moves.push({ m, score, key: score + rng() });
+          }
+    return moves.sort((p, q) => q.key - p.key);
+  };
+
+  /** The first of `moves` that leaves every segment alive. */
+  const firstAlive = (on: Board, moves: { m: Move }[]): Move | null => {
+    for (const { m } of moves) {
+      const trial = cloneBoard(on);
+      applyMove(trial, m);
+      if (moveAlive(trial, pc, m)) return m;
+    }
+    return null;
+  };
+
+  const place = (word: string) => {
+    if (placed.length >= maxWords || letters / total >= maxCoverage) return false;
+    const m = firstAlive(b, candidates(b, word, new Set(placed.map((p) => p.word))));
+    if (!m) return false;
+    applyMove(b, m);
+    placed.push(m.p);
+    letters += m.cells.length - m.crossings;
+    return true;
+  };
+
+  for (const word of words) if (!place(word)) skipped.push(word);
+
   return { board: b, placed, skipped };
 }
 
@@ -1042,11 +1066,19 @@ export interface CutWeights {
    * ours from 11–13 % to 5–7 %, for ~+3 points of 2-letter words at 13×20.
    */
   touchInner: number;
+  /**
+   * Penalty per clue cell diagonally adjacent (corner-to-corner) to the new
+   * one. Diagonal pairs are the softer echo of a wall and eat two letter
+   * cells that could be checked; the magazine keeps them at ~17 % of interior
+   * clue cells while ours ran at ~67 %. Softer than {@link touch} because a
+   * diagonal neighbour does not block a run.
+   */
+  touchDiag: number;
   /** Bonus per extra word the new clue cell defines. */
   feeds: number;
 }
 
-export const DEFAULT_CUT_WEIGHTS: CutWeights = { two: -1, single: -1, long: 0.5, touch: 3, touchInner: Infinity, feeds: 0.5 };
+export const DEFAULT_CUT_WEIGHTS: CutWeights = { two: -1, single: -1, long: 0.5, touch: 3, touchInner: Infinity, touchDiag: 1, feeds: 0.5 };
 
 /** Run lengths the shape aims for: short-to-medium words fill easily. */
 function lengthWeight(len: number, w: CutWeights = DEFAULT_CUT_WEIGHTS): number {
@@ -1348,12 +1380,23 @@ function scoreCut(
       if (nx > 0 && ny > 0) inner++;
     }
   }
+  // Diagonal neighbours are a softer wall: penalise them, but not as hard as
+  // side-by-side ones (they leave the four runs around the cut intact).
+  let diagonal = 0;
+  for (const [nx, ny] of [
+    [x - 1, y - 1],
+    [x + 1, y - 1],
+    [x - 1, y + 1],
+    [x + 1, y + 1],
+  ]) {
+    if (inside(b, nx, ny) && b.def[ny * b.cols + nx]) diagonal++;
+  }
   if (inner > 0 && w.touchInner === Infinity) legal = false;
   const feeds = clueFeeds(b, i);
   b.def[i] = 0;
   for (const j of removes) b.def[j] = 1;
   // A move (cut + removal) is a little worse than a plain cut.
-  return legal ? score - w.touch * touching - (inner ? w.touchInner * inner : 0) + w.feeds * (feeds - 1) - removes.length : -Infinity;
+  return legal ? score - w.touch * touching - (inner ? w.touchInner * inner : 0) - w.touchDiag * diagonal + w.feeds * (feeds - 1) - removes.length : -Infinity;
 }
 
 function pieceFrom(
@@ -1443,6 +1486,13 @@ export interface ConstructOptions {
   relaxWeights?: Partial<CutWeights>;
   priority?: Map<string, number>;
   /**
+   * Optional per-word knowability (zipf) for the fill: a soft tax that keeps the
+   * grid's words in the known core. See `auto-fill/src/knowability.ts`.
+   */
+  knowability?: Knowability;
+  /** Weight of the knowability tax. Default 0 (off); 0.5 is the measured value. */
+  knowabilityWeight?: number;
+  /**
    * Long runs reserved before packing (see {@link anchoredBoard}). Default: a
    * corner pair of min(6, 60 % of the short side), no top-left pair (it cost
    * theme words).
@@ -1455,6 +1505,11 @@ export interface ConstructOptions {
   qualityMs?: number;
   /** Most grids compared when `qualityMs` > 0. Default 8. */
   maxCandidates?: number;
+  /**
+   * Whether a dictionary form may stand for a theme word (see
+   * {@link wordFamily}); default: any form of the same family.
+   */
+  related?: (form: string, word: string) => boolean;
   /** Overrides of {@link GRID_SCORE_WEIGHTS} for the best-of-N selection. */
   scoreWeights?: Partial<GridScoreWeights>;
   /**
@@ -1537,6 +1592,8 @@ export function themeConstruct(
       // The refill proves a longer run fillable: allow 2 letters more than the shaper.
       maxLen: Math.min(Math.max(rows, cols), (options.shape?.maxLen ?? Math.min(9, Math.max(rows, cols))) + 2),
       priority: options.priority,
+      knowability: options.knowability,
+      knowabilityWeight: options.knowabilityWeight,
       scoreWeights: options.scoreWeights,
     });
     if (tidy) {
@@ -1552,12 +1609,17 @@ export function themeConstruct(
   return out;
 }
 
-function scoreConstruct(res: ConstructResult, rows: number, cols: number, weights?: Partial<GridScoreWeights>): number {
+/** Share of the grid's cells holding theme letters. */
+function themeCoverage(placed: ThemePlacement[], rows: number, cols: number): number {
   const theme = new Set<number>();
-  for (const p of res.placed) {
+  for (const p of placed) {
     for (let k = 0; k < p.word.length; k++) theme.add((p.y + DY[p.direction] * k) * cols + p.x + DX[p.direction] * k);
   }
-  return gridScore(gridQuality(res.cells!), theme.size / (rows * cols), weights);
+  return theme.size / (rows * cols);
+}
+
+function scoreConstruct(res: ConstructResult, rows: number, cols: number, weights?: Partial<GridScoreWeights>): number {
+  return gridScore(gridQuality(res.cells!), themeCoverage(res.placed, rows, cols), weights);
 }
 
 function constructOnce(
@@ -1579,12 +1641,9 @@ function constructOnce(
 
   let pool = words.slice();
   const removed: string[] = [];
-  const variantCache = new Map<string, string[]>();
-  const variants = (w: string) => {
-    let v = variantCache.get(w);
-    if (!v) variantCache.set(w, (v = inflections(dict, w)));
-    return v;
-  };
+  // Each theme word's family, looked up once for the whole construction.
+  const families = new Map(words.map((w) => [w, wordFamily(dict, w, { related: options.related })]));
+  const variants = (w: string) => families.get(w) ?? [];
   const packOptions = { variants, ...options.pack, rng };
   const anchors = options.anchors ?? { corner: Math.min(6, Math.round(0.6 * Math.min(rows, cols))) };
   const start = () => anchoredBoard(rows, cols, anchors);
@@ -1628,6 +1687,8 @@ function constructOnce(
           maxCandidates: 40,
           maxNodes: fillNodes,
           priority: options.priority,
+          knowability: options.knowability,
+          knowabilityWeight: options.knowabilityWeight,
           shouldStop: () => performance.now() > fillDeadline,
         });
         stats.fillNodes += res.nodes;

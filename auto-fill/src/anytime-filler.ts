@@ -8,6 +8,7 @@ import type {
 } from "./filler";
 import type { BlockedCell, GridCell } from "./ac3-solver";
 import type { DictionaryIndex } from "./dictionary-index";
+import type { Knowability } from "./knowability";
 
 export interface AnytimeProgress extends FillProgress {
   /** 1-based index of the current deepening tier. */
@@ -19,6 +20,10 @@ export interface AnytimeProgress extends FillProgress {
 export interface AnytimeOptions {
   /** Optional per-word priority (e.g. theme relevance). Higher = preferred. */
   priority?: Map<string, number>;
+  /** Optional per-word knowability (zipf); a soft tax on the rare tail. */
+  knowability?: Knowability;
+  /** Weight of the knowability tax. Default 0 (off). */
+  knowabilityWeight?: number;
   /**
    * Iterative-deepening ladder of `maxCandidates` values. Each tier restarts
    * the search with a fresh graph and transposition table, so early tiers
@@ -253,6 +258,8 @@ export class AnytimeFiller {
       const filler = new Filler(this.dict);
       const result = filler.fill(cells, rawSlots, {
         priority: options.priority,
+        knowability: options.knowability,
+        knowabilityWeight: options.knowabilityWeight,
         maxCandidates,
         maxNodes: remaining,
         shouldStop,

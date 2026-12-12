@@ -71,3 +71,26 @@ export function themeWords(v: Vectors, theme: string, dictSet: Set<string>, maxL
   return scored.slice(0, n).map((e) => e.w);
 }
 
+
+/**
+ * The client's `related` rule for theme-word forms (see `wordFamily`): cosine
+ * similarity of the two words' vectors ≥ `min` (client: 0.5).
+ */
+export function relatedBy(v: Vectors, min = 0.5): (form: string, word: string) => boolean {
+  return (a, b) => {
+    const i = v.index.get(a);
+    const j = v.index.get(b);
+    if (i === undefined || j === undefined) return false;
+    let dot = 0;
+    let na = 0;
+    let nb = 0;
+    for (let d = 0; d < v.dim; d++) {
+      const x = v.matrix[i * v.dim + d];
+      const y = v.matrix[j * v.dim + d];
+      dot += x * y;
+      na += x * x;
+      nb += y * y;
+    }
+    return dot / (Math.sqrt(na * nb) || 1) >= min;
+  };
+}

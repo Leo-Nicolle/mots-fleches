@@ -1,4 +1,5 @@
 import { normalizeClue, normalizeWord } from "./normalize";
+import { agreeEnglish, checkEnglish, type Lexicon } from "./english-clue";
 import {
   agreeFunctionWord,
   frFr,
@@ -70,9 +71,14 @@ type Feature = "mode" | "temps" | "personne" | "nombre" | "genre";
 /** A group of readings that agree in the same way. */
 type Family = { features: readonly Feature[]; match(meta: Meta): boolean };
 
-/** Nouns: number only — Morphalou leaves most *Nom commun* genders empty. */
+/**
+ * Nouns: the number, and the gender of a word that has both (`GATO`/`GATA`, see
+ * `WordsSearch.alternates`). A thing's gender is its own: EDIFICIO is a fine
+ * clue for CASA. Morphalou leaves most *Nom commun* genders empty, so in French
+ * this is the number only.
+ */
 const NOUN: Family = {
-  features: ["nombre"],
+  features: ["nombre", "genre"],
   match: (m) => m.categorie === "Nom commun" || m.categorie === "Nom propre",
 };
 
@@ -110,6 +116,27 @@ function familiesFor(tag: string | undefined): readonly Family[] {
   if (tag === "ADJ") return [ADJECTIVE, NOUN, FINITE, PARTICIPLE];
   if (tag === "NOUN" || tag === "PROPN") return [NOUN, ADJECTIVE, FINITE, PARTICIPLE];
   return [NOUN, ADJECTIVE, PARTICIPLE, FINITE];
+}
+
+/** The clue's head word, see `WordsSearch.headWord`. */
+type HeadWord = {
+  /** As written, without its punctuation. */
+  word: string;
+  metas: Meta[];
+  tag?: string;
+  /** A pronominal infinitive (`CUBRIRSE`); `metas` are those of CUBRIR. */
+  reflexive: boolean;
+  /** The reflexive pronoun written just before it (`SE` CUBRE), or "". */
+  pronoun: string;
+};
+
+/** A clue token without the punctuation around it (`SENTIR,` → `SENTIR`). */
+function bareWord(token: string): string {
+  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}']+$/gu, "");
+}
+
+function isReflexive(profile: LocaleProfile, word: string): boolean {
+  return !!profile.reflexive && Object.values(profile.reflexive.pronouns).includes(word);
 }
 
 /** UPOS tags of a word that can head a clue. */
@@ -267,25 +294,37 @@ export class WordsSearch {
         if (text) out.push({ title: own.title, text });
       }
 
-      const metas = this.lemmaMap.get(form) ?? [];
+      const metas = this.withPronominal(this.lemmaMap.get(form) ?? []);
       // Effective gender/number of the form, for agreement: Morphalou leaves the
       // "Nom commun" gender empty, so it comes from whichever candidate carries
       // it (`NANTAISES` → the adjective reading is feminine plural).
       const eff = effectiveFeatures(metas);
-      // One entry per distinct lemma (Morphalou lists several morphos per lemma).
-      const byLemma = new Map<string, Meta>();
+      // One entry per distinct lemma (Morphalou lists several morphos per lemma),
+      // and per spelling of a finite verb: `CANTO` is *canto* and *cantó*, two
+      // answers whose clues are conjugated differently.
+      const readings = new Map<string, Meta>();
       for (const m of metas) {
         if (m.lemma === form) continue;
-        if (!byLemma.has(m.lemma)) byLemma.set(m.lemma, m);
+        const first = readings.get(m.lemma);
+        if (!first) readings.set(m.lemma, m);
+        else if (FINITE.match(first) && FINITE.match(m) && first.form !== m.form) {
+          const key = `${m.lemma} ${m.form}`;
+          if (!readings.has(key)) readings.set(key, m);
+        }
       }
-      for (const [lemma, m] of byLemma) {
+      if (this.profile.grammar === "english") {
+        out.push(...this.englishDefinitions(form, metas, seen));
+        continue;
+      }
+      for (const m of readings.values()) {
+        const lemma = m.lemma;
         // The lemma has one spelling in the morphology map; prefer the entry
         // that spells it that way when the fold has several (`NAÎTRE`).
         const entries = this.definitions.get(lemma);
         if (!entries?.length) continue;
         const lemmaTitle = this.lemmaTitles.get(lemma) ?? entries[0].title;
         const entry = entries.find((e) => e.title === lemmaTitle) ?? entries[0];
-        const target: Meta = { ...m, genre: eff.genre || m.genre, nombre: eff.nombre || m.nombre };
+        const target = withFeatures(m, eff);
         const text = collectLines(this.inflectClues(entry.clues, target), seen);
         if (!text) continue;
         out.push({
@@ -296,6 +335,57 @@ export class WordsSearch {
       }
     }
     return out;
+  }
+
+  /**
+   * The clues of an English form's lemmas. `WALKS` is a plural and a verb, and
+   * WALK has clues for both: each reading gets the clues that suit it. Those
+   * that suit none are kept as written, after the first reading's.
+   */
+  private englishDefinitions(form: string, metas: Meta[], seen: Set<string>): DefinitionResult[] {
+    const out: DefinitionResult[] = [];
+    for (const lemma of new Set(metas.map((m) => m.lemma))) {
+      const entry = lemma === form ? undefined : this.definitions.get(lemma)?.[0];
+      if (!entry) continue;
+      const split = entry.clues.indexOf(userMarker);
+      const clues = split < 0 ? entry.clues : entry.clues.slice(0, split);
+      const user = split < 0 ? [] : entry.clues.slice(split);
+      // One reading per category: WALKED, past tense and participle, is clued
+      // the same way twice.
+      const targets = metas.filter(
+        (m, i) => m.lemma === lemma && metas.findIndex((o) => o.lemma === lemma && o.categorie === m.categorie) === i
+      );
+      const agreed = targets.map((target) => clues.map((clue) => agreeEnglish(clue, target, this.lexicon, this.tag)));
+      const left = clues.filter((_, i) => agreed.every((list) => list[i] === null));
+      targets.forEach((target, t) => {
+        const own = agreed[t].filter((clue): clue is string => clue !== null);
+        const text = collectLines(t === 0 ? [...own, ...left, ...user] : own, seen);
+        if (!text) return;
+        const title = this.lemmaTitles.get(lemma) ?? entry.title;
+        out.push({ title: entry.title, text, note: this.profile.describe(target, title) });
+      });
+    }
+    return out;
+  }
+
+  private readonly lexicon: Lexicon = {
+    readings: (word) => fwdLookup(this.lemmaMap, word) ?? [],
+    forms: (lemma) => (this.reverse.get(lemma) ?? []).map(({ meta }) => meta),
+  };
+
+  /**
+   * A pronominal lemma is often only a link (`CUBREN → CUBRIRSE`, no features):
+   * it is conjugated like the plain verb, so it takes that verb's readings.
+   */
+  private withPronominal(metas: Meta[]): Meta[] {
+    const suffix = this.profile.reflexive?.infinitiveSuffix;
+    if (!suffix) return metas;
+    return metas.flatMap((m) => {
+      if (m.categorie || !m.lemma.endsWith(suffix)) return [m];
+      const base = m.lemma.slice(0, -suffix.length);
+      const verbs = metas.filter((other) => other.categorie === "Verbe" && other.lemma === base);
+      return verbs.length ? verbs.map((verb) => ({ ...verb, lemma: m.lemma })) : [m];
+    });
   }
 
   /**
@@ -326,20 +416,27 @@ export class WordsSearch {
     // The clue is judged on its laid-out text undone (`CRITIQUE-\nRONT` is
     // CRITIQUERONT, not CRITIQUE), which is also the form reported back.
     const text = normalizeClue(clue);
+    if (this.profile.grammar === "english") {
+      const found = checkEnglish(text, metas, this.lexicon, this.tag);
+      if (!found) return null;
+      const { head, headMeta, answerMeta, expected } = found;
+      const { features } = this.profile;
+      return {
+        id,
+        word,
+        clue: text,
+        head,
+        headLabel: features(headMeta),
+        wordLabel: features(answerMeta),
+        ...(expected ? { expected } : {}),
+      };
+    }
     const head = this.headWord(text);
     if (!head) return null;
     const found = this.mismatch(head, metas);
     if (!found) return null;
 
-    const eff = effectiveFeatures(metas);
-    // Only stated values go into the target: the map's `-` is truthy, and
-    // `inflect` reads an empty gender as "masculine by default", a `-` as a
-    // gender nothing matches.
-    const target: Meta = {
-      ...found.answer,
-      genre: eff.genre || (stated(found.answer.genre) ? found.answer.genre : ""),
-      nombre: eff.nombre || (stated(found.answer.nombre) ? found.answer.nombre : ""),
-    };
+    const target = withFeatures(found.answer, effectiveFeatures(metas));
     // The label reads best from the most explicit reading; the rewrite starts
     // from the reading of the same category as the answer (`OUVRAGES` is a noun
     // here, whatever its adjective homograph says).
@@ -349,15 +446,17 @@ export class WordsSearch {
     // written to agree — a verb re-conjugated, a word re-numbered, or a form of
     // the answer's own lemma — since anything else would be a rewrite
     // (`OUVRAGES` for ANNALES could only become `OUVRAGÉES`).
-    const candidate = this.inflect(source, target);
+    const row = this.inflectRow(source, target);
+    // A paradigm with a hole (no feminine of PUNTERO) has no form that agrees.
+    const agrees = row && !disagreements([row], [target], found.conflicts).length;
+    const candidate = agrees ? row.form : null;
     const fixable =
       source.lemma === found.answer.lemma ||
       source.categorie === "Verbe" ||
+      source.categorie === "Nom commun" ||
       found.conflicts.every((conflict) => conflict === "nombre");
-    const fix =
-      fixable && candidate && normalizeWord(candidate) !== normalizeWord(head.word)
-        ? { expected: candidate }
-        : {};
+    const expected = fixable && candidate ? this.withPronoun(candidate, head, source, target) : null;
+    const fix = expected && expected.toUpperCase() !== head.word.toUpperCase() ? { expected } : {};
     return {
       id,
       word,
@@ -377,37 +476,86 @@ export class WordsSearch {
    *
    * A contraction is skipped (`d'une`, `l'ouest` fold onto `dune`, `louest`),
    * and so is anything the map does not know, so no head is better than a bad
-   * one.
+   * one. A word of the profile's `headStops` ends the search: what follows it is
+   * no longer what the clue is about (`QUE NO ES NUEVO`, `EN ESPAÑA`).
    */
-  private headWord(clue: string): { word: string; metas: Meta[]; tag?: string } | null {
+  private headWord(clue: string): HeadWord | null {
     const tokens = clue.split(" ");
+    const words = tokens.map(bareWord);
     // The dictionary and the grid write clues in capitals; tag them lowercased
     // so the tagger's "capitalised → proper noun" signal doesn't fire on every
     // word (same call as `inflectClue`).
-    const tags = this.tag ? this.tag(tokens.map((t) => t.toLowerCase())) : null;
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
-      if (token.includes("'")) continue;
-      const tag = tags?.[i];
+    const tags = this.tag ? this.tag(words.map((t) => t.toLowerCase())) : null;
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i];
+      if (!word || word.includes("'")) continue;
+      if (this.profile.headStops.has(word.toUpperCase())) return null;
+      const reflexive = this.reflexiveInfinitive(word);
+      const tag = reflexive ? "VERB" : tags?.[i];
       if (tag && !CONTENT_TAGS.has(tag)) continue;
       // Without a tag, the closed-class tables are the only way to know that
       // `LES` (`LES ÉCUREUILS…`) is not the word the clue is about.
-      if (!tag && this.isClosedClass(token)) continue;
-      const key = normalizeWord(token);
-      const metas = key ? this.lemmaMap.get(key) : undefined;
-      if (!metas?.length) continue;
-      return { word: token, metas, tag };
+      if (!tag && this.isClosedClass(word)) continue;
+      const metas = reflexive ? [reflexive] : this.readingsOf(word);
+      if (!metas?.length) {
+        // An unknown verb still is what the clue is about: not its object.
+        if (tag === "VERB") return null;
+        continue;
+      }
+      const before = words[i - 1]?.toUpperCase() ?? "";
+      return { word, metas, tag, reflexive: !!reflexive, pronoun: isReflexive(this.profile, before) ? before : "" };
     }
     return null;
   }
 
+  /**
+   * The readings of a clue word. A written accent picks among them (`HABLÓ` is
+   * only the past, not the present `HABLO`); without one nothing is known, since
+   * capitals are often left bare.
+   */
+  private readingsOf(word: string): Meta[] | undefined {
+    const metas = fwdLookup(this.lemmaMap, word);
+    if (!metas || !diacritics(word)) return metas;
+    const spelled = metas.filter((m) => m.form === word.toUpperCase().normalize("NFC"));
+    return spelled.length ? spelled : metas;
+  }
+
+  /** The infinitive inside a pronominal one (`CUBRIRSE` → CUBRIR), if it is one. */
+  private reflexiveInfinitive(word: string): Meta | null {
+    const suffix = this.profile.reflexive?.infinitiveSuffix;
+    const upper = word.toUpperCase();
+    if (!suffix || !upper.endsWith(suffix)) return null;
+    const base = fwdLookup(this.lemmaMap, upper.slice(0, -suffix.length));
+    return base?.find((m) => m.categorie === "Verbe" && m.mode === "infinitive") ?? null;
+  }
+
+  /**
+   * Put the reflexive pronoun an inflected verb needs next to it: CUBRIRSE →
+   * `SE CUBRIERON`, `ME CUBRO`. Null when the pronoun has to be attached to the
+   * verb (`CÚBRETE`), which moves its accent, or when the clue already carries
+   * one for another person (`SE CUBRE` → `ME CUBRO` is two words to rewrite).
+   */
+  private withPronoun(verb: string, head: HeadWord, source: Meta, target: Meta): string | null {
+    const { reflexive } = this.profile;
+    if (!reflexive || target.categorie !== "Verbe") return verb;
+    const finite = !!stated(target.personne) && target.mode !== "imperative";
+    const pronoun = reflexive.pronouns[`${target.personne} ${target.nombre}`];
+    if (head.pronoun) return finite && pronoun === head.pronoun ? verb : null;
+    if (!head.reflexive) return verb;
+    if (target.mode === "participle") return verb;
+    if (target.mode === "infinitive") return `${source.form}${reflexive.infinitiveSuffix}`;
+    return finite && pronoun ? `${pronoun} ${verb}` : null;
+  }
+
   /** A determiner, pronoun, preposition or clause opener (see the profile). */
   private isClosedClass(token: string): boolean {
-    const key = normalizeWord(token);
-    return (
-      this.profile.complements.has(key) ||
-      this.profile.sentenceStarters.has(key) ||
-      !!this.profile.functionWords[functionWordKey(token)]
+    // The tables are spelled (`SEGÚN`, `ÉL`), a clue may not be.
+    const keys = [normalizeWord(token), functionWordKey(token)];
+    return keys.some(
+      (key) =>
+        this.profile.complements.has(key) ||
+        this.profile.sentenceStarters.has(key) ||
+        !!this.profile.functionWords[key]
     );
   }
 
@@ -417,13 +565,15 @@ export class WordsSearch {
    * family covers both, which is not a fault either.
    */
   private mismatch(
-    head: { word: string; metas: Meta[]; tag?: string },
+    head: HeadWord,
     answers: Meta[]
   ): { heads: Meta[]; answer: Meta; features: readonly Feature[]; conflicts: Feature[] } | null {
     let report: { heads: Meta[]; answer: Meta; features: readonly Feature[]; conflicts: Feature[] } | null = null;
     for (const family of familiesFor(head.tag)) {
-      const heads = head.metas.filter(family.match);
-      const answerReadings = answers.filter(family.match);
+      const comparable = (metas: Meta[]) =>
+        metas.filter(family.match).map((m) => (family === NOUN && !this.alternates(m.lemma) ? { ...m, genre: "" } : m));
+      const heads = comparable(head.metas);
+      const answerReadings = comparable(answers);
       if (!heads.length || !answerReadings.length) continue;
       const conflicts = disagreements(heads, answerReadings, family.features);
       // One reading that agrees clears the pair: the check would rather say
@@ -431,7 +581,7 @@ export class WordsSearch {
       if (!conflicts.length) return null;
       report ??= {
         heads,
-        answer: mostStated(answerReadings, family.features),
+        answer: closest(answerReadings, heads, family.features),
         features: family.features,
         conflicts,
       };
@@ -455,49 +605,72 @@ export class WordsSearch {
     // A locale that does not re-inflect (en-en) still shows the lemma's clues;
     // it just shows them as written.
     if (!this.profile.inflect) return clue;
-    const words = clue.split(' ');
+    const tokens = clue.split(' ');
+    const words = tokens.map(bareWord);
+    /** A word's punctuation stays where it was (`SENTIR,` → `SIENTE,`). */
+    const render = (out: string[]) =>
+      out.map((word, i) => (word === words[i] ? tokens[i] : tokens[i].replace(words[i], () => word))).join(' ');
     // The dictionary stores clues in all-caps; tag lowercased so the tagger's
     // "capitalized → proper noun" signal doesn't fire on every word.
     const tags = this.tag ? this.tag(words.map((w) => w.toLowerCase())) : null;
 
     // Verb target: conjugate the head verb (first word) to the target's
-    // mode/temps/personne/nombre.
+    // mode/temps/personne/nombre, and the infinitives listed with it.
     if (target.categorie === 'Verbe') {
-      const verb = fwdVerb(fwdLookup(this.lemmaMap, words[0]));
-      if (!verb) return clue;
-      const inf = this.inflect(verb, target);
-      if (!inf) return clue;
       const out = words.slice();
-      out[0] = inf;
-      return out.join(' ');
+      for (const i of this.headVerbs(tokens, words)) {
+        const inflected = this.inflectVerb(words[i], target);
+        // All or nothing: half a list conjugated reads worse than none.
+        if (!inflected) return clue;
+        out[i] = inflected;
+      }
+      return render(out);
     }
 
     // Noun/adjective target: agree gender/number, with POS-driven disambiguation.
     if (!tags) return this.inflectClueHeuristic(clue, target);
 
-    const feminine = (target.genre || 'masculine') === 'feminine';
     const plural = target.nombre === 'plural';
-    let inHead = true;
-    return words.map((w, i) => {
-      if (w.includes("'")) return w;
-      if (inHead && this.profile.complements.has(w)) { inHead = false; return w; }
-      if (!inHead) return w;
+    const { complements, headStops } = this.profile;
+    const end = words.findIndex((w) => complements.has(w) || headStops.has(w));
+    const headEnd = end < 0 ? words.length : end;
+    /** The clue's own nouns, inflected: they set the gender of what goes with them. */
+    const nouns = words.map((w, i) => {
+      if (i >= headEnd || w.includes("'") || (tags[i] !== 'NOUN' && tags[i] !== 'PROPN')) return null;
+      const src = fwdAgreement(fwdLookup(this.lemmaMap, w));
+      return src?.categorie === 'Nom commun' ? this.inflectRow(src, target) : null;
+    });
+    /** The target as the word at `i` must agree with it: with the noun's gender. */
+    const governed = (i: number): Meta => {
+      const before = nouns.slice(0, i).findLast(Boolean);
+      const after = nouns.slice(i + 1).find(Boolean);
+      const noun = tags[i] === 'DET' ? after ?? before : before ?? after;
+      return noun && (noun.genre === 'feminine' || noun.genre === 'masculine')
+        ? { ...target, genre: noun.genre }
+        : target;
+    };
+    return render(words.map((w, i) => {
+      if (!w || i >= headEnd || w.includes("'")) return w;
+      const noun = nouns[i];
+      if (noun) return noun.form;
 
       const tag = tags[i];
       const metas = fwdLookup(this.lemmaMap, w);
+      const agreed = governed(i);
 
       // function words (determiners/pronouns): il→elle, un→une, le→la, …
       const fw = this.profile.functionWords[functionWordKey(w)];
       if (fw && (tag === 'DET' || tag === 'PRON')) {
+        const own = functionWordKey(w);
+        const feminine = stated(agreed.genre) ? agreed.genre === 'feminine' : own === fw.fem && own !== fw.masc;
         return agreeFunctionWord(fw, feminine, plural);
       }
 
       // verbs: past participles agree like adjectives; finite verbs conjugate
       // to the subject (3rd person + number, same tense/mood).
-      if (tag === 'VERB' || tag === 'AUX') {
-        const verb = fwdVerb(metas);
-        if (!verb) return w;
-        if (verb.mode === 'participle') return this.inflect(verb, target) ?? w;
+      const verb = tag === 'VERB' || tag === 'AUX' ? fwdVerb(metas) : null;
+      if (verb) {
+        if (verb.mode === 'participle') return this.inflect(verb, agreed) ?? w;
         if (verb.mode && verb.mode !== 'infinitive') return this.conjugateFinite(verb, target.nombre) ?? w;
         return w;
       }
@@ -507,8 +680,45 @@ export class WordsSearch {
       // NOUN / PROPN / ADJ
       const src = fwdAgreement(metas);
       if (!src) return w;
-      return this.inflect(src, target) ?? w;
-    }).join(' ');
+      return this.inflect(src, agreed) ?? w;
+    }));
+  }
+
+  /**
+   * The verbs a clue opens with: its first word (after a `NO`), then every infinitive listed
+   * with it (`CAUSAR, OCASIONAR O HACER DAÑO` → all three). The list ends at the
+   * first complement, whose own infinitives do not agree (`DEJAR DE COMER O
+   * BEBER`). A clue that opens with anything else is not conjugated: it is the
+   * gloss of a homograph (`APELLIDO` for MINAR). A locale without `coordinators`
+   * has the first word only, whatever its mood.
+   */
+  private headVerbs(tokens: string[], words: string[]): number[] {
+    const { coordinators, complements, negations } = this.profile;
+    const first = negations.has(words[0]) && words.length > 1 ? 1 : 0;
+    const heads = [first];
+    if (!coordinators.size) return heads;
+    if (!this.isInfinitive(words[first])) return [];
+    for (let i = first + 1; i < words.length && !complements.has(words[i]); i++) {
+      const listed = tokens[i - 1].endsWith(',') || coordinators.has(words[i - 1]);
+      if (listed && this.isInfinitive(words[i])) heads.push(i);
+    }
+    return heads;
+  }
+
+  private isInfinitive(word: string): boolean {
+    return (
+      !!this.reflexiveInfinitive(word) ||
+      !!fwdLookup(this.lemmaMap, word)?.some((m) => m.categorie === 'Verbe' && m.mode === 'infinitive')
+    );
+  }
+
+  /** One clue verb conjugated like `target`, with its reflexive pronoun. */
+  private inflectVerb(word: string, target: Meta): string | null {
+    const reflexive = this.reflexiveInfinitive(word);
+    const verb = reflexive ?? fwdVerb(this.readingsOf(word));
+    const inflected = verb && this.inflect(verb, target);
+    if (!inflected) return null;
+    return this.withPronoun(inflected, { word, metas: [verb], reflexive: !!reflexive, pronoun: "" }, verb, target);
   }
 
   /** Fallback when the POS tagger isn't loaded (previous heuristic behavior). */
@@ -539,24 +749,54 @@ export class WordsSearch {
 
   /** Re-inflect `source` (a clue word) to agree with `target` (the searched form). */
   private inflect(source: Meta, target: Meta): string | null {
+    return this.inflectRow(source, target)?.form ?? null;
+  }
+
+  /** {@link inflect}, with the morphology of the form it found. */
+  private inflectRow(source: Meta, target: Meta): Meta | null {
     const forms = this.reverse.get(source.lemma);
     if (!forms) return null;
     const isVerb = target.categorie === 'Verbe';
-    const genre = target.genre || 'masculine';
-    for (const { form, meta } of forms) {
-      if (meta.categorie !== source.categorie) continue;
-      if (isVerb) {
-        if (sameField(meta.mode, target.mode) && sameField(meta.temps, target.temps) &&
-            sameField(meta.personne, target.personne) && sameField(meta.nombre, target.nombre)) return form;
-      } else if (source.categorie === 'Nom commun') {
-        if (sameField(meta.nombre, target.nombre)) return form;
-      } else if (source.categorie === 'Adjectif qualificatif') {
-        if (genreMatches(meta.genre, genre) && sameField(meta.nombre, target.nombre)) return form;
-      } else if (source.mode === 'participle') {
-        if (meta.mode === 'participle' && genreMatches(meta.genre, genre) && sameField(meta.nombre, target.nombre)) return form;
-      }
+    // With no gender to agree with, a word keeps its own (RÈGLE RELATIVE → RÈGLES
+    // RELATIVES): most French nouns state none.
+    const genre = [target.genre, source.genre].find(stated) ?? 'masculine';
+    const rows = forms.map(({ meta }) => meta).filter((meta) => meta.categorie === source.categorie);
+    if (source.categorie === 'Nom commun' && !isVerb) {
+      // A noun keeps its own gender (EDIFICIOS for CASAS) unless the answer is a
+      // word that changes with it: an adjective, or GATA (FELINO → FELINA).
+      const changes = target.categorie !== 'Nom commun' || this.alternates(target.lemma);
+      const wanted = changes ? genre : source.genre;
+      const numbered = rows.filter((meta) => sameField(meta.nombre, target.nombre));
+      return (
+        numbered.find((meta) => meta.genre === wanted) ??
+        numbered.find((meta) => meta.genre === source.genre) ??
+        numbered[0] ??
+        null
+      );
     }
-    return null;
+    return rows.find((meta) => {
+      if (isVerb) {
+        return sameField(meta.mode, target.mode) && sameField(meta.temps, target.temps) &&
+          sameField(meta.personne, target.personne) && sameField(meta.nombre, target.nombre) &&
+          (target.mode !== 'participle' || genreMatches(meta.genre, genre) || !stated(meta.genre));
+      }
+      if (source.categorie !== 'Adjectif qualificatif') {
+        // ENSEIGNANT does not agree into ENSEIGNÉS: same participle, same tense.
+        if (source.mode !== 'participle' || meta.mode !== 'participle' || !sameField(meta.temps, source.temps)) return false;
+      }
+      // An adjective of one ending states no gender (`GRANDE`).
+      return (genreMatches(meta.genre, genre) || !stated(meta.genre)) && sameField(meta.nombre, target.nombre);
+    }) ?? null;
+  }
+
+  /** Does this lemma have a masculine and a feminine (`GATO`/`GATA`, `ROJO`/`ROJA`)? */
+  private alternates(lemma: string): boolean {
+    const genres = new Set(
+      (this.reverse.get(lemma) ?? [])
+        .filter(({ meta }) => meta.categorie === 'Nom commun' || meta.categorie === 'Adjectif qualificatif')
+        .map(({ meta }) => meta.genre)
+    );
+    return genres.has('feminine') && genres.has('masculine');
   }
 
   setUserDefinitions(userDefinitions: [string, string[]][]) {
@@ -670,6 +910,21 @@ function effectiveFeatures(metas: Meta[]): { genre: string; nombre: string } {
 }
 
 /**
+ * A reading completed with what the form's other readings say. What it states
+ * itself wins: CASAS is a plural noun, but as a form of *casar* it is singular.
+ *
+ * Only stated values go in: the map's `-` is truthy, and `inflect` reads an
+ * empty gender as "masculine by default", a `-` as a gender nothing matches.
+ */
+function withFeatures(meta: Meta, eff: { genre: string; nombre: string }): Meta {
+  return {
+    ...meta,
+    genre: stated(meta.genre) ? meta.genre : eff.genre,
+    nombre: stated(meta.nombre) ? meta.nombre : eff.nombre,
+  };
+}
+
+/**
  * Does the map actually state this field? `-` and `""` are "unknown", and
  * `invariable` means the word does not vary, so all three agree with anything.
  */
@@ -716,6 +971,17 @@ function sameField(a: string, b: string): boolean {
 function mostStated(readings: Meta[], features: readonly Feature[]): Meta {
   const score = (meta: Meta) => features.filter((feature) => stated(meta[feature])).length;
   return readings.reduce((best, meta) => (score(meta) > score(best) ? meta : best));
+}
+
+/**
+ * The answer reading to write the head word for: the one that asks for the
+ * fewest changes (DICE for CANTO is nearer *cantó* than a subjunctive), then the
+ * one that states the most.
+ */
+function closest(answers: Meta[], heads: Meta[], features: readonly Feature[]): Meta {
+  const distance = (meta: Meta) => disagreements(heads, [meta], features).length;
+  const least = Math.min(...answers.map(distance));
+  return mostStated(answers.filter((meta) => distance(meta) === least), features);
 }
 
 /** Forward lookup of a folded word in the morphology map. */

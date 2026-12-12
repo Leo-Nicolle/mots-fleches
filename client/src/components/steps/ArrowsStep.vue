@@ -75,6 +75,7 @@ import { applyArrows, exitsOf, fedSlot, feederCell, proposeArrows, slotsWithoutA
 import { cellName, slotIndex } from "../../js/slots";
 import MentionLink from "./MentionLink.vue";
 import { cellMention, slotMention, useMentions } from "../../js/mentions";
+import { history } from "../../js/history";
 import "./steps.css";
 
 const props = defineProps<{
@@ -115,6 +116,7 @@ function slotLabel({ bounds, dir }: { bounds: Bounds; dir: Direction }) {
 }
 function setArrow(exit: Exit, arrow: ArrowDir) {
   props.grid.setArrow(props.focus, exit.index, arrow);
+  history.label("set-arrow");
   emit("update");
 }
 
@@ -136,6 +138,7 @@ const proposals = computed(() => {
 });
 function propose() {
   applyArrows(props.grid, proposals.value);
+  history.label("place-arrows");
   emit("update");
 }
 </script>
@@ -157,6 +160,7 @@ function propose() {
 
 .feeds {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -164,6 +168,7 @@ function propose() {
 
 .mini-letters {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
 }
 

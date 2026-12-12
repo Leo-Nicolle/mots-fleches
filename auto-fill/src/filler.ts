@@ -1,4 +1,5 @@
 import { AC3Solver } from "./ac3-solver";
+import { knowabilityTax, type Knowability } from "./knowability";
 import { solutionQuality } from "./scoring";
 import type { DictionaryIndex } from "./dictionary-index";
 import type { BlockedCell, Direction, GridCell, ScoredWord, WordSlot } from "./ac3-solver";
@@ -20,6 +21,14 @@ export interface Placement {
 export interface FillOptions {
   /** Optional per-word priority (e.g. theme relevance). Higher = preferred. */
   priority?: Map<string, number>;
+  /**
+   * Optional per-word knowability (zipf). A *soft tax* added to each word's
+   * freedom score, so common words are tried first and the rare tail stays
+   * reachable as an escape — never a filter. See {@link knowabilityTax}.
+   */
+  knowability?: Knowability;
+  /** Weight of the knowability tax. Default 0 (off); 0.5 is the measured value. */
+  knowabilityWeight?: number;
   /**
    * Which slot to fill next.
    *
@@ -212,6 +221,8 @@ export class Filler {
     /** True once the search is cut short, which makes any "no fill" result a `budget`. */
     let stopped = false;
     const priority = options.priority;
+    const knowability = options.knowability;
+    const knowabilityWeight = options.knowabilityWeight ?? 0;
     const variableOrder = options.variableOrder ?? "mrv";
     const shouldStop = options.shouldStop ?? (() => false);
     const onPlacement = options.onPlacement;
@@ -224,15 +235,34 @@ export class Filler {
     const transCap = options.maxTranspositions ?? 4096;
     // Anytime mode: keep searching after the first solution to find a better one.
     const anytime = !!onSolution;
+    const tax = !!knowability && knowabilityWeight !== 0;
 
+    /**
+     * Order the candidates the search will actually try: theme relevance first,
+     * then freedom with the knowability tax folded in.
+     *
+     * The tax is applied **after** `suggest`'s cap, on purpose: ranking the whole
+     * domain before the cut makes the fill wander into harder regions (measured:
+     * an open 7×7 goes from 0.9 s to 6.3 s for no better words), while reordering
+     * the top `maxCandidates` moves the placed words up the zipf scale for the
+     * cost of one sort. See `.agents/notes/word-knowability.md`.
+     */
     const rank = (words: ScoredWord[]): ScoredWord[] => {
-      if (!priority) return words;
-      return words.slice().sort((a, b) => {
-        const pa = priority.get(a.word) ?? 0;
-        const pb = priority.get(b.word) ?? 0;
-        if (pa !== pb) return pb - pa;
-        return b.score - a.score;
-      });
+      if (!priority && !tax) return words;
+      const bonus = tax
+        ? words.map((w) => knowabilityTax(knowability, w.word, knowabilityWeight))
+        : null;
+      return words
+        .map((w, i) => ({ w, blend: w.score + (bonus ? bonus[i] : 0) }))
+        .sort((a, b) => {
+          if (priority) {
+            const pa = priority.get(a.w.word) ?? 0;
+            const pb = priority.get(b.w.word) ?? 0;
+            if (pa !== pb) return pb - pa;
+          }
+          return b.blend - a.blend;
+        })
+        .map((e) => e.w);
     };
 
     const solver = new AC3Solver(this.dict);
@@ -308,7 +338,7 @@ export class Filler {
 
     const recordSolution = (): void => {
       solutions++;
-      const quality = solutionQuality(placements, scores, priority);
+      const quality = solutionQuality(placements, scores, priority, knowability);
       if (!best || quality > best.quality) {
         best = { placements: placements.slice(), quality };
         onSolution?.(placements.slice(), quality);

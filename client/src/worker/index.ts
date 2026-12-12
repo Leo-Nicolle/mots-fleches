@@ -26,6 +26,8 @@ import type {
 } from "./utils/theme-construct";
 import type { AgreementIssue } from "./utils/definition-search";
 import { offensiveWords } from "./utils/offensive-words";
+import { isVectorAsset } from "./utils/vector-asset";
+import { decodeFreq } from "./utils/frequency";
 
 export type Events = {
   "run-result": CellProba[][];
@@ -315,10 +317,11 @@ class WorkerController extends EventEmitter<Events> {
   /**
    * The theme's vocabulary for a `rows × cols` grid (near-duplicates removed):
    * the top `n`, or with `perBand` up to that many words per length band.
+   * `picks` broaden the search around the `seeds` they are close to.
    */
-  themeVocabulary(theme: string, rows: number, cols: number, n = 40, perBand = 0) {
+  themeVocabulary(seeds: string[], picks: string[], rows: number, cols: number, n = 40, perBand = 0) {
     this.loadingPromise.then(() => {
-      this._postMessage("vocab", JSON.stringify({ theme, rows, cols, n, perBand }), this.themeWorkerId);
+      this._postMessage("vocab", JSON.stringify({ seeds, picks, rows, cols, n, perBand }), this.themeWorkerId);
     });
   }
 
@@ -380,6 +383,14 @@ class WorkerController extends EventEmitter<Events> {
     return this.loadingPromise.then(() =>
       this.getDeepPool().exploreUnblocks(grid, options)
     );
+  }
+
+  /**
+   * Rearranged layouts that make the grid fillable, best first: for a grid no
+   * single edit can fix ({@link exploreUnblocks} found nothing). Takes ~12 s.
+   */
+  repairLayout(grid: Grid): Promise<UnblockSolution[]> {
+    return this.loadingPromise.then(() => this.getDeepPool().repairLayout(grid));
   }
 
   private getDeepPool(): DeepPool {
@@ -519,6 +530,8 @@ class WorkerController extends EventEmitter<Events> {
   }
 
   private _loadThemeVectors(locale: string) {
+    // Never rank this locale's words with the previous locale's vectors.
+    this.themeWorker.postMessage({ clearVectors: true });
     fetch(`/${locale}.vec.bin`)
       .then((response) => {
         if (!response.ok) {
@@ -526,9 +539,15 @@ class WorkerController extends EventEmitter<Events> {
         }
         return response.arrayBuffer();
       })
-      .then((buffer) =>
-        this.themeWorker.postMessage({ type: "loaded", buffer }, [buffer])
-      )
+      .then((buffer) => {
+        // The user switched language again while this was downloading.
+        if (this.locale !== locale) return;
+        // An SPA fallback answers a missing file with index.html and a 200.
+        if (!isVectorAsset(buffer)) {
+          throw new Error(`no embedding asset for ${locale}`);
+        }
+        this.themeWorker.postMessage({ type: "loaded", buffer }, [buffer]);
+      })
       .catch((err) =>
         console.warn("[worker] theme vectors unavailable:", err.message || err)
       );
@@ -546,33 +565,40 @@ class WorkerController extends EventEmitter<Events> {
       })
       .then(
         (data) =>
-          new Promise<{ words: string[]; definitions: string; morphoMap: string }>(
-            (resolve, reject) => {
-              fflate.unzip(new Uint8Array(data), (err, decompressed) => {
-                if (err) {
-                  return reject(err);
-                }
-                // The morphology map is `morphalou-map.txt` for fr-fr (built
-                // from Morphalou) and `morpho-map.txt` for a locale built from a
-                // UD treebank (es-es, en-en). A locale without either gets no
-                // lemma fallback, which the resolver tolerates.
-                const morphoEntry =
-                  decompressed["morpho-map.txt"] ?? decompressed["morphalou-map.txt"];
-                return resolve({
-                  words: new TextDecoder()
-                    .decode(decompressed["dico.txt"])
-                    .trim()
-                    .split(","),
-                  definitions: new TextDecoder()
-                    .decode(decompressed["definitions.txt"])
-                    .trim(),
-                  morphoMap: morphoEntry
-                    ? new TextDecoder().decode(morphoEntry).trim()
-                    : "",
-                });
+          new Promise<{
+            words: string[];
+            definitions: string;
+            morphoMap: string;
+            frequencies: Uint8Array | null;
+          }>((resolve, reject) => {
+            fflate.unzip(new Uint8Array(data), (err, decompressed) => {
+              if (err) {
+                return reject(err);
+              }
+              // The morphology map is `morphalou-map.txt` for fr-fr (built
+              // from Morphalou) and `morpho-map.txt` for a locale built from a
+              // UD treebank (es-es, en-en). A locale without either gets no
+              // lemma fallback, which the resolver tolerates.
+              const morphoEntry =
+                decompressed["morpho-map.txt"] ?? decompressed["morphalou-map.txt"];
+              return resolve({
+                words: new TextDecoder()
+                  .decode(decompressed["dico.txt"])
+                  .trim()
+                  .split(","),
+                definitions: new TextDecoder()
+                  .decode(decompressed["definitions.txt"])
+                  .trim(),
+                morphoMap: morphoEntry
+                  ? new TextDecoder().decode(morphoEntry).trim()
+                  : "",
+                // Knowability grades, one per word above, in the same order. A
+                // locale zipped before `scripts/build-frequency.mjs` ran has
+                // none: the app then ranks every word equally.
+                frequencies: decodeFreq(decompressed["freq.bin"]),
               });
-            }
-          )
+            });
+          })
       );
   }
 
@@ -633,14 +659,17 @@ class WorkerController extends EventEmitter<Events> {
       api.db.getWords() as Promise<string[]>,
       api.db.getBannedWords() as Promise<string[]>,
     ])
-      .then(([{ words, definitions, morphoMap }, userWords, bannedWords]) => {
+      .then(([{ words, definitions, morphoMap, frequencies }, userWords, bannedWords]) => {
+      // The user switched language again while this one was downloading: its
+      // dictionary must not replace the newer one. Wait for that load instead.
+      if (this.locale !== locale) return this.loadingPromise;
       for (let i = 0; i < userWords.length; i++) {
         words.push(userWords[i]);
       }
       // The deep pool, when it exists, must index the same dictionary as the
       // always-on workers. A pool that has not been created yet reads this on
       // creation, so a session that never asks for a proof never pays for it.
-      this.dictionary = { words, bannedWords, autoBanned: offensiveWords(locale) };
+      this.dictionary = { words, bannedWords, autoBanned: offensiveWords(locale), frequencies };
       this.spacedForms = buildSpacedForms(words);
       this.displayForms = buildDisplayForms(words);
       setDisplayForms(this.displayForms);
@@ -659,6 +688,9 @@ class WorkerController extends EventEmitter<Events> {
             words,
             flags: this.flagsBuffer,
             bannedWords,
+            // Only the suggestion worker ranks words for a human to read; the
+            // search / deep / theme workers keep taking the plain word list.
+            frequencies,
           },
           this.suggestionWorkerId,
           "loaded"
@@ -669,7 +701,7 @@ class WorkerController extends EventEmitter<Events> {
             morphoMap,
             // The definition worker resolves clues per locale (closed-class
             // tables, note wording, POS model): it needs to know which one.
-            locale: this.locale,
+            locale,
           },
           this.definitionWorkerId,
           "loaded"
@@ -679,6 +711,9 @@ class WorkerController extends EventEmitter<Events> {
             words,
             bannedWords,
             autoBanned: this.dictionary.autoBanned,
+            // The theme worker generates grids (resolve / next / finish /
+            // deepen / construct), so it ranks with knowability too.
+            frequencies,
           },
           this.themeWorkerId,
           "loaded"
@@ -694,11 +729,13 @@ class WorkerController extends EventEmitter<Events> {
           )
         )
         .then((distribution) => {
+          if (this.locale !== locale) return this.loadingPromise;
           this.distribution = distribution;
           return this.emit("locale-changed");
         });
     })
       .catch((err) => {
+        if (this.locale !== locale) return this.loadingPromise;
         // Anything above (dictionary fetch, getWords, or a worker that never
         // reported "loaded") ends up here. Always settle loadingPromise and
         // fire locale-changed so the app doesn't hang forever.
@@ -812,15 +849,15 @@ class WorkerController extends EventEmitter<Events> {
    * for their acks. The definition worker has no dictionary, so it is skipped.
    */
   private _replayDictionary(dictionary: DeepDictionary): Promise<void> {
-    const { words, bannedWords, autoBanned } = dictionary;
+    const { words, bannedWords, autoBanned, frequencies } = dictionary;
     return Promise.all([
       this.promisifiedCall({ words, bannedWords }, this.searchWorkerId, "loaded"),
       this.promisifiedCall(
-        { words, flags: this.flagsBuffer, bannedWords },
+        { words, flags: this.flagsBuffer, bannedWords, frequencies },
         this.suggestionWorkerId,
         "loaded"
       ),
-      this.promisifiedCall({ words, bannedWords, autoBanned }, this.themeWorkerId, "loaded"),
+      this.promisifiedCall({ words, bannedWords, autoBanned, frequencies }, this.themeWorkerId, "loaded"),
     ]).then(() => {
       // Reloads an existing pool, or feeds the dictionary a lazily created one
       // will read. AC-3 domains in the panel come from these workers, so the

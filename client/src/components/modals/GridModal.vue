@@ -72,6 +72,7 @@ import { Grid } from "grid";
 import generate, { generateExtension } from "../../js/maze-generator";
 import { api } from "../../api";
 import { workerController } from "../../worker";
+import { history } from "../../js/history";
 import type { GroupSummary } from "database";
 const grid = defineModel<Grid>('grid', { required: true });
 defineProps<{
@@ -102,6 +103,7 @@ function onRandomize() {
     .then(() => workerController.getDistribution())
     .then((distribution) => {
       generate({ grid: grid.value, distribution });
+      history.commit("regenerate");
       randomConfirmVisible.value = false;
       generating.value = false;
     });
@@ -167,6 +169,7 @@ function resize(rows: number, cols: number) {
       workerController.getDistribution().then((distribution) => {
         generate({ grid: g, distribution });
         grid.value = g;
+        history.commit("resize");
         api.saveGrid(g);
       });
       return;
@@ -175,10 +178,12 @@ function resize(rows: number, cols: number) {
       workerController.getDistribution().then((distribution) => {
         generateExtension({ grid: g, distribution, oldRows, oldCols });
         grid.value = g;
+        history.commit("resize");
         api.saveGrid(g);
       });
       return;
     }
+    history.commit("resize");
     api.saveGrid(g);
   });
 }

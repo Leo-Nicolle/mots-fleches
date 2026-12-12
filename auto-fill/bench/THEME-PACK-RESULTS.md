@@ -81,6 +81,91 @@ What it took (each measured):
   capped at budget / 5 (a stuck fill moved on instead of eating the budget:
   20×13 75 % → 100 %).
 
+## Re-measured (2026-12-10, engine `5b55f69` "better generator")
+
+The "current engine" table above is the **2026-12-06** engine (`e51a7ba`).
+`5b55f69` then tuned the shaper for *grid quality* (no clue cells side by side,
+1- and 2-letter cuts penalised, feeder cuts, corner anchors — see
+[`GRID-QUALITY.md`](./GRID-QUALITY.md)), and that is where the numbers below
+come from. Same bench, same data (`fr-fr.zip`, 460 587 forms; `fr-fr.vec.bin`),
+5 seeds × 6 themes, 3 s budget, **0 audit failures**. Reproduced byte for byte on
+a `git worktree` of `HEAD`, so this is the commit's trade-off and not the
+in-progress knowability work (which is opt-in: the bench passes no `knowability`
+and `solutionQuality` without a map is unchanged).
+
+| grid | K | packed | solved | placed | cov | median | p90 | 2-letter | words/clue | touching | dens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 9×9 | 12 | 4.9 | 100 % | 4.6 | 32 % | 58 ms | 130 ms | 16 % | 1.58 | 1.4 | 21 % |
+| 10×10 | 12 | 6.0 | 100 % | 5.5 | 32 % | 46 ms | 102 ms | 17 % | 1.58 | 2.6 | 22 % |
+| 13×13 | 21 | 9.2 | 100 % | 8.5 | 30 % | 151 ms | 1927 ms | 13 % | 1.63 | 2.8 | 20 % |
+| 13×13 | 24 | 9.3 | 100 % | 9.3 | 33 % | 126 ms | 232 ms | 14 % | 1.58 | 2.9 | 21 % |
+| 20×13 | 12 | 10.1 | 100 % | 9.9 | 24 % | 215 ms | 792 ms | 10 % | 1.69 | 3.6 | 19 % |
+| 20×13 | 24 | 12.5 | 100 % | 12.3 | 29 % | 215 ms | 1385 ms | 11 % | 1.66 | 4.2 | 20 % |
+| 20×13 | 32 | 13.9 | 100 % | 13.2 | 30 % | 387 ms | 1284 ms | 13 % | 1.66 | 3.9 | 20 % |
+
+**Verdict: fewer theme words, better grids.**
+
+| | before → now |
+|---|---|
+| theme words kept | **−7 to −14 %** (20×13/K=24: 14.3 → 12.3) |
+| theme-letter coverage | **−3 to −7 points** (35–36 % → 24–33 %) |
+| 2-letter words | **−1 to −9 points** (19–21 % → 10–17 %) |
+| avg word length | 4.1 → **4.2–4.7** |
+| words per clue cell | 1.49–1.58 → **1.58–1.69** |
+| clue cells touching | 1.2–5.5 → **1.4–4.2** |
+| clue density | 21–22 % → 19–22 % |
+| time | about the same median; p90 worse at 13×13/K=21 (0.46 → 1.9 s) |
+
+The cost is documented where it was paid: forbidding touching clue cells drops
+~2 theme words ([`theme-pack.md`](../../.agents/notes/theme-pack.md), "Against a
+commercial magazine"), because a theme closure sometimes leaves no legal cut
+beside it. A 3 s budget then spends the difference on shapes (13×13/K=21: 8.0
+shape attempts per grid, against ~1.0 in the 2026-12-06 engine).
+
+### What those theme words bought
+
+The same engine, re-measured 2026-12-10 with the benches of
+[`GRID-QUALITY.md`](./GRID-QUALITY.md) — `GRIDS=ocr/grids-ocr.md
+SIZES=13×20,13×21 SEEDS=6 npx vite-node auto-fill/bench/reference-grids.ts`
+(45 magazine grids as the target, best-of-N in 1 s) and `grid-quality.ts` with
+`QUALITY_MS=1000`. Every "now" number of that report reproduces:
+
+| 13×20 / 13×21 | before | now | magazine (45) |
+|---|---|---|---|
+| checked letters | 90 % | **95 %** | 98 % |
+| 2-letter words | 16 % | **10–11 %** | 9 % |
+| ≤3-letter words | 38 % | **33–34 %** | 34 % |
+| clue cells side by side | 7 % | **2–3 %** | 1 % |
+| theme words | 14.2 | 13.3 / 13.7 | — |
+| solved | 35/36 | 36/36 | — |
+
+| 10×10 / 13×13 (theme) | before → now |
+|---|---|
+| checked | 91 → **95 %** / 92 → **95 %** |
+| 2-letter | 12 → 12 % / 10 → **9 %** |
+| touching | 6 → **2 %** / 5 → **2 %** |
+| theme words | 5.9 → 5.6 / 9.1 → 8.8 |
+
+Spacing and connectivity (the layout table of `GRID-QUALITY.md`, 13×20/13×21
+versus the magazine): islands **1.08 → 1.00** (the "one grid in twelve was two
+grids" bug is gone), seam crossings **5.8 → 7.3 / 7.2** (magazine 13.2), seam φ
+0.05 (worst 0.02, magazine 0.08), cut words 2.2, bridges 2.4 / 2.0 (users 2.7 /
+2.9). Spacing stays spread rather than clustered (Clark–Evans R 1.30 vs 1.61)
+and region-to-region is still less even (block CV 0.62 vs 0.47) — the two gaps
+the magazine comparison already lists.
+
+So the −7 to −14 % of theme words above **is** this column: the look-ahead
+packing (`PackOptions.leftover`), the touching rule with its fallback, the
+1-letter cut weight and corner anchors. Not a regression — the price, paid once,
+on a report written before it was paid. The client path also softens the price:
+it builds best-of-N in 1 s (`qualityMs: 1000`), and at 13×20 that keeps **13.3**
+theme words (against 12.3 in the plain 3 s bench above).
+
+**K=21 is no longer the sweet spot at 13×13.** With 10 seeds: K=21 keeps 8.6
+theme words (p90 1.1 s), K=24 keeps 9.1 (p90 0.39 s) — the pool size the
+"word-count adaptation" section recommends is now the worse of the two. Worth
+re-tuning `clamp(round(cells / 8), 12, 32)` or the pack order before shipping.
+
 ## Earlier results (walls allowed, 24 % density floor)
 
 `K` = words requested (top-K by theme similarity). `packed` = placed by the
