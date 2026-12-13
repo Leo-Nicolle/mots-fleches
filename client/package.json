@@ -1,6 +1,6 @@
 {
   "name": "client",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "scripts": {
     "dev": "vite -c vite.config.ts",
     "build": "vite build",
