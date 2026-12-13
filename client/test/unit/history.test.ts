@@ -16,6 +16,18 @@ beforeEach(() => {
 const text = (x: number, y: number) => grid.cells[y][x].text;
 
 describe("history", () => {
+  it("reports each recorded edit by name, and nothing when the grid did not change", () => {
+    const names: string[] = [];
+    h.attach(() => grid, (name) => names.push(name));
+    h.commit("edit");
+    grid.setText({ x: 0, y: 0 }, "A");
+    h.label("place-word");
+    h.commit();
+    h.undo();
+    h.redo();
+    expect(names).toEqual(["place-word"]);
+  });
+
   it("undoes and redoes a step", () => {
     grid.setText({ x: 0, y: 0 }, "A");
     h.commit("type-letters");

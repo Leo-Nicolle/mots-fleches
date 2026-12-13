@@ -1,7 +1,26 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 
-export default defineConfig({
+const publicDir = fileURLToPath(new URL("./public/", import.meta.url));
+
+/** Content hash of the files `src/worker/utils/asset-url.ts` versions, by URL. */
+function assetVersions(): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(publicDir)
+      .filter((name) => /\.(zip|vec\.bin|wasm)$|-upos\.bin$/.test(name))
+      .map((name) => [
+        `/${name}`,
+        createHash("sha256").update(readFileSync(publicDir + name)).digest("hex").slice(0, 12),
+      ])
+  );
+}
+
+export default defineConfig(({ command }) => ({
+  define:
+    command === "build" ? { __ASSET_VERSIONS__: JSON.stringify(assetVersions()) } : {},
   worker: {
     // The app creates workers with `{ type: "module" }`, so the worker bundles
     // must be emitted as ES modules. The default is "iife" (classic workers),
@@ -37,4 +56,4 @@ export default defineConfig({
   server: {
     port: 5173,
   },
-});
+}));

@@ -120,7 +120,11 @@ function findUnblocks() {
       const grid = toRaw(props.grid);
       const single = await workerController.exploreUnblocks(grid, { maxEdits: MAX_EDITS });
       // Several blocks at once: no single edit helps, rearrange the clue cells.
-      return single.length ? single : workerController.repairLayout(grid);
+      if (single.length) return single;
+      const repaired = await workerController.repairLayout(grid);
+      if (repaired.length) return repaired;
+      // The letters themselves are the problem: find which word has to go.
+      return workerController.exploreUnblocks(grid, { maxEdits: MAX_EDITS, clearAnyWord: true });
     },
     (result) => {
       solutions.value = result;

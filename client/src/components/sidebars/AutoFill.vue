@@ -42,7 +42,7 @@
           </button>
           <div class="au-row">
             <button type="button" class="mf-btn" @click="acceptOne">{{ $t("auto.acceptOne") }}</button>
-            <button type="button" class="mf-btn" @click="start">{{ $t("auto.another") }}</button>
+            <button type="button" class="mf-btn" @click="another">{{ $t("auto.another") }}</button>
           </div>
         </template>
         <p class="au-hint">{{ $t("auto.hint") }}</p>
@@ -52,6 +52,7 @@
         <template v-if="deepening">
           {{ $t("theme.depth") }} {{ progress?.depth ?? 0 }} · {{ $t("theme.solutionsFound") }} {{ progress?.solutions ?? 0 }}
         </template>
+        <template v-else-if="noOther">{{ $t("auto.noOther") }}</template>
         <template v-else-if="best">{{ $t("auto.ready", { n: best.placements.length }, best.placements.length) }}</template>
       </div>
 
@@ -71,10 +72,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import type { UnblockSolution } from "auto-fill";
+import type { Placement, UnblockSolution } from "auto-fill";
 import type { Grid } from "grid";
 import { workerController } from "../../worker";
-import { postEvent } from "../../js/telemetry";
+import { trackFillResult, trackFillRun } from "../../js/telemetry";
 import { gridSlots } from "../../js/gridProgress";
 import {
   clearPreview,
@@ -111,6 +112,13 @@ const best = ref<DeepenSolution | null>(null);
 const result = ref<DeepenResult | null>(null);
 /** The grid's edit counter when `best` was found: it is stale after any edit. */
 let bestEdits = -1;
+/** Proposals already shown for the grid as it is: "another one" avoids them. */
+let seen: Placement[][] = [];
+/** The proposal to come back to when the search finds no other one. */
+let previous: DeepenSolution | null = null;
+/** The grid's edit counter when the running search started. */
+let searchEdits = -1;
+const noOther = ref(false);
 /**
  * True when the deepen ladder was **cut** rather than reaching a verdict, so the
  * UI says "search cut short" instead of "this grid cannot be finished"
@@ -132,13 +140,29 @@ const locked = computed(() => {
 
 function start() {
   if (deepening.value) return;
+  seen = [];
+  previous = null;
+  search();
+}
+
+function another() {
+  if (deepening.value) return;
+  if (!best.value || bestEdits !== props.edits) return start();
+  previous = best.value;
+  if (!seen.includes(previous.placements)) seen.push(previous.placements);
+  search();
+}
+
+function search() {
+  searchEdits = props.edits;
   deepening.value = true;
   progress.value = null;
   result.value = null;
   best.value = null;
+  noOther.value = false;
   clearPreview(props.grid);
-  postEvent("theme-deepen");
-  workerController.deepenGrid(themeQuery(s), props.grid, 50, 5000);
+  trackFillRun("auto");
+  workerController.deepenGrid(themeQuery(s), props.grid, 50, 5000, seen);
 }
 
 function onSolution(sol: DeepenSolution) {
@@ -153,7 +177,20 @@ function onProgress(p: DeepenProgress) {
 function onResult(r: DeepenResult) {
   if (!deepening.value) return;
   deepening.value = false;
+  if (r.status === "unsolved" && previous) {
+    trackFillResult("auto", "no-other");
+    // No *other* fill: the grid is not blocked, the last proposal still holds.
+    // It was made for the grid as it was when the search started.
+    if (searchEdits === props.edits) {
+      best.value = previous;
+      bestEdits = props.edits;
+      noOther.value = true;
+      previewBest();
+    }
+    return;
+  }
   result.value = r;
+  trackFillResult("auto", cut.value ? "cut" : r.status);
   best.value = r.placements.length ? { placements: r.placements, quality: r.quality } : null;
   bestEdits = props.edits;
   if (r.status === "solved") previewBest();
@@ -162,7 +199,11 @@ function onResult(r: DeepenResult) {
 // A verdict is about the grid it was reached on.
 watch(
   () => props.edits,
-  () => (result.value = null)
+  () => {
+    result.value = null;
+    noOther.value = false;
+    seen = [];
+  }
 );
 
 /** The fix came with a complete fill of the fixed grid: offer it right away. */

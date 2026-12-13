@@ -919,7 +919,9 @@ export function deepenGrid(
   onSolution: (s: DeepenSolution) => void,
   onProgress: (p: DeepenProgress) => void,
   shouldStop?: () => boolean,
-  known: KnowledgeOptions = {}
+  known: KnowledgeOptions = {},
+  /** Fills the user has already seen: look for another one. */
+  avoid: Placement[][] = []
 ): DeepenResult {
   if (!dict) {
     // Nothing ran at all, so there is no verdict to report — and
@@ -939,6 +941,7 @@ export function deepenGrid(
     timeBudgetMs,
     shouldStop,
     variableOrder: "longest-first",
+    avoid,
     onSolution: (placements, quality) => onSolution({ placements, quality }),
     onProgress,
   });

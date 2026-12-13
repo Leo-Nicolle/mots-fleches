@@ -83,6 +83,13 @@ export interface FillOptions {
    */
   onSolution?: (placements: Placement[], quality: number) => void;
   /**
+   * Fills the user has already seen (anytime mode only): never returned again,
+   * and their words are tried after the others, so the next fill is really
+   * another one instead of the same one with its last letter changed. With this
+   * set, an `"exhausted"` only means "no *other* fill".
+   */
+  avoid?: Placement[][];
+  /**
    * Periodic progress callback, throttled to at most one call per
    * `progressIntervalMs` (default 100ms → ≤ 10 Hz) so postMessage-style
    * consumers are not flooded.
@@ -236,6 +243,8 @@ export class Filler {
     // Anytime mode: keep searching after the first solution to find a better one.
     const anytime = !!onSolution;
     const tax = !!knowability && knowabilityWeight !== 0;
+    const avoid = (options.avoid ?? []).filter((fill) => fill.length > 0);
+    const seenWords = new Set(avoid.flatMap((fill) => fill.map((p) => p.word)));
 
     /**
      * Order the candidates the search will actually try: theme relevance first,
@@ -248,7 +257,7 @@ export class Filler {
      * cost of one sort. See `.agents/notes/word-knowability.md`.
      */
     const rank = (words: ScoredWord[]): ScoredWord[] => {
-      if (!priority && !tax) return words;
+      if (!priority && !tax && !seenWords.size) return words;
       const bonus = tax
         ? words.map((w) => knowabilityTax(knowability, w.word, knowabilityWeight))
         : null;
@@ -260,6 +269,8 @@ export class Filler {
             const pb = priority.get(b.w.word) ?? 0;
             if (pa !== pb) return pb - pa;
           }
+          const seen = Number(seenWords.has(a.w.word)) - Number(seenWords.has(b.w.word));
+          if (seen) return seen;
           return b.blend - a.blend;
         })
         .map((e) => e.w);
@@ -336,7 +347,14 @@ export class Filler {
     let solutions = 0;
     let lastProgressAt = 0;
 
+    /** The letters on the grid are those of a fill to avoid. */
+    const alreadySeen = (): boolean =>
+      avoid.some((fill) =>
+        fill.every((p) => p.cells.every(({ x, y }, i) => text[y][x] === p.word[i]))
+      );
+
     const recordSolution = (): void => {
+      if (alreadySeen()) return;
       solutions++;
       const quality = solutionQuality(placements, scores, priority, knowability);
       if (!best || quality > best.quality) {

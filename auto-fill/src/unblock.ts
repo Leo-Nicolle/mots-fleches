@@ -279,6 +279,13 @@ export interface ExploreOptions {
   /** Ladder forwarded to the deep tier; tests use e.g. `[Infinity]`. */
   tiers?: readonly number[];
   /**
+   * Try clearing **every** word that holds letters, instead of the edits next
+   * to the diagnosed squares. A clash is reported where two words finally
+   * disagree, but the word to blame may be several crossings away. Last resort:
+   * it erases letters the user typed. Default false.
+   */
+  clearAnyWord?: boolean;
+  /**
    * Called by {@link exploreUnblocks} for each solution as it is verified, in
    * discovery order (not rank order). Ignored by {@link planUnblockEdits} and
    * {@link verifyUnblockCandidate}: a sharded pool streams as its workers
@@ -594,6 +601,7 @@ interface ExploreSettings {
   maxNodesPerEdit: number;
   priority: Map<string, number> | undefined;
   tiers: readonly number[] | undefined;
+  clearAnyWord: boolean;
   shouldStop: (() => boolean) | undefined;
   /** Absolute wall-clock deadline, or `null` when the exploration is unbounded. */
   deadline: number | null;
@@ -607,6 +615,7 @@ function normalizeOptions(options: ExploreOptions): ExploreSettings {
     maxNodesPerEdit: options.maxNodesPerEdit ?? DEFAULT_MAX_NODES_PER_EDIT,
     priority: options.priority,
     tiers: options.tiers,
+    clearAnyWord: options.clearAnyWord ?? false,
     shouldStop: options.shouldStop,
     deadline:
       options.timeBudgetMs !== undefined ? Date.now() + options.timeBudgetMs : null,
@@ -710,6 +719,9 @@ function planContext(
     // from every slot it names, deduped, so the search that proved the grid
     // dead is what the edits are derived from.
     seeds = witnessSeeds(dict, cells, diagnosis, probe.deadSlots, "search");
+  }
+  if (settings.clearAnyWord) {
+    seeds = clearWordSeeds(cells, diagnosis, blockedKeys.size > 0 || diagnosis.hasDeadEnd ? "ac3" : "search");
   }
 
   return {
@@ -971,6 +983,19 @@ function witnessSeeds(
   }
 
   return out;
+}
+
+/** One `clear-slot` per word holding letters ({@link ExploreOptions.clearAnyWord}). */
+function clearWordSeeds(
+  cells: GridCell[][],
+  res: SolverResult,
+  provenance: "ac3" | "search"
+): SeededEdit[] {
+  return res.slots.flatMap((slot) => {
+    const filled = filledCells(slot, cells);
+    if (filled.length === 0) return [];
+    return [{ edit: { type: "clear-slot", slotId: slot.id, cells: filled }, provenance }];
+  });
 }
 
 /** The squares of `slot` that currently hold a letter (what `clear-slot` removes). */

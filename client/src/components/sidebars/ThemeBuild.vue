@@ -190,7 +190,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Grid } from "grid";
 import { workerController } from "../../worker";
-import { postEvent } from "../../js/telemetry";
+import { postEvent, trackFillResult, trackFillRun } from "../../js/telemetry";
 import { displayWord } from "../../js/wordDisplay";
 import { history } from "../../js/history";
 import {
@@ -273,7 +273,7 @@ function addSeed() {
     if (s.seeds.some((x) => x.toLowerCase() === w.toLowerCase())) continue;
     s.seeds.push(w);
   }
-  if (words.length) postEvent("theme-autocomplete");
+  if (words.length) postEvent("theme-seed");
 }
 function removeSeed(w: string) {
   s.seeds = s.seeds.filter((x) => x !== w);
@@ -414,7 +414,7 @@ function build() {
   if (building.value) return;
   building.value = true;
   clearPreview(props.grid);
-  postEvent("theme-construct");
+  trackFillRun("theme");
   workerController.constructTheme({
     rows: props.grid.rows,
     cols: props.grid.cols,
@@ -427,6 +427,7 @@ function build() {
 function onConstructResult(result: ConstructThemeResult) {
   if (!building.value) return;
   building.value = false;
+  trackFillResult("theme", result.status);
   s.build = result;
   if (result.status !== "solved") return;
   if (result.rows !== props.grid.rows || result.cols !== props.grid.cols) return;

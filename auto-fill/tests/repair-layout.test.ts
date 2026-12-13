@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadWords, mulberry32 } from "../bench/bench-data";
 import { DictionaryIndex } from "../src/dictionary-index";
 import { rankRepairs, repairLayout } from "../src/repair-layout";
+import { exploreUnblocks } from "../src/unblock";
 import type { UnblockSolution } from "../src/unblock";
 import { buildRawSlots } from "../src/slots";
 import type { GridCell } from "../src/ac3-solver";
@@ -84,5 +85,36 @@ describe("repairLayout", () => {
     const solution = repairLayout(dict, open, { timeBudgetMs: 3000, rng: mulberry32(1) });
     expect(solution!.edits).toEqual([]);
     expect(solution!.placements).toHaveLength(buildRawSlots(open).length);
+  });
+});
+
+/** A real 10×12 grid: column 9 cannot satisfy rows 2–5, whose letters come from two long words. */
+const BLOCKED_BY_LETTERS = [
+  "#C#.#.#F#.",
+  "PARAMETREE",
+  "#TUBA#.AM.",
+  ".A#RIA#GI.",
+  "#LAI#..IE.",
+  "COPTE#.LT.",
+  "#G.#...IT#",
+  ".U#FIA#SET",
+  "#EPIERRERA",
+  ".R...#.RAL",
+  "#A..#..#IL",
+  ".I.#..#.SE",
+];
+
+describe("a grid blocked by its letters", () => {
+  it("finds the far-away words to clear when no edit near the clash helps", { timeout: 60_000 }, () => {
+    const cells = parse(BLOCKED_BY_LETTERS);
+    const slots = buildRawSlots(cells);
+    expect(exploreUnblocks(dict, cells, slots)).toEqual([]);
+
+    const solutions = exploreUnblocks(dict, cells, slots, { clearAnyWord: true });
+    const cleared = solutions.map(({ edits }) =>
+      edits.flatMap((e) => (e.type === "clear-slot" ? e.cells.map(({ x, y }) => cells[y][x].text) : ["?"])).join("")
+    );
+    expect(cleared).toEqual(["FRAGILISER", "EMIETTERAIS"]);
+    for (const { placements } of solutions) for (const { word } of placements) expect(words).toContain(word);
   });
 });

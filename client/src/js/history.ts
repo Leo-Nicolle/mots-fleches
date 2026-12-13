@@ -28,6 +28,7 @@ export type HistoryLabel =
   | "unblock"
   | "make-definition"
   | "agreement-fix"
+  | "place-word"
   | "apply-suggestion"
   | "auto-wrap"
   | "resize"
@@ -104,6 +105,7 @@ function snapshot(grid: Grid): Snapshot {
 
 export function createHistory(now: () => number = () => Date.now()) {
   let getGrid: () => Grid | undefined = () => undefined;
+  let onCommit: ((label: HistoryLabel) => void) | undefined;
   let baseline: Snapshot | null = null;
   let pending: { label: HistoryLabel; opts?: CommitOptions } | null = null;
   const undoStack = shallowRef<HistoryStep[]>([]);
@@ -114,9 +116,13 @@ export function createHistory(now: () => number = () => Date.now()) {
     triggerRef(redoStack);
   }
 
-  /** Follow this grid (a getter, so a replaced grid object is followed too). */
-  function attach(getter: () => Grid | undefined) {
+  /**
+   * Follow this grid (a getter, so a replaced grid object is followed too).
+   * `committed` is told the name of each edit recorded, merged ones included.
+   */
+  function attach(getter: () => Grid | undefined, committed?: (label: HistoryLabel) => void) {
     getGrid = getter;
+    onCommit = committed;
     reset();
   }
 
@@ -198,6 +204,7 @@ export function createHistory(now: () => number = () => Date.now()) {
     }
     redoStack.value = [];
     touch();
+    onCommit?.(name);
     return true;
   }
 

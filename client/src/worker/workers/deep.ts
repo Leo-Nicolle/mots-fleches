@@ -32,7 +32,7 @@ import type {
 
 // Bump this token to force a new hashed chunk filename (same trick as
 // workers/theme.ts), so clients that cached an older worker get the new one.
-(globalThis as unknown as Record<string, string>).__workerBuild = "deep-1";
+(globalThis as unknown as Record<string, string>).__workerBuild = "deep-2";
 
 /**
  * Everything here places words by itself (proofs, unblocking suggestions), so
@@ -227,6 +227,7 @@ function deepOptions(options: DeepRequestOptions = {}): DeepOptions {
 function exploreOptions(options: DeepRequestOptions = {}): ExploreOptions {
   return {
     maxEdits: options.maxEdits,
+    clearAnyWord: options.clearAnyWord,
     maxNodesPerEdit: options.maxNodesPerEdit,
     tiers: options.tiers,
     timeBudgetMs: options.timeBudgetMs,

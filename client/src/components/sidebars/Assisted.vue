@@ -96,7 +96,7 @@ import { useI18n } from "vue-i18n";
 import type { Placement, UnblockSolution } from "auto-fill";
 import type { Grid } from "grid";
 import { workerController } from "../../worker";
-import { postEvent } from "../../js/telemetry";
+import { trackFillResult, trackFillRun } from "../../js/telemetry";
 import { displayWord } from "../../js/wordDisplay";
 import { crossingBounds, wordOfFill } from "../../js/slots";
 import { gridSlots } from "../../js/gridProgress";
@@ -287,7 +287,7 @@ function place(c: StepCandidate) {
   refusedWord.value = "";
   placing.value = true;
   preview(c);
-  postEvent("theme-place");
+  trackFillRun("assisted");
   workerController.verifyPlace(themeQuery(s), props.grid, c.word, sl.start, sl.direction);
 }
 
@@ -302,6 +302,7 @@ function place(c: StepCandidate) {
 function onPlaceResult(result: PlaceResult) {
   if (!placing.value) return;
   placing.value = false;
+  trackFillResult("assisted", result.status === "unknown" ? "cut" : result.status);
   const p = pending.value;
   pending.value = null;
   if (result.status !== "unsolved" && p) {

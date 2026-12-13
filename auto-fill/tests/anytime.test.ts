@@ -136,4 +136,29 @@ describe("AnytimeFiller", () => {
       expect(deep.placements.map((p) => p.word)).toContain("RAT");
     }
   });
+
+  it("gives another fill each time, then none, when told what was already seen", () => {
+    const words = ["BOT", "COT", "RAT", "CAT", "OOO", "OOA"].map(normalize);
+    const dict = new DictionaryIndex(words);
+    const cells = makeCells(3, 3, new Set(["0,1", "2,1"]));
+    const slots = buildSlots(cells, 3, 3);
+    const letters = (ps: Placement[]) => {
+      const out = new Map<string, string>();
+      ps.forEach((p) => p.cells.forEach((c, i) => out.set(`${c.x},${c.y}`, p.word[i])));
+      return [...out].sort().join("|");
+    };
+
+    const avoid: Placement[][] = [];
+    const seen = new Set<string>();
+    for (;;) {
+      const result = new AnytimeFiller(dict).search(cells, slots, { avoid });
+      if (result.status === "unsolved") break;
+      expect(seen.has(letters(result.placements))).toBe(false);
+      seen.add(letters(result.placements));
+      avoid.push(result.placements);
+    }
+    // Middle letter O: BOT, COT, OOO, OOA; middle letter A: RAT, CAT.
+    // Bridge OOO joins O to O (4 x 4), bridge OOA joins O to A (4 x 2).
+    expect(seen.size).toBe(24);
+  });
 });

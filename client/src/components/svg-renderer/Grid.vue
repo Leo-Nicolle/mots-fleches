@@ -24,7 +24,7 @@
         </g>
         <text :x="xText(cell)" :y="yText(cell) + textSize / 2 + offset" :alignment-baseline="alignBs" :dominant-baseline="alignBs"
           :font-family="textFontFamily" :font-weight="textFontWeight" :fill="textFontColor" :font-size="textSize"
-          :fill-opacity="isForced(cell) ? 0.3 : undefined" :class="{ forced: isForced(cell) }"
+          :fill-opacity="isPale(cell) ? 0.3 : undefined" :class="{ forced: isForced(cell) }"
           v-else-if="!cell.definition && exportOptions.texts">
           {{ cell.text || cell.suggestion || forcedAt(cell) }}
         </text>
@@ -118,6 +118,10 @@ function forcedAt(cell: Cell) {
 }
 function isForced(cell: Cell) {
   return !cell.text && !cell.suggestion && !!forcedAt(cell);
+}
+/** A letter nobody wrote yet: forced by the solver, or only proposed. */
+function isPale(cell: Cell) {
+  return !cell.text && (!!cell.suggestion || !!forcedAt(cell));
 }
 const emit = defineEmits<{
   /**

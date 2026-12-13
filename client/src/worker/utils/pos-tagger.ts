@@ -7,6 +7,8 @@
 // `/upos.wasm` is fetched and compiled once and each locale only brings its own
 // `*-upos.bin` weights. See `.agents/notes/rust-pos-tagger.md`.
 
+import { assetUrl } from "./asset-url";
+
 type NluExports = {
   memory: WebAssembly.Memory;
   nlu_alloc(len: number): number;
@@ -31,7 +33,7 @@ let loadedModel: string | null = null;
 let requestId = 0;
 
 async function fetchBytes(url: string): Promise<Uint8Array> {
-  const res = await fetch(url);
+  const res = await fetch(assetUrl(url));
   if (!res.ok) throw new Error(`fetch ${url}: ${res.status} ${res.statusText}`);
   return new Uint8Array(await res.arrayBuffer());
 }

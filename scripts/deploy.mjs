@@ -66,7 +66,7 @@ async function withAdminSources(fn) {
 const help = `
 Deploy utility script:
  -h --help: print help
- -w --fast -f deploy only client .js,.css,.html files
+ -w --fast -f deploy only the client (uploads only the changed files)
  -s --server Deploy the server only
  -c --config Deploy the nginx config and reload nginx
  -a --all deploy client + server folder, then refresh the API container
@@ -95,11 +95,20 @@ function composeArgsFor(target) {
     : '--env-file .env --profile production';
 }
 
+// Only ships the files whose content changed: most of the ~190MB build is word
+// vectors and dictionaries that rarely do.
+// - --checksum: every build rewrites all the mtimes, so they can't tell what changed.
+// - no -t/-a: unchanged files keep their remote mtime, hence their nginx ETag,
+//   so browsers don't download them again.
+// - --delay-updates/--delete-after: the new files are swapped in together once
+//   all are uploaded, then stale ones are removed, so the site stays up.
 async function deployClient(target = 'production') {
-  const remoteDir = remoteDirFor(target);
   const remoteAddress = remoteAddressFor(target);
-  await run(`ssh ${REMOTE_HOST} "rm -rf ${remoteDir}/public && mkdir -p ${remoteDir}/public"`);
-  await run(`scp -r client/dist/* ${remoteAddress}/public`);
+  // An empty build would make --delete wipe the live site.
+  if (!fs.existsSync(path.join(REPO_ROOT, 'client', 'dist', 'index.html'))) {
+    throw new Error('client/dist/index.html not found: build the client first');
+  }
+  await run(`rsync -rlz --checksum --delay-updates --delete-after --mkpath --stats --human-readable client/dist/ ${remoteAddress}/public/`);
 }
 
 // The Docker build context is scoped to server/api, so it can't reach the

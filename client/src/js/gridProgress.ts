@@ -1,5 +1,5 @@
 import { clueParagraphIndex } from "grid";
-import type { ArrowDir, Bounds, Cell, Direction, Grid } from "grid";
+import type { ArrowDir, Bounds, Cell, Direction, Grid, GridValidity } from "grid";
 import { getParagraph } from "./definitionText";
 import { normalizeClue } from "../worker/utils/normalize";
 import type { AgreementIssue } from "../worker/utils/definition-search";
@@ -181,6 +181,30 @@ export function computeProgress(grid: Grid): GridProgress {
     definitions,
     totalSlots: slots.length,
   };
+}
+
+/** `valid`: the grid is filled with known words. `completed`: nothing is left to do. */
+export type GridStage = "filled" | "valid" | "arrows" | "definitions" | "completed";
+
+/**
+ * What is done in this grid. Arrows and definitions come from the progress:
+ * `Grid.check` names one problem per word, so an incomplete word hides that it
+ * has no arrow either.
+ */
+export function gridStages(p: GridProgress, validity: GridValidity): Set<GridStage> {
+  const stages = new Set<GridStage>();
+  if (!p.totalSlots) return stages;
+  const problems = new Set(
+    [validity.horizontal, validity.vertical].flatMap((words) => Object.values(words).map((w) => w.problem))
+  );
+  if (!problems.has("incomplete")) {
+    stages.add("filled");
+    if (!problems.has("unknown")) stages.add("valid");
+  }
+  if (p.arrows === p.totalSlots) stages.add("arrows");
+  if (p.definitions === p.totalSlots) stages.add("definitions");
+  if (!problems.size) stages.add("completed");
+  return stages;
 }
 
 /** First step that is not finished: where a grid should reopen. */

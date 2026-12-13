@@ -32,6 +32,7 @@ server/api/src/routes/plausible.ts
 server/api/src/middleware/admin.ts
 server/api/src/services/grid-progress.ts
 nlu/target/
+ocr/
 # UD treebanks used to train the tagger and derive the morphology maps
 # (download commands in .agents/notes/rust-pos-tagger.md).
 nlu/data/

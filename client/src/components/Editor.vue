@@ -100,7 +100,6 @@ import {
   nullCell,
   GridStyle,
   GridValidity,
-  ProblemBound,
   SolutionStyle,
 } from "grid";
 import EditorLayout, { type StepInfo } from "../layouts/EditorLayout.vue";
@@ -116,12 +115,12 @@ import DefinitionsStep from "./steps/DefinitionsStep.vue";
 import CheckStep from "./steps/CheckStep.vue";
 import ExportStep from "./steps/ExportStep.vue";
 import { workerController } from "../worker";
-import { postEvent } from "../js/telemetry";
+import { postEvent, trackEditorAction, trackFillMode, trackGridOpened, trackGridStages } from "../js/telemetry";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../api";
 import { useI18n } from "vue-i18n";
 import { matches } from "../js/shortcuts";
-import { agreementRows, clueSlots, computeProgress, resumeStep, type AgreementRow, type ClueSlot } from "../js/gridProgress";
+import { agreementRows, clueSlots, computeProgress, gridStages, resumeStep, type AgreementRow, type ClueSlot } from "../js/gridProgress";
 import { getParagraph, replaceHeadWord, setParagraph } from "../js/definitionText";
 import { layoutDefinitionText, relayoutWhenFontReady } from "../js/definitionLayout";
 import { blockedSlots, cellName } from "../js/slots";
@@ -212,13 +211,20 @@ const fillHighlight: Record<FillMode, Mode> = { hand: "heatmap", theme: "normal"
 const highlightMode = computed<Mode>(() =>
   step.value === "fill" ? fillHighlight[fillMode.value] : step.value === "check" ? "check" : "normal"
 );
+if (fillMode.value !== "hand") trackFillMode(fillMode.value);
 watch(fillMode, (m) => {
+  trackFillMode(m);
   themeHeat.value = [];
   recommendedSlot.value = [];
   // The solver picks the slot: a cell left focused would take over from it.
   if (m === "assisted" || m === "auto") focus.value = nullCell;
 });
-watch(step, (s) => postEvent("editor-step", { props: { step: s } }));
+// Without a step in the URL the editor is about to resume one (or is closing): not a visit.
+watch(
+  () => route.params.step && step.value,
+  (s) => s && postEvent("editor-step", { props: { step: s } }),
+  { immediate: true }
+);
 
 // ── Mentions: words / cells named in the aside ───────────────────────────
 const mentions = ref<Mention[]>([]);
@@ -473,8 +479,12 @@ onMounted(() => {
 
 // ── Undo / redo ──────────────────────────────────────────────────────────
 // The history follows this grid; opening another grid starts a new one.
-history.attach(() => grid.value);
-watch(() => grid.value.id, () => history.reset());
+trackGridOpened();
+history.attach(() => grid.value, trackEditorAction);
+watch(() => grid.value.id, () => {
+  history.reset();
+  trackGridOpened();
+});
 onBeforeUnmount(() => history.attach(() => undefined));
 
 const undoTitle = computed(() => historyTitle("undo", history.undoLabel.value));
@@ -557,8 +567,7 @@ function onClick(value: string) {
   // A composed answer is written with the spaces that fold away, so the grid
   // draws the word wall between its parts (`workerController.spaced`).
   grid.value.setWord(workerController.spaced(value), cells[0], dir.value);
-  postEvent("suggestion-click");
-  history.label("apply-suggestion");
+  history.label("place-word");
   onGridUpdate();
 }
 function toggleDirection() {
@@ -639,61 +648,13 @@ workerController.on("start-locale-change", () => {
   refreshingSearch.value = true;
 });
 
-// ── Telemetry: stages reached ────────────────────────────────────────────
-const stageEvents = [
-  { key: "filled", event: "grid-filled", check: (problems: Set<string>) => !problems.has("incomplete") },
-  { key: "arrows", event: "grid-arrows", check: (problems: Set<string>) => !problems.has("noarrow") && !problems.has("too-many-arrows") },
-  { key: "definitions", event: "grid-definitions", check: (problems: Set<string>) => !problems.has("nodef") },
-  { key: "valid", event: "grid-valid", check: (problems: Set<string>) => !problems.has("unknown") },
-];
-
-const reached: Record<string, boolean> = {
-  filled: false,
-  arrows: false,
-  definitions: false,
-  valid: false,
-};
-
-function problemsOf(data: GridValidity): Set<string> {
-  const problems = new Set<string>();
-  const scan = (rec: Record<string, ProblemBound>) =>
-    Object.values(rec).forEach((b) => problems.add(b.problem));
-  scan(data.horizontal);
-  scan(data.vertical);
-  return problems;
-}
-
-let checkedOnce = false;
-let gridComplete = false;
-workerController.on("check-result", (data: GridValidity) => {
+function onCheckResult(data: GridValidity) {
   validity.value = data;
-  const problems = problemsOf(data);
-  if (checkedOnce) {
-    for (const stage of stageEvents) {
-      const isReached = stage.check(problems);
-      if (isReached && !reached[stage.key]) {
-        reached[stage.key] = true;
-        postEvent(stage.event);
-      } else if (!isReached) {
-        reached[stage.key] = false;
-      }
-    }
-  }
-  const complete = problems.size === 0;
-  if (complete && !gridComplete && checkedOnce) {
-    postEvent("grid-completed");
-  }
-  gridComplete = complete;
-  checkedOnce = true;
-});
-
-watch(
-  () => grid.value?.id,
-  () => {
-    checkedOnce = false;
-    for (const key in reached) reached[key] = false;
-  }
-);
+  trackGridStages(gridStages(progress.value, data));
+}
+workerController.on("check-result", onCheckResult);
+// A closed editor must not report its grid's stages over the next one's.
+onBeforeUnmount(() => workerController.off("check-result", onCheckResult));
 
 watch([focus, dir], () => {
   throttledRefresSimpleSearch();

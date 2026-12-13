@@ -2,8 +2,9 @@ import { CellProba, Direction, Grid, GridValidity, Vec } from "grid";
 import EventEmitter from "eventemitter3";
 import * as fflate from "fflate";
 import throttle from "lodash.throttle";
-import type { SplitRootVerdict, UnblockSolution } from "auto-fill";
+import type { Placement, SplitRootVerdict, UnblockSolution } from "auto-fill";
 import { api } from "../api";
+import { assetUrl } from "./utils/asset-url";
 import { copyCellProbas } from "./utils/heatmap";
 import { DeepPool, type DeepDictionary } from "./deep-pool";
 import { buildDisplayForms, buildSpacedForms, mergeWords, normalizeWord } from "./utils/normalize";
@@ -304,11 +305,12 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
-  deepenGrid(theme: string, grid: Grid, topN = 50, budget = 5000) {
+  /** `avoid`: fills the user has already seen, to get another one. */
+  deepenGrid(theme: string, grid: Grid, topN = 50, budget = 5000, avoid: Placement[][] = []) {
     this.loadingPromise.then(() => {
       this._postMessage(
         "deepen",
-        JSON.stringify({ theme, grid: grid.serialize(), topN, budget }),
+        JSON.stringify({ theme, grid: grid.serialize(), topN, budget, avoid }),
         this.themeWorkerId
       );
     });
@@ -532,7 +534,7 @@ class WorkerController extends EventEmitter<Events> {
   private _loadThemeVectors(locale: string) {
     // Never rank this locale's words with the previous locale's vectors.
     this.themeWorker.postMessage({ clearVectors: true });
-    fetch(`/${locale}.vec.bin`)
+    fetch(assetUrl(`/${locale}.vec.bin`))
       .then((response) => {
         if (!response.ok) {
           throw new Error(`no embedding asset for ${locale}`);
@@ -554,7 +556,7 @@ class WorkerController extends EventEmitter<Events> {
   }
 
   private _fetchLocale(locale: string) {
-    return fetch(`/${locale}.zip`)
+    return fetch(assetUrl(`/${locale}.zip`))
       .then((response) => {
         if (!response.ok) {
           throw new Error(

@@ -6,6 +6,7 @@ import {
   clueSlots,
   computeProgress,
   gridSlots,
+  gridStages,
   gridStatus,
   rememberBlocked,
   resumeStep,
@@ -172,5 +173,33 @@ describe("agreementRows", () => {
     expect(agreementRows([slot()], [{ ...issue, word: "CHATS" }])).toEqual([]);
     expect(agreementRows([slot()], [{ ...issue, clue: "FÉLINE" }])).toEqual([]);
     expect(agreementRows([slot()], [{ ...issue, id: 3 }])).toEqual([]);
+  });
+});
+
+describe("gridStages", () => {
+  const stages = (grid: Grid, words: string[] = []) =>
+    [...gridStages(computeProgress(grid), grid.check(new Map(words.map((w, i) => [w, i]))))];
+
+  it("finds nothing done in an empty grid", () => {
+    expect(stages(smallGrid())).toEqual([]);
+  });
+
+  it("tells filled from valid, whatever the arrows", () => {
+    const grid = smallGrid();
+    grid.cells.flat().forEach((c) => !c.definition && (c.text = "A"));
+    expect(stages(grid)).toEqual(["filled"]);
+    expect(stages(grid, ["AA", "AAA"])).toEqual(["filled", "valid"]);
+  });
+
+  it("sees arrows, then clues, before the letters are in", () => {
+    // D . .  : a single word, fed by the definition cell
+    const grid = new Grid(1, 3);
+    grid.cells[0][0].definition = true;
+    grid.cells[0][0].arrows = ["right", "none", "none"];
+    expect(stages(grid)).toEqual(["arrows"]);
+    grid.cells[0][0].text = "Clue";
+    expect(stages(grid)).toEqual(["arrows", "definitions"]);
+    grid.cells[0][1].text = grid.cells[0][2].text = "A";
+    expect(stages(grid, ["AA"])).toEqual(["filled", "valid", "arrows", "definitions", "completed"]);
   });
 });

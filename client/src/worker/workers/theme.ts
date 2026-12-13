@@ -126,7 +126,7 @@ onmessage = function (e) {
     });
   }
   if (type === "deepen") {
-    const { grid, theme, topN, budget } = JSON.parse(data);
+    const { grid, theme, topN, budget, avoid } = JSON.parse(data);
     if (!auto) {
       // No dictionary: the ladder never ran, so `reason` is `"budget"`
       // (inconclusive) — never a dead end, which would claim the grid cannot
@@ -148,7 +148,8 @@ onmessage = function (e) {
         (sol) => postMessage({ type: "deepen-solution", data: sol }),
         (prog) => postMessage({ type: "deepen-progress", data: prog }),
         undefined,
-        known
+        known,
+        avoid ?? []
       ),
     });
   }

@@ -5,6 +5,11 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
     },
+    "client#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "public/*.zip", "public/*.bin"],
+      "outputs": ["dist/**"]
+    },
     "type-check": {
       "dependsOn": ["^build"]
     },

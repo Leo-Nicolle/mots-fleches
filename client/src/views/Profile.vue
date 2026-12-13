@@ -52,17 +52,6 @@
             <n-button type="primary" attr-type="submit">{{ $t("profile.updatePassword") }}</n-button>
           </n-form>
         </section>
-
-        <section class="profile-card">
-          <div class="profile-card-side">
-            <h2>{{ $t("profile.offer") }}</h2>
-            <p>{{ $t("profile.offerDesc") }}</p>
-          </div>
-          <div class="profile-offer">
-            <span class="profile-offer-badge">{{ $t("profile.free") }}</span>
-            <router-link to="/subscribe" class="mf-btn">{{ $t("profile.seeOffers") }}</router-link>
-          </div>
-        </section>
       </main>
     </template>
   </Layout>
@@ -206,24 +195,5 @@ onMounted(() => {
   font-size: 12.5px;
   color: var(--mf-ok);
   font-weight: 600;
-}
-
-.profile-offer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.profile-offer-badge {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 14px;
-  background: var(--mf-paper);
-  border: 1px solid var(--mf-line-strong);
-  font-size: 13.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
 }
 </style>

@@ -37,6 +37,8 @@ import type { GridState } from "grid";
  * JSON.
  */
 export interface DeepRequestOptions {
+  /** Unblocking: try clearing every word with letters (`ExploreOptions.clearAnyWord`). */
+  clearAnyWord?: boolean;
   /**
    * Deterministic node budget of one deep search (split-root: per job). This is
    * the bound that makes a result reproducible, so prefer it over

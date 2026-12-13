@@ -1,4 +1,7 @@
 import Plausible, { EventOptions } from 'plausible-tracker';
+import type { FillMode } from './fillSession';
+import type { GridStage } from './gridProgress';
+import type { HistoryLabel } from './history';
 
 export const plausible = Plausible({
   domain: 'motsflex.com',
@@ -31,6 +34,62 @@ function trackPageviewForRoute(name: string) {
     { url: `${window.location.origin}${path}` },
     { props: { loggedin: isLoggedIn() } }
   );
+}
+
+/** The user is on this way of filling the grid (by hand is the default: sent only when they come back to it). */
+export function trackFillMode(mode: FillMode) {
+  postEvent('fill-mode', { props: { mode } });
+}
+
+type SolverMode = Exclude<FillMode, 'hand'>;
+
+/** The solver was asked for a theme build, one assisted word or an automatic fill. */
+export function trackFillRun(mode: SolverMode) {
+  postEvent('fill-run', { props: { mode } });
+}
+
+/**
+ * How that run ended. `cut`: stopped before a verdict, so not a dead end;
+ * `no-other`: "another one" found nothing new, the previous proposal still holds.
+ * A run without a result was left before its end.
+ */
+export function trackFillResult(mode: SolverMode, status: 'solved' | 'unsolved' | 'cut' | 'no-other') {
+  postEvent('fill-result', { props: { mode, status } });
+}
+
+const trackedActions = new Set<HistoryLabel>();
+
+/** An edit of the grid, by kind: sent once per kind each time a grid is opened. */
+export function trackEditorAction(action: HistoryLabel) {
+  if (trackedActions.has(action)) return;
+  trackedActions.add(action);
+  postEvent('editor-action', { props: { action } });
+}
+
+/** A grid was opened: its actions count again, and its stages start from what is already done. */
+export function trackGridOpened() {
+  trackedActions.clear();
+  knownStages = null;
+}
+
+const stageEvents: { stage: GridStage; event: string }[] = [
+  { stage: 'filled', event: 'grid-filled' },
+  { stage: 'valid', event: 'grid-valid' },
+  { stage: 'arrows', event: 'grid-arrows' },
+  { stage: 'definitions', event: 'grid-definitions' },
+  { stage: 'completed', event: 'grid-completed' },
+];
+let knownStages: Set<GridStage> | null = null;
+
+/**
+ * Send the stages reached since the last call. The first call after a grid is
+ * opened only notes what was already done. A stage undone then redone is sent again.
+ */
+export function trackGridStages(stages: Set<GridStage>) {
+  if (knownStages) {
+    for (const s of stageEvents) if (stages.has(s.stage) && !knownStages.has(s.stage)) postEvent(s.event);
+  }
+  knownStages = stages;
 }
 
 const PULSE_INTERVAL = 5 * 60 * 1000; // 5 minutes
