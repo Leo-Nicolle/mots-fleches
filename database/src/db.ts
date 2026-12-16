@@ -20,10 +20,12 @@ export abstract class Database {
   abstract getWords(): Promise<string[]>;
   abstract getWord(wordId: string): Promise<string | undefined>;
   abstract pushWord(word: any): Promise<string>;
+  abstract pushWords(words: string[]): Promise<string[]>;
   abstract deleteWord(wordId: string): Promise<void>;
   abstract getBannedWords(): Promise<string[]>;
   abstract getBannedWord(wordId: string): Promise<string | undefined>;
   abstract pushBannedWord(word: any): Promise<string>;
+  abstract pushBannedWords(words: string[]): Promise<string[]>;
   abstract deleteBannedWord(wordId: string): Promise<void>;
   abstract getFonts(): Promise<Font[]>;
   abstract getFont(fontId: string): Promise<Font | undefined>;

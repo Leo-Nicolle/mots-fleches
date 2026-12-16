@@ -7,7 +7,7 @@ import { DictionaryIndex } from '../src/index'
 const describe = baseDescribe.skipIf(!!process.env.CI)
 
 function loadZip(locale: string): string[] {
-  const path = new URL(`../demo/public/${locale}.zip`, import.meta.url)
+  const path = new URL(`../../client/public/${locale}.zip`, import.meta.url)
   const zip = unzipSync(new Uint8Array(readFileSync(path)))
   return new TextDecoder()
     .decode(zip['dico.txt'])

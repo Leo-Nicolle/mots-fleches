@@ -1,0 +1,503 @@
+/* MotsFlex UI tokens. Mirrors src/theme/tokens.ts. Not for the printed grid. */
+:root {
+  --mf-ink: #104547;
+  --mf-ink-2: #4A6366;
+  --mf-ink-3: #7C8E90;
+  --mf-paper: #F3F7F6;
+  --mf-surface: #FFFFFF;
+  --mf-line: #DCE5E3;
+  --mf-line-strong: #C3D1CE;
+
+  --mf-primary: #17645F;
+  --mf-primary-hover: #1E7D77;
+  --mf-primary-soft: #DDF1EE;
+
+  --mf-accent: #A3F7B5;
+  --mf-accent-soft: #DDFBE4;
+  --mf-on-accent: #104547;
+
+  --mf-magenta: #D84797;
+  --mf-magenta-strong: #9E1E63;
+  --mf-magenta-soft: #FBE3EF;
+
+  --mf-error: #820933;
+  --mf-error-soft: #F7DDE5;
+  --mf-blocked: #8E1240;
+  --mf-blocked-soft: #FCEBF1;
+  --mf-blocked-dot: #F2B8CC;
+  --mf-ok: #1F7A3A;
+  --mf-ok-dot: #A3F7B5;
+  /* advisory, not an error: the check step's *définition accordée* warnings */
+  --mf-warn: #B4690E;
+  --mf-warn-soft: #FCEEDC;
+  --mf-info: #2B4F86;
+  --mf-info-soft: #A9C6F2;
+  --mf-info-softer: #E8EFFB;
+  --mf-ok-soft: #DDFBE4;
+  --mf-on-ok: #0E4A22;
+  --mf-desk: #E3EBE9;
+  --mf-ink-disabled: #A7B5B6;
+  --mf-scrim: rgba(14, 47, 49, .38);
+  --mf-veil-cross: rgba(150, 186, 240, .7);
+  --mf-veil-target: rgba(150, 186, 240, .5);
+  --mf-veil-slot: rgba(47, 156, 149, .16);
+  --mf-veil-theme: rgba(216, 71, 151, .13);
+  --mf-veil-blocked: rgba(130, 9, 51, .16);
+  --mf-hatch: repeating-linear-gradient(135deg, rgba(14, 47, 49, .10) 0 2px, transparent 2px 9px);
+
+  --mf-heat-high: rgba(163, 247, 181, .55);
+  --mf-heat-mid: rgba(47, 156, 149, .38);
+  --mf-heat-low: rgba(216, 71, 151, .30);
+  --mf-heat-none: rgba(130, 9, 51, .42);
+
+  --mf-font-ui: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mf-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --mf-radius-sm: 7px;
+  --mf-radius-md: 8px;
+  --mf-radius-lg: 10px;
+  --mf-radius-card: 14px;
+
+  --mf-shadow-grid: 0 1px 0 rgba(14, 47, 49, .04), 0 18px 40px -22px rgba(14, 47, 49, .35);
+}
+
+body {
+  margin: 0;
+  background: var(--mf-paper);
+  color: var(--mf-ink);
+  font-family: var(--mf-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--mf-primary);
+}
+
+a:hover {
+  color: var(--mf-ink);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--mf-primary);
+  outline-offset: 2px;
+}
+
+.mf-mono {
+  font-family: var(--mf-font-mono);
+}
+
+kbd,
+.mf-kbd {
+  font-family: var(--mf-font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--mf-line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+}
+
+.scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.scroll::-webkit-scrollbar-thumb {
+  background: var(--mf-line-strong);
+  border-radius: 20px;
+}
+
+.scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Buttons outside naive-ui (links styled as buttons, header actions…) */
+.mf-btn {
+  font: inherit;
+  cursor: pointer;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 9px;
+  background: var(--mf-surface);
+  color: var(--mf-ink);
+  border: 1px solid var(--mf-line-strong);
+  font-size: 14px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  text-decoration: none;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.mf-btn:hover {
+  border-color: var(--mf-ink-2);
+  color: var(--mf-ink);
+}
+
+.mf-btn--primary {
+  background: var(--mf-primary);
+  border-color: var(--mf-primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.mf-btn--primary:hover {
+  background: var(--mf-primary-hover);
+  border-color: var(--mf-primary-hover);
+  color: #fff;
+}
+
+.mf-btn--danger {
+  color: var(--mf-error);
+  border-color: var(--mf-error);
+}
+
+.mf-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+/* Header controls (dark header of the site and of the editor) */
+.mf-hpill {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--mf-radius-md);
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  color: var(--mf-paper);
+}
+
+.mf-hpill:hover {
+  color: var(--mf-paper);
+  background: rgba(243, 247, 246, .08);
+}
+
+.mf-hpill[aria-current="page"] {
+  font-weight: 600;
+  background: rgba(243, 247, 246, .14);
+}
+
+.mf-hbtn {
+  font: inherit;
+  cursor: pointer;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--mf-radius-md);
+  background: transparent;
+  border: 1px solid rgba(243, 247, 246, .22);
+  color: var(--mf-paper);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.mf-hbtn:hover {
+  color: var(--mf-paper);
+  background: rgba(243, 247, 246, .08);
+}
+
+.mf-hbtn--icon {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.mf-hbtn--accent {
+  background: var(--mf-accent);
+  border-color: var(--mf-accent);
+  color: var(--mf-ink);
+  font-weight: 600;
+}
+
+.mf-hbtn--accent:hover {
+  background: #C4FBD0;
+  color: var(--mf-ink);
+}
+
+.mf-hstatus {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: rgba(243, 247, 246, .78);
+  background: none;
+  border: none;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+button.mf-hstatus {
+  cursor: pointer;
+}
+
+.mf-hstatus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mf-ok-dot);
+}
+
+.mf-hstatus-dot--local {
+  background: var(--mf-accent);
+}
+
+
+.mf-btn--lg {
+  height: 44px;
+  padding: 0 20px;
+  border-radius: var(--mf-radius-lg);
+  font-size: 15px;
+}
+
+/* Form controls outside naive-ui */
+.mf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mf-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--mf-ink);
+}
+
+.mf-label-hint {
+  font-weight: 400;
+  color: var(--mf-ink-2);
+}
+
+.mf-input,
+.mf-select,
+.mf-textarea {
+  font: inherit;
+  font-size: 15px;
+  color: var(--mf-ink);
+  background: var(--mf-surface);
+  border: 1px solid var(--mf-line-strong);
+  border-radius: 9px;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.mf-input {
+  height: 44px;
+  padding: 0 12px;
+}
+
+.mf-input[type="number"] {
+  font-family: var(--mf-font-mono);
+  height: 42px;
+}
+
+.mf-select {
+  height: 42px;
+  padding: 0 10px;
+  font-size: 14.5px;
+}
+
+.mf-textarea {
+  padding: 10px 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.mf-input:focus-visible,
+.mf-select:focus-visible,
+.mf-textarea:focus-visible {
+  outline: 2px solid var(--mf-primary);
+  outline-offset: 0;
+  border-color: var(--mf-primary);
+}
+
+.mf-help {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mf-ink-2);
+  margin: 0;
+}
+
+/* Status / step badge */
+.mf-badge {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  background: var(--mf-primary-soft);
+  color: var(--mf-primary);
+}
+
+.mf-badge--info {
+  background: var(--mf-info-softer);
+  color: var(--mf-info);
+}
+
+.mf-badge--ok {
+  background: var(--mf-ok-soft);
+  color: var(--mf-ok);
+}
+
+.mf-badge--blocked {
+  background: var(--mf-blocked-soft);
+  color: var(--mf-blocked);
+  border: 1px solid var(--mf-blocked);
+}
+
+.mf-badge--accent {
+  background: var(--mf-accent-soft);
+  color: var(--mf-on-accent);
+}
+
+.mf-badge--neutral {
+  background: var(--mf-paper);
+  color: var(--mf-ink-2);
+  border-color: var(--mf-line-strong);
+}
+
+/* Big option cards with a radio inside (new grid sizes, copy / move) */
+.mf-choice {
+  flex: 1;
+  min-width: 110px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--mf-radius-lg);
+  border: 1px solid var(--mf-line-strong);
+  background: var(--mf-surface);
+  cursor: pointer;
+}
+
+.mf-choice:has(input:checked) {
+  border: 2px solid var(--mf-primary);
+  padding: 9px 11px;
+  background: var(--mf-primary-soft);
+}
+
+.mf-choice-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mf-choice-head input {
+  margin: 0;
+  accent-color: var(--mf-primary);
+}
+
+.mf-choice-desc {
+  font-size: 12.5px;
+  color: var(--mf-ink-2);
+  padding-left: 21px;
+}
+
+/* Underlined tabs (dialogs, words page) */
+.mf-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--mf-line);
+}
+
+.mf-tab {
+  font: inherit;
+  cursor: pointer;
+  height: 40px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--mf-ink-2);
+  background: none;
+  border: none;
+  text-decoration: none;
+}
+
+.mf-tab[aria-selected="true"] {
+  font-weight: 700;
+  color: var(--mf-ink);
+  box-shadow: inset 0 -3px 0 var(--mf-primary);
+}
+
+/* Dashed empty state */
+.mf-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 36px;
+  border-radius: 18px;
+  border: 1.5px dashed var(--mf-line-strong);
+}
+
+.mf-empty h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.mf-empty p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--mf-ink-2);
+  max-width: 720px;
+}
+
+.mf-empty-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Small icon button (gear on cards, close…) */
+.mf-icon-btn {
+  font: inherit;
+  cursor: pointer;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--mf-ink-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mf-icon-btn:hover {
+  background: var(--mf-paper);
+  color: var(--mf-ink);
+}

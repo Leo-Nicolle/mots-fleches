@@ -2,10 +2,11 @@
   <div class="book" v-if="grids && style && solutionStyle">
     <GridPaper v-for="(grid, i) in grids" :key="grid.id" :grid="grid" :style="style" :exportOptions="gridExport"
       :pagination="solutionStyle.pagination" :page="solutionStyle.pagination.startIdx + i" />
-    <IndexPaper :grids="grids" :solutionStyle="solutionStyle" :format="style.paper" :exportOptions="solutionExport"
-      :page="solutionStyle.pagination.startIdx + grids.length" @pageCount="evt => indexPages = evt" />
-    <SolutionPaper :grids="grids" :solutionStyle="solutionStyle" :format="style.paper" :exportOptions="solutionExport"
-      :page="solutionStyle.pagination.startIdx + grids.length + indexPages" />
+    <IndexPaper v-if="gridExport.index" :grids="grids" :solutionStyle="solutionStyle" :format="style.paper"
+      :exportOptions="solutionExport" :page="solutionStyle.pagination.startIdx + grids.length"
+      @pageCount="evt => indexPages = evt" />
+    <SolutionPaper v-if="gridExport.solutions" :grids="grids" :solutionStyle="solutionStyle" :format="style.paper"
+      :exportOptions="solutionExport" :page="solutionStyle.pagination.startIdx + grids.length + indexPages" />
   </div>
 </template>
 

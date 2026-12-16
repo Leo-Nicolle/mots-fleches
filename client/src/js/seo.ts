@@ -4,9 +4,9 @@
 
 const SITE_URL = "https://motsflex.com";
 
-const DEFAULT_TITLE = "MotsFlex — Générateur de mots fléchés et mots croisés en ligne";
+const DEFAULT_TITLE = "Générateur de mots fléchés gratuit en ligne – MotsFlex";
 const DEFAULT_DESCRIPTION =
-  "MotsFlex est un générateur de mots fléchés et de mots croisés gratuit et open source. Remplissez vos grilles automatiquement, éditez les définitions et exportez en PDF ou SVG.";
+  "Générateur de mots fléchés gratuit, sans compte : choisissez vos mots, MotsFlex vous aide à remplir la grille et l’exporte en PDF à imprimer. Libre et open source.";
 
 type Seo = { title: string; description: string };
 
@@ -16,15 +16,25 @@ const SEO: Record<string, Seo> = {
     title: DEFAULT_TITLE,
     description: DEFAULT_DESCRIPTION,
   },
+  help: {
+    title: "Manuel d'utilisation — MotsFlex",
+    description:
+      "Comment utiliser MotsFlex : les cinq étapes d'une grille de mots fléchés, les raccourcis clavier, les suggestions, le remplissage par thème et l'export PDF.",
+  },
+  faq: {
+    title: "FAQ générateur de mots fléchés : gratuit, sans compte, PDF — MotsFlex",
+    description:
+      "Questions fréquentes sur MotsFlex : est-ce gratuit, faut-il un compte, remplissage automatique, vos propres mots, définitions, export PDF et impression des grilles de mots fléchés.",
+  },
   changelog: {
     title: "Journal des modifications — MotsFlex",
     description:
-      "Découvrez les dernières nouveautés de MotsFlex, le générateur de mots fléchés et de mots croisés en ligne.",
+      "Découvrez les dernières nouveautés de MotsFlex, le générateur de mots fléchés en ligne.",
   },
   grids: {
     title: "Mes grilles — MotsFlex",
     description:
-      "Créez et remplissez vos grilles de mots fléchés et de mots croisés avec MotsFlex.",
+      "Créez et remplissez vos grilles de mots fléchés avec MotsFlex.",
   },
   books: {
     title: "Mes livres de grilles — MotsFlex",
@@ -34,7 +44,7 @@ const SEO: Record<string, Seo> = {
   styles: {
     title: "Styles de grilles — MotsFlex",
     description:
-      "Personnalisez l'apparence de vos grilles de mots croisés : couleurs, polices et bordures.",
+      "Personnalisez l'apparence de vos grilles de mots fléchés : couleurs, polices et bordures.",
   },
   words: {
     title: "Dictionnaire de mots — MotsFlex",
@@ -44,7 +54,7 @@ const SEO: Record<string, Seo> = {
   fonts: {
     title: "Polices — MotsFlex",
     description:
-      "Choisissez et importez des polices pour vos grilles de mots croisés avec MotsFlex.",
+      "Choisissez et importez des polices pour vos grilles de mots fléchés avec MotsFlex.",
   },
   login: {
     title: "Se connecter — MotsFlex",
@@ -54,7 +64,7 @@ const SEO: Record<string, Seo> = {
   register: {
     title: "Créer un compte — MotsFlex",
     description:
-      "Créez un compte MotsFlex pour sauvegarder et synchroniser vos grilles de mots croisés.",
+      "Créez un compte MotsFlex pour sauvegarder et synchroniser vos grilles de mots fléchés.",
   },
   subscribe: {
     title: "Abonnement — MotsFlex",

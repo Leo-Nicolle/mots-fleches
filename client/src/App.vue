@@ -1,30 +1,19 @@
 <template>
-  <div id="outside"></div>
-  <router-view />
+  <n-config-provider :theme-overrides="themeOverrides">
+    <div id="outside"></div>
+    <router-view />
+  </n-config-provider>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import './api';
+import { themeOverrides } from "./theme/naive";
 
 onMounted(async () => {
 });
 </script>
 <style>
-.scroll::-webkit-scrollbar {
-  width: 5px;
-}
-
-.scroll::-webkit-scrollbar-thumb {
-  background: #666;
-  border-radius: 20px;
-}
-
-.scroll::-webkit-scrollbar-track {
-  background: #ddd;
-  border-radius: 20px;
-}
-
 /** loader rotation animation */
 @keyframes loader {
   from {

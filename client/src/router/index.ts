@@ -16,8 +16,20 @@ const routes: Array<RouteRecordRaw> = [
     meta: { requiresAuth: false },
   },
   {
+    path: "/help",
+    name: "help",
+    component: () => import("../views/Help.vue"),
+    meta: { requiresAuth: false },
+  },
+  {
+    path: "/faq",
+    name: "faq",
+    component: () => import("../views/Faq.vue"),
+    meta: { requiresAuth: false },
+  },
+  {
     path: "/about",
-    redirect: "/",
+    redirect: "/help#apropos",
   },
   {
     path: "/grids",
@@ -30,7 +42,7 @@ const routes: Array<RouteRecordRaw> = [
     component: () => import("../views/Books.vue"),
   },
   {
-    path: "/grid/:id/:style",
+    path: "/grid/:id/:style/:step?",
     name: "grid",
     component: () => import("../views/editors/GridEditor.vue"),
   },

@@ -1,40 +1,48 @@
 <template>
-  <n-button role="modal-options-button" circle @click="visible = true">
-    <n-icon>
+  <button v-if="mode === 'icon'" type="button" class="mf-icon-btn"
+    :aria-label="$t('styleOptions.openFor', { name: style.name })" @click="visible = true">
+    <n-icon size="18">
       <CogIcon />
     </n-icon>
-  </n-button>
-  <n-modal preset="dialog" :title="$t('modals.style')" :showIcon="false" v-model:show="visible">
-    <template #header>
-      {{ $t('modals.style') }}
+  </button>
+  <button v-else type="button" class="mf-btn" @click="visible = true">
+    <n-icon size="16">
+      <PencilIcon />
+    </n-icon>
+    {{ $t("styleOptions.rename") }}
+  </button>
+  <MfDialog v-model:show="visible" :title="$t('modals.style')">
+    <div class="mf-field">
+      <label class="mf-label" for="os-name">{{ $t("styleOptions.name") }}</label>
+      <input id="os-name" v-model="style.name" class="mf-input" type="text" />
+    </div>
+    <p v-if="usage" class="mf-help">{{ $t("styleOptions.usage", { usage }) }}</p>
+    <div v-if="api.mode === 'remote' && myGroups.length > 0" class="mf-field">
+      <span class="mf-label">{{ $t("groups.share") }}</span>
+      <n-select :value="sharedGroupIds" :options="groupOptions" :loading="sharingLoading" multiple
+        :placeholder="$t('groups.notShared')" @update:value="onShareChange" />
+    </div>
+    <template #footer>
+      <span class="mf-dialog-foot-note">{{ $t("gridOptions.autosaved") }}</span>
+      <button type="button" class="mf-btn" @click="visible = false">{{ $t("buttons.close") }}</button>
     </template>
-    <template #action>
-      <n-form :label-width="80">
-        <n-form-item :label="$t('forms.name')" path="name">
-          <n-input role="name" type="text" placeholder="name" v-model:value="style.name" />
-        </n-form-item>
-        <n-form-item v-if="api.mode === 'remote' && myGroups.length > 0" :label="$t('groups.share')">
-          <n-select
-            :value="sharedGroupIds"
-            :options="groupOptions"
-            :loading="sharingLoading"
-            multiple
-            :placeholder="$t('groups.notShared')"
-            @update:value="onShareChange"
-          />
-        </n-form-item>
-      </n-form>
-    </template>
-  </n-modal>
+  </MfDialog>
 </template>
 
 <script setup lang="ts">
 import { ref, watchEffect, defineModel, watch, toRaw, computed } from "vue";
-import { CogOutline as CogIcon } from "@vicons/ionicons5";
+import { CogOutline as CogIcon, PencilOutline as PencilIcon } from "@vicons/ionicons5";
+import MfDialog from "./MfDialog.vue";
 import { GridStyle, SolutionStyle } from "grid";
 import { api } from "../../api";
 import type { GroupSummary } from "database";
 const style = defineModel<GridStyle | SolutionStyle>({ required: true });
+withDefaults(defineProps<{
+  /** Gear icon on a card, or a « Renommer » button. */
+  mode?: "icon" | "text";
+  /** Where the style is used ("4 grilles · 1 livre"). */
+  usage?: string;
+}>(), { mode: "icon" });
 const visible = ref(false);
 const myGroups = ref<GroupSummary[]>([]);
 const sharedGroupIds = ref<number[]>([]);
@@ -82,17 +90,3 @@ watch(style, (n) => {
 }, { deep: true });
 </script>
 
-<style scoped>
-.n-form {
-  width: 100%;
-}
-
-.rowcols {
-  display: flex;
-  justify-content: space-between;
-}
-
-.rowcols>.n-form-item {
-  max-width: 100px;
-}
-</style>../../worker

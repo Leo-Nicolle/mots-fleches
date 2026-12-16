@@ -12,11 +12,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
 import { useModel } from "../../js/useModel";
 import { ExportOptions } from "../../types";
 
-const switches = ref([
+const switches = [
   "arrows",
   "definitions",
   "outerBorders",
@@ -27,7 +26,7 @@ const switches = ref([
   "margins",
   "spaces",
   "fills",
-]);
+] as const;
 /**
  * Form edit a string value like "10px" or "10mm"
  * Has a unit picker and a number input

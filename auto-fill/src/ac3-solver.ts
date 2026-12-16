@@ -31,6 +31,14 @@ interface Crossing {
   posInB: number;
 }
 
+/** A directed arc: revise `target`'s domain against `source`'s. */
+interface Arc {
+  target: number;
+  source: number;
+  posTarget: number;
+  posSource: number;
+}
+
 /** Per-cell info returned by the solver */
 export interface CellInfo {
   x: number;
@@ -58,6 +66,8 @@ export interface SolverResult {
   deadSlots: number[];
   /** True if any slot is dead */
   hasDeadEnd: boolean;
+  /** Squares that must change for the grid to become solvable (see {@link BlockedCell}). */
+  blockedCells: BlockedCell[];
 }
 
 export interface ScoredWord {
@@ -65,6 +75,77 @@ export interface ScoredWord {
   /** Log-product of cross-support counts. Higher = more freedom. */
   score: number;
 }
+
+/** Result of a local word placement via {@link AC3Solver.setWord}. */
+export interface SetWordResult {
+  /** True when some slot's domain became empty after propagation. */
+  hasDeadEnd: boolean;
+  /** Slot ids whose domain changed during this placement. */
+  changedSlots: number[];
+  /** Sum of new domain sizes minus sum of old sizes over changed slots. */
+  domainSizeDelta: number;
+}
+
+/** Cheap instrumentation, always on (integer increments are negligible). */
+export interface SolverStats {
+  buildGraphCalls: number;
+  solveCalls: number;
+  setWordCalls: number;
+  reviseCalls: number;
+  bitSetAllocs: number;
+}
+
+const emptyStats = (): SolverStats => ({
+  buildGraphCalls: 0,
+  solveCalls: 0,
+  setWordCalls: 0,
+  reviseCalls: 0,
+  bitSetAllocs: 0,
+});
+
+/** Why a square blocks the grid from being completed. */
+export type BlockReason = "length" | "pattern" | "clash";
+
+/**
+ * A square (grid cell) that prevents the grid from being filled, plus why.
+ * Produced by {@link AC3Solver.solve} to answer "which squares must change?".
+ */
+export interface BlockedCell {
+  x: number;
+  y: number;
+  reason: BlockReason;
+  /** Slot whose candidate-word set is empty because of this square. */
+  slotId: number;
+  /** For "clash": the other slot crossing at this square. */
+  otherSlotId?: number;
+  /** For "clash": letters the blocked slot still allowed here before it died. */
+  letters?: string;
+  /** For "clash": letters the other slot allows here. */
+  otherLetters?: string;
+}
+
+/**
+ * Internal record of the immediate reason a slot's domain became empty, so
+ * {@link AC3Solver.computeBlockedCells} can surface root-cause squares (and
+ * follow cascade chains) without re-deriving them from already-empty domains.
+ */
+type DeathCause =
+  | { kind: "length" }
+  | { kind: "pattern" }
+  | {
+      kind: "clash";
+      /** Position of the shared square within the dead slot. */
+      posSelf: number;
+      /** Position of the shared square within the other slot. */
+      posOther: number;
+      otherSlotId: number;
+      /** True when the other slot was already empty (a cascade, not a clash). */
+      sourceWasEmpty: boolean;
+      /** Letters the dead slot still allowed at the square, just before it died. */
+      letters?: string;
+      /** Letters the other slot allowed at the square at that moment. */
+      otherLetters?: string;
+    };
 
 // ─── Solver ─────────────────────────────────────────────────────────────
 
@@ -77,8 +158,36 @@ export class AC3Solver {
   /** Last solve result — domains kept for suggest() */
   private domains: Map<number, BitSet> = new Map();
 
+  /** Why each slot's domain became empty during the last solve (see DeathCause). */
+  private deathCause: Map<number, DeathCause> = new Map();
+
+  /** Instrumentation counters (see SolverStats). */
+  public stats: SolverStats = emptyStats();
+
+  /**
+   * Transaction stack for setWord()/revert(): each entry records the ORIGINAL
+   * domain and pattern of every slot mutated during one local propagation, so
+   * revert() can restore them exactly. A stack (rather than a single slot)
+   * supports the Filler's nested backtracking, where several placements are
+   * committed before the first is rolled back.
+   */
+  private checkpoints: {
+    domains: Map<number, BitSet>;
+    patterns: Map<number, string>;
+    changedSlots: number[];
+  }[] = [];
+  /** Reused scratch buffers for `revise`, one per word length. */
+  private scratchByLen: Map<number, BitSet> = new Map();
+
+  /** Below this source-domain size, revise walks the live bits (sparse path). */
+  private static readonly SPARSE_REVISE = 128;
+
   constructor(dict: DictionaryIndex) {
     this.dict = dict;
+  }
+
+  resetStats(): void {
+    this.stats = emptyStats();
   }
 
   /**
@@ -93,6 +202,7 @@ export class AC3Solver {
     cells: GridCell[][],
     rawSlots: { direction: Direction; cells: { x: number; y: number }[] }[]
   ): void {
+    this.stats.buildGraphCalls++;
     // Build WordSlot objects
     this.slots = rawSlots
       .filter((s) => s.cells.length > 1)
@@ -147,44 +257,34 @@ export class AC3Solver {
    * @param bailCheck - optional function called periodically; return true to abort early
    */
   solve(bailCheck?: () => boolean): SolverResult {
-    const { slots, crossings, crossingsOf, dict } = this;
+    this.stats.solveCalls++;
+    const { slots, crossings } = this;
 
     // 1. Initialize domains from patterns
     const domains = new Map<number, BitSet>();
+    this.deathCause = new Map();
     for (const slot of slots) {
-      const domain = dict.getMatchingWords(slot.length, slot.pattern);
-      domains.set(slot.id, domain ?? new BitSet(0));
+      const domain = this.dict.getMatchingWords(slot.length, slot.pattern) ?? new BitSet(0);
+      domains.set(slot.id, domain);
+      if (domain.isEmpty()) {
+        this.deathCause.set(
+          slot.id,
+          this.dict.counts.has(slot.length) ? { kind: "pattern" } : { kind: "length" }
+        );
+      }
     }
 
-    // 2. Build AC-3 queue with all directed arcs
-    //    Each undirected crossing generates two directed arcs:
-    //    "revise A based on B" and "revise B based on A"
-    interface Arc {
-      target: number;
-      source: number;
-      posTarget: number;
-      posSource: number;
-    }
-
+    // 2. Build the full AC-3 queue (two directed arcs per crossing)
     const queue: Arc[] = [];
     const inQueue = new Set<string>();
-
-    const enqueue = (arc: Arc): void => {
-      const key = `${arc.target}->${arc.source}`;
-      if (!inQueue.has(key)) {
-        inQueue.add(key);
-        queue.push(arc);
-      }
-    };
-
     for (const c of crossings) {
-      enqueue({
+      enqueueArc(queue, inQueue, {
         target: c.slotA,
         source: c.slotB,
         posTarget: c.posInA,
         posSource: c.posInB,
       });
-      enqueue({
+      enqueueArc(queue, inQueue, {
         target: c.slotB,
         source: c.slotA,
         posTarget: c.posInB,
@@ -192,44 +292,7 @@ export class AC3Solver {
       });
     }
 
-    // 3. AC-3 main loop
-    while (queue.length > 0) {
-      if (bailCheck?.()) break;
-
-      const arc = queue.pop()!;
-      inQueue.delete(`${arc.target}->${arc.source}`);
-
-      const changed = this.revise(domains, arc);
-      if (!changed) continue;
-
-      const domTarget = domains.get(arc.target)!;
-      if (domTarget.isEmpty()) {
-        // Dead end — this slot can't be filled.
-        // Continue to let other arcs detect cascading dead ends.
-        // (Or break early if you want speed over completeness.)
-      }
-
-      // Re-enqueue arcs: for each crossing involving arc.target,
-      // the OTHER slot may need re-checking since target's domain shrank.
-      for (const crossing of crossingsOf.get(arc.target)!) {
-        const otherSlot =
-          crossing.slotA === arc.target ? crossing.slotB : crossing.slotA;
-        if (otherSlot === arc.source) continue; // skip the arc that triggered this
-
-        const posOther =
-          crossing.slotA === arc.target ? crossing.posInB : crossing.posInA;
-        const posTarget =
-          crossing.slotA === arc.target ? crossing.posInA : crossing.posInB;
-
-        enqueue({
-          target: otherSlot,
-          source: arc.target,
-          posTarget: posOther,
-          posSource: posTarget,
-        });
-      }
-    }
-
+    this.propagate(domains, queue, inQueue, bailCheck);
     this.domains = domains;
 
     // 4. Build per-cell info
@@ -248,18 +311,178 @@ export class AC3Solver {
       slots,
       deadSlots,
       hasDeadEnd: deadSlots.length > 0,
+      blockedCells: this.computeBlockedCells(),
     };
+  }
+
+  /**
+   * Place a full word into a slot and propagate locally (incremental AC-3).
+   *
+   * Mutates the current domains in place and starts a transaction that
+   * {@link revert} can roll back. The caller is expected to call `revert()`
+   * afterwards to restore the previous domains (this is what keeps batched
+   * scoring cheap: one graph + N small local propagations instead of N full
+   * builds).
+   */
+  setWord(slotId: number, word: string): SetWordResult {
+    this.stats.setWordCalls++;
+    const slot = this.slots[slotId];
+    if (!slot || word.length !== slot.length) {
+      return { hasDeadEnd: true, changedSlots: [], domainSizeDelta: 0 };
+    }
+
+    const checkpoint = {
+      domains: new Map<number, BitSet>(),
+      patterns: new Map<number, string>(),
+      changedSlots: [] as number[],
+    };
+    this.checkpoints.push(checkpoint);
+
+    // Record the original domain + pattern of the changed slot.
+    this.remember(checkpoint, slotId);
+    if (!checkpoint.patterns.has(slotId)) {
+      checkpoint.patterns.set(slotId, slot.pattern);
+    }
+    slot.pattern = word;
+
+    const singleton =
+      this.dict.getMatchingWords(slot.length, word) ?? new BitSet(0);
+    this.domains.set(slotId, singleton);
+
+    // Re-revise only arcs leaving the changed slot.
+    const queue: Arc[] = [];
+    const inQueue = new Set<string>();
+    for (const crossing of this.crossingsOf.get(slotId) ?? []) {
+      const other = crossing.slotA === slotId ? crossing.slotB : crossing.slotA;
+      const posOther = crossing.slotA === slotId ? crossing.posInB : crossing.posInA;
+      const posTarget = crossing.slotA === slotId ? crossing.posInA : crossing.posInB;
+      enqueueArc(queue, inQueue, {
+        target: other,
+        source: slotId,
+        posTarget: posOther,
+        posSource: posTarget,
+      });
+    }
+
+    this.propagate(this.domains, queue, inQueue);
+
+    // Compute the domain-size delta over the slots that changed.
+    let delta = 0;
+    let hasDeadEnd = false;
+    for (const id of checkpoint.changedSlots) {
+      const before = checkpoint.domains.get(id)!.popcount();
+      const after = this.domains.get(id)?.popcount() ?? 0;
+      delta += after - before;
+      if (after === 0) hasDeadEnd = true;
+    }
+
+    return {
+      hasDeadEnd,
+      changedSlots: checkpoint.changedSlots.slice(),
+      domainSizeDelta: delta,
+    };
+  }
+
+  /** Roll back the most recent {@link setWord}, restoring prior domains. */
+  revert(): void {
+    const checkpoint = this.checkpoints.pop();
+    if (!checkpoint) return;
+    for (const id of checkpoint.changedSlots) {
+      this.domains.set(id, checkpoint.domains.get(id)!);
+      const pattern = checkpoint.patterns.get(id);
+      if (pattern !== undefined) this.slots[id].pattern = pattern;
+    }
+  }
+
+  /**
+   * Record a slot's current domain before its first mutation in a transaction.
+   * For the slot whose word is being set, `setWord` REPLACES the domain entry
+   * (it is never mutated in place), so we keep the original object by reference
+   * instead of cloning it.
+   */
+  private remember(
+    checkpoint: { domains: Map<number, BitSet>; changedSlots: number[] },
+    id: number
+  ): void {
+    if (!checkpoint.domains.has(id)) {
+      checkpoint.domains.set(id, this.domains.get(id)!);
+      checkpoint.changedSlots.push(id);
+    }
+  }
+
+  /** AC-3 main loop shared by {@link solve} and {@link setWord}. */
+  private propagate(
+    domains: Map<number, BitSet>,
+    queue: Arc[],
+    inQueue: Set<string>,
+    bailCheck?: () => boolean
+  ): void {
+    const { crossingsOf } = this;
+    while (queue.length > 0) {
+      if (bailCheck?.()) break;
+
+      const arc = queue.pop()!;
+      inQueue.delete(arcKey(arc));
+
+      // Snapshot the target's domain before its first mutation so the
+      // enclosing transaction (if any) can roll it back. Only keep it if the
+      // revision actually shrank the domain.
+      const top = this.checkpoints.length
+        ? this.checkpoints[this.checkpoints.length - 1]
+        : null;
+      const checkpointing = top !== null && !top.domains.has(arc.target);
+      const before = checkpointing ? domains.get(arc.target)!.clone() : null;
+
+      const changed = this.revise(domains, arc);
+      if (!changed) continue;
+      if (before) {
+        top!.domains.set(arc.target, before);
+        top!.changedSlots.push(arc.target);
+      }
+
+      const domTarget = domains.get(arc.target)!;
+      if (domTarget.isEmpty()) {
+        // Dead end — continue so other arcs can detect cascading dead ends.
+      }
+
+      for (const crossing of crossingsOf.get(arc.target)!) {
+        const otherSlot =
+          crossing.slotA === arc.target ? crossing.slotB : crossing.slotA;
+        if (otherSlot === arc.source) continue; // skip the triggering arc
+
+        const posOther =
+          crossing.slotA === arc.target ? crossing.posInB : crossing.posInA;
+        const posTarget =
+          crossing.slotA === arc.target ? crossing.posInA : crossing.posInB;
+
+        enqueueArc(queue, inQueue, {
+          target: otherSlot,
+          source: arc.target,
+          posTarget: posOther,
+          posSource: posTarget,
+        });
+      }
+    }
   }
 
   /**
    * Revise arc: prune target's domain to only words whose letter at posTarget
    * is supported by at least one word in source's domain at posSource.
    * Returns true if target's domain was reduced.
+   *
+   * Uses two paths:
+   *  - **Sparse source** (small live domain, the common case during
+   *    incremental `setWord`): collect the supported letters from the source's
+   *    set bits, then build the target support mask from only those letters.
+   *  - **Dense source** (large live domain, typical of a fresh `solve`): the
+   *    classic 26-letter full-width scan.
+   * Both reuse a per-length scratch `BitSet` so no allocation happens per arc.
    */
   private revise(
     domains: Map<number, BitSet>,
-    arc: { target: number; source: number; posTarget: number; posSource: number }
+    arc: Arc
   ): boolean {
+    this.stats.reviseCalls++;
     const domTarget = domains.get(arc.target)!;
     const domSource = domains.get(arc.source)!;
 
@@ -271,22 +494,73 @@ export class AC3Solver {
     const laSource = this.dict.letterAt.get(lenSource);
     if (!laTarget || !laSource) return false;
 
-    // Build a mask of all supported words in target:
-    // A word in target is supported if its letter at posTarget
-    // is also possible in source at posSource.
-    const numBits = this.dict.counts.get(lenTarget) ?? 0;
-    const supported = new BitSet(numBits);
+    const posTarget = arc.posTarget;
+    const posSource = arc.posSource;
+    const sourceWasEmpty = domSource.isEmpty();
 
-    for (let c = 0; c < 26; c++) {
-      // Does source have any word with letter c at posSource?
-      const sourceIndex = laSource[arc.posSource][c];
-      if (!hasOverlap(domSource, sourceIndex)) continue;
+    let supported = this.scratchByLen.get(lenTarget);
+    if (!supported) {
+      supported = new BitSet(this.dict.counts.get(lenTarget) ?? 0);
+      this.scratchByLen.set(lenTarget, supported);
+    }
+    supported.clearAll();
 
-      // Yes — all words in target with letter c at posTarget are supported
-      supported.orWith(laTarget[arc.posTarget][c]);
+    if (domSource.popcount() <= AC3Solver.SPARSE_REVISE) {
+      if (sourceWasEmpty) {
+        const had = !domTarget.isEmpty();
+        domTarget.data.fill(0);
+        if (had) this.recordClash(arc, true);
+        return had;
+      }
+      // Collect the (few) letters present at posSource.
+      const wordsSource = this.dict.wordsByLength.get(lenSource)!;
+      let letters = 0;
+      domSource.forEachBit((wordIdx) => {
+        if (wordIdx < wordsSource.length) {
+          letters |= 1 << (wordsSource[wordIdx].charCodeAt(posSource) - A_CODE);
+        }
+      });
+      for (let c = 0; c < 26; c++) {
+        if (letters & (1 << c)) supported.orWith(laTarget[posTarget][c]);
+      }
+    } else {
+      for (let c = 0; c < 26; c++) {
+        if (hasOverlap(domSource, laSource[posSource][c])) {
+          supported.orWith(laTarget[posTarget][c]);
+        }
+      }
     }
 
-    return domTarget.andWith(supported);
+    // About to empty the target: keep both sides' letters at the square as
+    // propagation left them, which is what actually made them disagree.
+    const dying = !this.deathCause.has(arc.target) && !hasOverlap(domTarget, supported);
+    const clashLetters = dying
+      ? {
+          letters: lettersAt(domTarget, laTarget, posTarget),
+          otherLetters: lettersAt(domSource, laSource, posSource),
+        }
+      : undefined;
+
+    const changed = domTarget.andWith(supported);
+    if (changed && domTarget.isEmpty()) this.recordClash(arc, false, clashLetters);
+    return changed;
+  }
+
+  /** Record the immediate cause when a slot's domain first becomes empty. */
+  private recordClash(
+    arc: Arc,
+    sourceWasEmpty: boolean,
+    clashLetters?: { letters: string; otherLetters: string }
+  ): void {
+    if (this.deathCause.has(arc.target)) return;
+    this.deathCause.set(arc.target, {
+      kind: "clash",
+      posSelf: arc.posTarget,
+      posOther: arc.posSource,
+      otherSlotId: arc.source,
+      sourceWasEmpty,
+      ...clashLetters,
+    });
   }
 
   /**
@@ -457,4 +731,162 @@ export class AC3Solver {
   getDomainSize(slotId: number): number {
     return this.domains.get(slotId)?.popcount() ?? 0;
   }
+
+  /** Number of crossings involving a slot (its constraint-graph degree). */
+  getCrossingCount(slotId: number): number {
+    return this.crossingsOf.get(slotId)?.length ?? 0;
+  }
+
+  /** Slot ids whose current domain is empty. */
+  getDeadSlots(): number[] {
+    const out: number[] = [];
+    for (const slot of this.slots) {
+      if ((this.domains.get(slot.id)?.popcount() ?? 0) === 0) out.push(slot.id);
+    }
+    return out;
+  }
+
+  /** Sum of current domain sizes across all slots. */
+  sumDomainSizes(): number {
+    let total = 0;
+    for (const slot of this.slots) {
+      total += this.domains.get(slot.id)?.popcount() ?? 0;
+    }
+    return total;
+  }
+
+  /**
+   * Diagnose the squares that currently block completion, from the death
+   * causes recorded by the last {@link solve}.
+   *
+   * - **length**: a slot has no dictionary word of its length (e.g. longer
+   *   than every word in the dictionary).
+   * - **pattern**: the slot's already-filled letters match no dictionary word
+   *   (e.g. "WK" where no word has that pair).
+   * - **clash**: two crossing slots cannot agree on the letter at the reported
+   *   square (e.g. one side only allows "W", the other only "K").
+   *
+   * Cascade deaths (a slot emptied only because its neighbour died first) are
+   * resolved to the neighbour's root cause instead of a misleading crossing.
+   */
+  private computeBlockedCells(): BlockedCell[] {
+    const out: BlockedCell[] = [];
+    const seen = new Set<string>();
+    const memo = new Map<number, BlockedCell[]>();
+    const visiting = new Set<number>();
+
+    const add = (cell: BlockedCell): void => {
+      const key = `${cell.x},${cell.y}:${cell.reason}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(cell);
+    };
+
+    const resolve = (slotId: number): BlockedCell[] => {
+      const cached = memo.get(slotId);
+      if (cached) return cached;
+      if (visiting.has(slotId)) return [];
+      visiting.add(slotId);
+
+      const cells: BlockedCell[] = [];
+      const slot = this.slots[slotId];
+      if (slot) {
+        const cause = this.deathCause.get(slotId);
+        if (cause?.kind === "length") {
+          for (const { x, y } of slot.cells) {
+            cells.push({ x, y, reason: "length", slotId });
+          }
+        } else if (cause?.kind === "pattern") {
+          const fixed = slot.cells.filter((_, i) => slot.pattern[i] !== "*");
+          for (const { x, y } of fixed.length > 0 ? fixed : slot.cells) {
+            cells.push({ x, y, reason: "pattern", slotId });
+          }
+        } else if (cause?.kind === "clash") {
+          if (cause.sourceWasEmpty) {
+            cells.push(...resolve(cause.otherSlotId));
+          } else {
+            cells.push(this.clashCell(slot, cause));
+          }
+        }
+      }
+
+      visiting.delete(slotId);
+      memo.set(slotId, cells);
+      return cells;
+    };
+
+    for (const id of this.getDeadSlots()) {
+      for (const cell of resolve(id)) add(cell);
+    }
+    return out;
+  }
+
+  /** Build the {@link BlockedCell} for a genuine crossing clash. */
+  private clashCell(
+    slot: WordSlot,
+    cause: Extract<DeathCause, { kind: "clash" }>
+  ): BlockedCell {
+    const { x, y } = slot.cells[cause.posSelf];
+    const other = this.slots[cause.otherSlotId];
+
+    // Letters recorded when the slot died: what propagation actually left.
+    if (cause.letters !== undefined && cause.otherLetters !== undefined) {
+      return {
+        x,
+        y,
+        reason: "clash",
+        slotId: slot.id,
+        otherSlotId: cause.otherSlotId,
+        letters: cause.letters,
+        otherLetters: cause.otherLetters,
+      };
+    }
+
+    // Fallback: letters each side's own pattern allows at this square.
+    const laSelf = this.dict.letterAt.get(slot.length);
+    const baseSelf =
+      this.dict.getMatchingWords(slot.length, slot.pattern) ?? new BitSet(0);
+    const letters = laSelf ? lettersAt(baseSelf, laSelf, cause.posSelf) : "";
+
+    let otherLetters = "";
+    if (other) {
+      const laOther = this.dict.letterAt.get(other.length);
+      const baseOther =
+        this.dict.getMatchingWords(other.length, other.pattern) ?? new BitSet(0);
+      otherLetters = laOther ? lettersAt(baseOther, laOther, cause.posOther) : "";
+    }
+
+    return {
+      x,
+      y,
+      reason: "clash",
+      slotId: slot.id,
+      otherSlotId: cause.otherSlotId,
+      letters,
+      otherLetters,
+    };
+  }
+}
+
+function enqueueArc(queue: Arc[], inQueue: Set<string>, arc: Arc): void {
+  const key = arcKey(arc);
+  if (!inQueue.has(key)) {
+    inQueue.add(key);
+    queue.push(arc);
+  }
+}
+
+function arcKey(arc: Arc): string {
+  return `${arc.target}->${arc.source}`;
+}
+
+/** Uppercase letters present at `pos` in a domain, sorted A→Z. */
+function lettersAt(domain: BitSet, la: BitSet[][], pos: number): string {
+  let out = "";
+  for (let c = 0; c < 26; c++) {
+    if (popcountAnd(domain, la[pos][c]) > 0) {
+      out += String.fromCharCode(A_CODE + c);
+    }
+  }
+  return out;
 }

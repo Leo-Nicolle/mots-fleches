@@ -1,6 +1,5 @@
 <template>
   <span class="formatpicker">
-    <h3>{{ $t("forms.format") }}</h3>
     <n-form-item :label="$t('forms.format')" path="format.name">
       <n-select v-model:value="format" :options="options" />
     </n-form-item>
@@ -13,7 +12,7 @@
     <n-form-item :label="$t('forms.height')" path="format.height">
       <n-input-number role="format-height" v-model:value="value.height" />
     </n-form-item>
-    <h3>{{ $t("forms.margins") }}</h3>
+    <p class="se-sub">{{ $t("forms.margins") }}</p>
     <MarginForm v-if="value" v-model="value.margin" role-prefix="format.margins" />
   </span>
 </template>

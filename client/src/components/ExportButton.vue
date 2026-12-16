@@ -1,12 +1,15 @@
 <template>
   <div ref="exporter" class="exporter">
-    <n-button @click="print" round>{{ $t('buttons.print') }}</n-button>
+    <!-- @slot Custom trigger; receives `print`. -->
+    <slot :print="print">
+      <n-button @click="print" round>{{ $t('buttons.print') }}</n-button>
+    </slot>
     <iframe ref="iframe" class="print" :src="iframeUrl"></iframe>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, onUnmounted } from "vue";
 import router from "../router";
 import { postEvent } from "../js/telemetry";
 /**
@@ -38,28 +41,34 @@ const iframeUrl = computed(() => {
     }`;
   return url;
 });
-onMounted(() => {
-  window.addEventListener("message", ({ data }) => {
-    if (data === 'print-ready' && shouldPrint.value) {
-      const iframe = document.querySelector("iframe.print") as HTMLIFrameElement;
-      if (!iframe || !iframe.contentWindow) return;
-      shouldPrint.value = false;
-      iframe.contentWindow.postMessage('print', '*');
-    }
-    else if (data === 'print-done') {
-      postEvent("print", {
-        props: {
-          length: props.query.ids.split(',').length,
-          route: props.route,
-        }
-      });
-      enabled.value = false;
-    }
-  });
-});
+// Several print buttons can share a page: each one only listens to its own iframe.
+function onMessage({ data, source }: MessageEvent) {
+  const win = iframe.value?.contentWindow;
+  if (!win || source !== win) return;
+  if (data === 'print-ready' && shouldPrint.value) {
+    shouldPrint.value = false;
+    win.postMessage('print', '*');
+  }
+  else if (data === 'print-done') {
+    postEvent("print", {
+      props: {
+        length: props.query.ids.split(',').length,
+        route: props.route,
+      }
+    });
+    enabled.value = false;
+  }
+}
+onMounted(() => window.addEventListener("message", onMessage));
+onUnmounted(() => window.removeEventListener("message", onMessage));
+defineExpose({ print });
 </script>
 
 <style scoped>
+.exporter {
+  display: contents;
+}
+
 .exporter>iframe {
   position: fixed;
   top: 100%;

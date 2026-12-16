@@ -5,7 +5,7 @@
     <FontLoader :value="solutionStyle.words" />
     <Paper v-for="(words, i) in layout.wordsPerPage" :key="i" :format="printFormat" :showMargins="exportOptions.margins"
       :showPagination="exportOptions.pagination" :pageNumber="page + i" :pagination="solutionStyle.pagination"
-      bodyClass="body-index">
+      bodyClass="body-index" :cutMarks="exportOptions.cutMarks">
       <span class="words" ref="wordsContainer"
         :style="i === layout.wordsPerPage.length - 1 ? { height: `${layout.lastPageHeight}px` } : null">
         <span v-for="word in words" :class="typeof word === 'number' ? 'size' : 'word'" :key="word">

@@ -170,6 +170,15 @@ export class SupaDB extends Database {
     return word;
   }
 
+  async pushWords(newWords: string[]) {
+    const words = await this.getWords();
+    await this.supabase.from('Words').upsert({
+      userid: this.userid,
+      data: [...new Set([...words, ...newWords])],
+    });
+    return newWords;
+  }
+
   async deleteWord(wordId: string) {
     const words = (await this.getWords()).filter(w => w !== wordId);
     await this.supabase.from('Words').upsert({
@@ -196,6 +205,15 @@ export class SupaDB extends Database {
       data: words,
     });
     return word;
+  }
+
+  async pushBannedWords(newWords: string[]) {
+    const words = await this.getBannedWords();
+    await this.supabase.from('BannedWords').upsert({
+      userid: this.userid,
+      data: [...new Set([...words, ...newWords])],
+    });
+    return newWords;
   }
 
   async deleteBannedWord(wordId: string) {

@@ -1,5 +1,6 @@
 <template>
-  <n-button quaternary circle @click="visible = true">
+  <button v-if="label" type="button" class="mf-hbtn" @click="visible = true">{{ label }}</button>
+  <n-button v-else quaternary circle @click="visible = true">
     <template #icon>
       <n-icon>
         <HelpCircleOutline />
@@ -25,6 +26,8 @@ import { SHORTCUTS } from "../js/shortcuts";
 
 const props = defineProps<{
   autoOpen?: boolean;
+  /** When set, renders a labelled header button instead of the icon. */
+  label?: string;
 }>();
 
 const visible = ref(false);

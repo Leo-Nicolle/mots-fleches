@@ -1,12 +1,16 @@
 export type ShortcutId =
   | "toggleDefinition"
   | "exitDefinition"
+  | "nextDefinition"
+  | "prevDefinition"
   | "verticalSplit"
   | "horizontalSplit"
   | "switchMethod"
   | "cycleOrdering"
   | "setDirection"
-  | "moveAround";
+  | "moveAround"
+  | "undo"
+  | "redo";
 
 /**
  * Match a KeyboardEvent against a logical shortcut.
@@ -20,6 +24,10 @@ export function matches(evt: KeyboardEvent, id: ShortcutId): boolean {
       return key === "Escape";
     case "exitDefinition":
       return ctrl && key === "Enter";
+    case "nextDefinition":
+      return ctrl && !evt.shiftKey && key === "Enter";
+    case "prevDefinition":
+      return ctrl && evt.shiftKey && key === "Enter";
     case "verticalSplit":
       return key === "|";
     case "horizontalSplit":
@@ -44,6 +52,10 @@ export function matches(evt: KeyboardEvent, id: ShortcutId): boolean {
           key === "ArrowLeft" ||
           key === "ArrowRight")
       );
+    case "undo":
+      return ctrl && !evt.shiftKey && !evt.altKey && key.toLowerCase() === "z";
+    case "redo":
+      return ctrl && !evt.altKey && ((evt.shiftKey && key.toLowerCase() === "z") || (!evt.shiftKey && key.toLowerCase() === "y"));
     default:
       return false;
   }
@@ -67,4 +79,6 @@ export const SHORTCUTS: ShortcutEntry[] = [
   { id: "verticalSplit", labelKey: "shortcuts.verticalSplit", keys: ["|"] },
   { id: "switchMethod", labelKey: "shortcuts.switchMethod", keys: ["Space"] },
   { id: "cycleOrdering", labelKey: "shortcuts.cycleOrdering", keys: ["<", ">"] },
+  { id: "undo", labelKey: "shortcuts.undo", keys: ["Ctrl + Z"] },
+  { id: "redo", labelKey: "shortcuts.redo", keys: ["Ctrl + Shift + Z", "Ctrl + Y"] },
 ];

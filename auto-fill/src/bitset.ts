@@ -23,6 +23,11 @@ export class BitSet {
     return (this.data[i >>> 5] & (1 << (i & 31))) !== 0;
   }
 
+  /** Clear all bits. */
+  clearAll(): void {
+    this.data.fill(0);
+  }
+
   /** Set all bits from 0..numBits-1 */
   setAll(numBits: number): void {
     const fullWords = numBits >>> 5;

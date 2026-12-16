@@ -3,7 +3,7 @@
     <FontLoader :value="solutionStyle.grids.gridN" />
     <Paper v-for="(gs, i) in gridsPerPage" :key="i" :format="printFormat" :showMargins="exportOptions.margins"
       :page-number="page + i" :showPagination="exportOptions.pagination" body-full-height
-      :pagination="solutionStyle.pagination">
+      :pagination="solutionStyle.pagination" :cutMarks="exportOptions.cutMarks">
       <div class="grids">
         <div v-for="(grid, j) in gs" :key="j" class="grid-c">
           <span class="gridN">{{ j + solutionStyle.pagination.startIdx }}</span>

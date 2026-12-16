@@ -21,6 +21,7 @@ services:
       retries: 10
     profiles:
       - production
+      - preprod
       - development
       - test
 
@@ -56,6 +57,7 @@ services:
       - internal-network # Use the same internal network
     profiles:
       - production # Run only in production
+      - preprod
 
   # Adminer service - Run only in development
   adminer:

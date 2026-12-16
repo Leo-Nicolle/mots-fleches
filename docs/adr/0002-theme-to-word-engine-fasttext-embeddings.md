@@ -1,0 +1,7 @@
+# Theme→word engine: precomputed FastText embeddings shipped as a static asset
+
+The theme feature maps a free-text theme to dictionary words, and no semantic data exists in the repo. We decided to precompute word vectors at build time from FastText `cc.fr.300` (dimension-reduced to ~100), filtered to the full normalized dictionary, int8-quantized, and ship them as a per-locale static asset; cosine similarity against the theme is computed in a client web worker.
+
+**Considered Options**: BM25 over `definitions.txt` clues via the already-present MiniSearch (rejected: poor recall — a clue rarely shares words with the theme query); an LLM/server API (rejected: new infrastructure, per-request cost, and the app is otherwise a static SPA over a thin API). We initially planned to ship only clue-words, but that was wrong for two reasons: a theme candidate is any placeable word (users write their own clues), and the theme query itself is embedded by averaging token vectors, which requires common theme words (e.g. plurals) to be present in the shipped vocabulary — so we ship the full dictionary.
+
+**Consequences**: a build pipeline must download, reduce, filter, and quantize a multi-GB model into a ~30 MB asset; the vectors are CC-BY-SA 3.0 licensed (attribution and share-alike obligations apply to the distributed asset); a dictionary word with no matching vector in the model (e.g. hyphenated or multi-word entries) is simply ineligible as a theme candidate.

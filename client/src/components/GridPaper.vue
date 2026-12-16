@@ -1,6 +1,6 @@
 <template>
   <Paper :format="style.paper" :showMargins="exportOptions.margins" :showPagination="!!exportOptions.pagination"
-    :pagination="pagination" :pageNumber="page" body-full-height>
+    :pagination="pagination" :pageNumber="page" body-full-height :cutMarks="exportOptions.cutMarks">
     <SVGGrid v-if="grid && style" :grid="grid" :focus="nullCell" dir="horizontal" :style="style"
       :export-options="exportOptions" />
   </Paper>

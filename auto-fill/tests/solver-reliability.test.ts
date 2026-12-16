@@ -34,7 +34,7 @@ const describe = baseDescribe.skipIf(!!process.env.CI)
 const A_CODE = 'A'.charCodeAt(0)
 
 function loadFrench(): string[] {
-  const path = new URL('../demo/public/fr-fr.zip', import.meta.url)
+  const path = new URL('../../client/public/fr-fr.zip', import.meta.url)
   const zip = unzipSync(new Uint8Array(readFileSync(path)))
   return new TextDecoder()
     .decode(zip['dico.txt'])

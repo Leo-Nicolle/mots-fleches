@@ -1,14 +1,17 @@
 {
   "name": "client",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "scripts": {
     "dev": "vite -c vite.config.ts",
     "build": "vite build",
+    "build:preprod": "vite build --mode preprod",
     "pretest": "rm -rf reports/ && vite build --mode testing",
     "update:snapshot": "UPDATE_SNAPSHOTS=true vitest run --mode testing Grid-view",
     "test": "vitest run --mode testing",
     "test2": "vitest run -c vitest.config.ts",
     "test:e2e": "playwright test",
+    "test:e2e:preprod": "playwright test -c playwright.preprod.config.ts --grep-invert @restart",
+    "test:e2e:preprod:restart": "playwright test -c playwright.preprod.config.ts --grep @restart",
     "lint": "eslint ."
   },
   "dependencies": {
@@ -17,6 +20,7 @@
     "@types/vector2js": "^2.0.0",
     "@vicons/ionicons5": "^0.12.0",
     "@vueuse/core": "^9.13.0",
+    "auto-fill": "file:../auto-fill",
     "axios": "^0.26.1",
     "chroma-js": "^2.4.2",
     "core-js": "^3.8.3",

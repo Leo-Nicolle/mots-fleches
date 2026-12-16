@@ -24,8 +24,9 @@
         </g>
         <text :x="xText(cell)" :y="yText(cell) + textSize / 2 + offset" :alignment-baseline="alignBs" :dominant-baseline="alignBs"
           :font-family="textFontFamily" :font-weight="textFontWeight" :fill="textFontColor" :font-size="textSize"
+          :fill-opacity="isPale(cell) ? 0.3 : undefined" :class="{ forced: isForced(cell) }"
           v-else-if="!cell.definition && exportOptions.texts">
-          {{ cell.text || cell.suggestion }}
+          {{ cell.text || cell.suggestion || forcedAt(cell) }}
         </text>
       </g>
     </g>
@@ -75,17 +76,11 @@ import {
   cellWidth,
   Cell,
   nullCell,
-  isSplited,
-  splitIndex,
-  getLines,
-  arrowPositions,
-  ArrowDir,
   SolutionStyle,
   isSolutionStyle,
-  getOffsetY,
-  splitPosition
 } from "grid";
 import { ExportOptions } from "../../types";
+import { definitionArrows, definitionLines, definitionSplit, definitionTextSize } from "./utils";
 import { getCellClass } from "../../js/utils";
 /**
  * Component to render a grid as an SVG
@@ -112,7 +107,22 @@ const props = defineProps<{
    * The zoom level
    */
   zoom?: number;
+  /**
+   * Letters the solver proved are the only ones left in empty cells, keyed
+   * `x,y`: drawn faded until the user (or a word) writes them.
+   */
+  forced?: Map<string, string>;
 }>();
+function forcedAt(cell: Cell) {
+  return props.forced?.get(`${cell.x},${cell.y}`) ?? "";
+}
+function isForced(cell: Cell) {
+  return !cell.text && !cell.suggestion && !!forcedAt(cell);
+}
+/** A letter nobody wrote yet: forced by the solver, or only proposed. */
+function isPale(cell: Cell) {
+  return !cell.text && (!!cell.suggestion || !!forcedAt(cell));
+}
 const emit = defineEmits<{
   /**
    * Emitted when a cell is clicked
@@ -121,7 +131,7 @@ const emit = defineEmits<{
   /**
    * Emitted when mousemove on a cell
    */
-  (event: "hover", value: Cell): void;
+  (event: "hover", value: Cell, evt: MouseEvent): void;
   /**
    * Emitted when a text cell is double-clicked
    */
@@ -144,9 +154,7 @@ const outerLineStroke = computed(() => props.style.grid.outerBorderSize);
 const outerLineColor = computed(() => props.style.grid.outerBorderColor);
 const alignBs = computed(() => props.style.solutions.alignmentBaseline);
 const offset = computed(() => props.style.solutions.offset);
-const defSize = computed(
-  () => (props.style.grid.cellSize / 4) * props.style.definition.size
-);
+const defSize = computed(() => definitionTextSize(props.style));
 const textSize = computed(() => {
   return (
     (isSolutionStyle(props.style) ? props.style.solutions.size : 1) *
@@ -164,39 +172,21 @@ const defBackgroundColor = computed(
 );
 const defColor = computed(() => props.style.definition.color);
 
+/** Top-left corner of a cell in the grid. */
+function cellOrigin(cell: Cell) {
+  return {
+    x: cellAndBorderWidth(props.style) * cell.x,
+    y: cellAndBorderWidth(props.style) * cell.y,
+  };
+}
 /**
  * The arrows to display
  */
-const arrows = computed(
-  () =>
-    props.grid.cells
-      .flat()
-      .filter((c) => c.definition && c.arrows.length > 0)
-      .map((cell) => {
-        return arrowPositions(cell).map(({ x, y }, i) => {
-          return cell.arrows[i] === "none" || y < 0
-            ? null
-            : {
-              dir: cell.arrows[i],
-              x:
-                cellAndBorderWidth(props.style) * cell.x +
-                cellAndBorderWidth(props.style) * x,
-              y:
-                cellAndBorderWidth(props.style) * cell.y +
-                cellAndBorderWidth(props.style) * y,
-              transform: cell.arrows[i].startsWith("right")
-                ? "rotate(180)scale(-1, -1)"
-                : "scale(-1, 1)rotate(90)",
-            };
-        });
-      })
-      .flat()
-      .filter((e) => e) as unknown as {
-        dir: ArrowDir;
-        x: string;
-        y: string;
-        transform: string;
-      }[]
+const arrows = computed(() =>
+  props.grid.cells
+    .flat()
+    .filter((c) => c.definition && c.arrows.length > 0)
+    .flatMap((cell) => definitionArrows(cell, props.style, cellOrigin(cell)))
 );
 /**
  * The splits to display
@@ -204,19 +194,9 @@ const arrows = computed(
 const splits = computed(() =>
   props.grid.cells
     .flat()
-    .filter((c) => c.definition && c.text.split("\n\n").length > 1)
-    .map((cell) => {
-      const ratio = splitPosition(cell);
-      const y =
-        cell.y * cellAndBorderWidth(props.style) +
-        ratio * cellWidth(props.style);
-      return {
-        x1: cell.x * cellAndBorderWidth(props.style),
-        x2: cell.x * cellAndBorderWidth(props.style) + cellWidth(props.style),
-        y1: y,
-        y2: y,
-      };
-    })
+    .filter((c) => c.definition)
+    .map((cell) => definitionSplit(cell, props.style, cellOrigin(cell)))
+    .filter((l): l is NonNullable<typeof l> => !!l)
 );
 /**
  * The spaces to display
@@ -260,46 +240,7 @@ function yText(cell: Cell) {
  * computes the lines to display
  */
 function lines(cell: Cell) {
-  const { text } = cell;
-  const cellHeight = cellWidth(props.style);
-
-  if (!cell.definition) {
-    return [
-      {
-        text,
-        y: yText(cell) + cellHeight / 2,
-        x: xText(cell),
-        class: "text",
-        "dominant-baseline": "middle",
-      },
-    ];
-  }
-  const splited = isSplited(cell);
-  const split = splitIndex(cell);
-  const lines = getLines(cell);
-  const ln = lines.length;
-  const borderSize = props.style.grid.borderSize;
-  const fourth = cellHeight / 4;
-  const freeSpace = Math.max(0, cellHeight - (+splited * borderSize) - ln * fourth)
-    / (ln + 1);
-  const oys = getOffsetY(cell.text, props.style.definition.lineSpacings);
-  return lines.map((line, i, arr) => {
-    const y =
-      cell.y * cellAndBorderWidth(props.style)
-      + (oys[i] || 0)
-      + freeSpace * (i + 1)
-      + i * fourth
-      + (splited && i >= split) * (borderSize);
-    const height = freeSpace / ln;
-    return {
-      text: line,
-      x: xText(cell),
-      y,
-      height,
-      "dominant-baseline": "hanging",
-      class: "definition",
-    };
-  });
+  return definitionLines(cell, props.style, cellOrigin(cell));
 }
 
 function getCell(evt: MouseEvent) {
@@ -335,12 +276,12 @@ function onDblClick(evt: MouseEvent) {
 function onMouseMove(evt: MouseEvent) {
   const cell = getCell(evt);
   if (!cell) return;
-  emit("hover", cell);
+  emit("hover", cell, evt);
 }
 function onMouseLeave(evt: MouseEvent) {
   const cell = getCell(evt);
   if (!cell) return;
-  emit("hover", cell);
+  emit("hover", cell, evt);
 }
 </script>
 

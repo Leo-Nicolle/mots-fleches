@@ -11,7 +11,6 @@ export const authMiddleware = async (
   const accessToken = req.headers.authorization?.split(' ')[1];
   if (!accessToken) {
     res.status(401).json({ error: 'Access token is required' });
-    next();
     return;
   }
   // Check if token is blacklisted
@@ -22,7 +21,6 @@ export const authMiddleware = async (
   });
   if (blacklistedToken) {
     res.status(401).json({ error: 'Token is invalid' });
-    next();
     return;
   }
   passport.authenticate('jwt', { session: false }, (err: Error, user: User) => {

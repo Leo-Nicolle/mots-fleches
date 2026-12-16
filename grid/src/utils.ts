@@ -109,7 +109,36 @@ export function getLineCaseIndex(txt: string) {
   return regs.reduce((acc, e, i) => txt.match(e) ? i : acc, 0);
 }
 export function getOffsetY(txt: string, spacings: LineSpacings) {
-  return spacings[getLineCaseIndex(txt)];
+  return spacings[splitCaseIndex(txt) ?? getLineCaseIndex(txt)];
+}
+/** lineCases index of each split layout, by "top lines-bottom lines" */
+const splitCases: Record<string, number> = { '1-1': 4, '1-2': 5, '2-1': 6, '1-3': 7, '2-2': 8, '3-1': 9 };
+/**
+ * Where the split line and the two right arrows of a split definition cell
+ * go, as ratios of the cell height; null when the cell is not split.
+ * Layouts listed in lineCases use their table values. Larger ones (5 lines
+ * or more) have no free space between lines (see definitionLines in the
+ * client): line i starts at i / 4 of the cell, so the split goes right after
+ * the last top line, and each arrow at the middle of its half.
+ * Empty lines count: they take a line slot in the drawing too.
+ */
+/** lineCases index of a split text whose layout is in the table, else null */
+function splitCaseIndex(text: string): number | null {
+  const halves = text.split("\n\n");
+  if (halves.length !== 2) return null;
+  const [top, bottom] = halves.map((h) => h.split("\n").length);
+  return splitCases[`${top}-${bottom}`] ?? null;
+}
+export function splitLayout(text: string): { split: number; rightYs: number[]; } | null {
+  const halves = text.split("\n\n");
+  if (halves.length !== 2) return null;
+  const top = halves[0].split("\n").length;
+  const index = splitCaseIndex(text);
+  if (index !== null) {
+    return { split: splitPositions[index], rightYs: rightArrowYs[index] };
+  }
+  const split = Math.min(1, top / 4);
+  return { split, rightYs: [split / 2, (1 + split) / 2] };
 }
 /**
  * From a definition cell, returns the position of the arrows
@@ -117,14 +146,16 @@ export function getOffsetY(txt: string, spacings: LineSpacings) {
  * @returns 
  */
 export function arrowPositions(cell: Cell) {
-  return rightArrowYs[getLineCaseIndex(cell.text)]
+  const layout = splitLayout(cell.text);
+  return (layout ? layout.rightYs : rightArrowYs[getLineCaseIndex(cell.text)])
     .map(y => ({ x: 1, y }))
     .concat({
       x: 0.5, y: 1
     });
 }
 export function splitPosition(cell: Cell) {
-  return splitPositions[getLineCaseIndex(cell.text)];
+  const layout = splitLayout(cell.text);
+  return layout ? layout.split : splitPositions[getLineCaseIndex(cell.text)];
 }
 
 export const arrowDirs = [['right', 'rightdown'], ['right', 'rightdown'], ['down', 'downright']];

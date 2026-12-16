@@ -4,7 +4,7 @@
   <img alt="Logo" align="center" src="./client/public/icon.svg" width="20%" />
 </a>
 
-**Generateur de mots fléchés. Crosswords generator. Generator de Crucigramas.**
+**Générateur de mots fléchés. Arrow-word puzzle generator. Generador de autodefinidos.**
 
 ## Use MotsFlex
 

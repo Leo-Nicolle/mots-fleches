@@ -1,31 +1,27 @@
 <template>
-  <n-button circle @click="open">
-    <n-icon>
+  <button v-if="api.mode === 'remote'" type="button" class="mf-icon-btn"
+    :aria-label="$t('fonts.optionsFor', { family: font.family })" @click="open">
+    <n-icon size="18">
       <CogIcon />
     </n-icon>
-  </n-button>
-  <n-modal preset="dialog" :showIcon="false" v-model:show="visible">
-    <template #header>{{ font.family }}</template>
-    <template #action>
-      <n-form :label-width="80">
-        <n-form-item v-if="api.mode === 'remote' && myGroups.length > 0" :label="$t('groups.share')">
-          <n-select
-            :value="sharedGroupId"
-            :options="groupOptions"
-            :loading="sharingLoading"
-            clearable
-            :placeholder="$t('groups.notShared')"
-            @update:value="onShareChange"
-          />
-        </n-form-item>
-      </n-form>
+  </button>
+  <MfDialog v-model:show="visible" :title="font.family">
+    <div v-if="myGroups.length > 0" class="mf-field">
+      <span class="mf-label">{{ $t("groups.share") }}</span>
+      <n-select :value="sharedGroupId" :options="groupOptions" :loading="sharingLoading" clearable
+        :placeholder="$t('groups.notShared')" @update:value="onShareChange" />
+    </div>
+    <p v-else class="mf-help">{{ $t("fonts.noGroups") }}</p>
+    <template #footer>
+      <button type="button" class="mf-btn" @click="visible = false">{{ $t("buttons.close") }}</button>
     </template>
-  </n-modal>
+  </MfDialog>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { CogOutline as CogIcon } from "@vicons/ionicons5";
+import MfDialog from "./MfDialog.vue";
 import { api } from "../../api";
 import type { Font, GroupSummary } from "database";
 
@@ -69,3 +65,4 @@ async function onShareChange(groupId: number | null) {
   }
 }
 </script>
+

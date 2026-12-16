@@ -7,6 +7,7 @@
 import { ref, onMounted, onUnmounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import { Grid, GridStyle, SolutionStyle } from "grid";
+import type { Format } from "grid";
 import { ExportOptions } from "../../types";
 import Book from "../../components/Book.vue";
 import { api } from "../../api";
@@ -23,6 +24,37 @@ let registered = false;
 const exportOptions = ref<Partial<ExportOptions>>({
   margins: false,
 });
+
+function boolParam(value: unknown, fallback: boolean): boolean {
+  if (value === undefined || value === null) return fallback;
+  return value === "true" || value === "1";
+}
+
+/** Build a paper format from the route query, keeping the style's margins/dpi. */
+function buildPaperFormat(base: Format): Format {
+  const kind = (route.query.paper as string) || "a4";
+  const size = (width: number, height: number, orientation: string): Format => ({
+    ...base,
+    width,
+    height,
+    orientation,
+  });
+  switch (kind) {
+    case "a4-landscape":
+      return size(29.7, 21, "landscape");
+    case "a5":
+      return size(14.8, 21, "portrait");
+    case "custom":
+      return size(
+        Number(route.query.paperWidth) || 21,
+        Number(route.query.paperHeight) || 29.7,
+        "portrait"
+      );
+    default:
+      return size(21, 29.7, "portrait");
+  }
+}
+
 function register() {
   if (registered) return;
   usePrintMessage();
@@ -52,6 +84,15 @@ function fetch() {
     .then(() => api.getStyle(styleId))
     .then((s) => {
       style.value = s as GridStyle;
+      if (style.value.paper) {
+        style.value.paper = buildPaperFormat(style.value.paper);
+      }
+      exportOptions.value = {
+        margins: false,
+        index: boolParam(route.query.index, true),
+        solutions: boolParam(route.query.solutions, true),
+        cutMarks: boolParam(route.query.cutMarks, false),
+      };
     })
     .then(() => {
       register();

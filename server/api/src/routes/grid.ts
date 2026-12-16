@@ -288,6 +288,39 @@ router.post('/word', authMiddleware, async (req: Request, res: Response) => {
   res.json(word);
 });
 
+// Batch insert, used by the JSON upload and the post-login sync: one request
+// per word used to exhaust the per-IP rate limit on large dictionaries.
+// Clients chunk bigger lists (see RemoteDB.pushWords).
+const MAX_WORDS_PER_BATCH = 1000;
+
+function parseWordBatch(body: unknown): string[] | null {
+  const words = (body as { words?: unknown })?.words;
+  if (!Array.isArray(words) || words.length > MAX_WORDS_PER_BATCH) return null;
+  if (!words.every((w) => typeof w === 'string')) return null;
+  return [...new Set((words as string[]).map((w) => w.trim()).filter(Boolean))];
+}
+
+router.post('/words', authMiddleware, async (req: Request, res: Response) => {
+  const user = req.user as User;
+  const words = parseWordBatch(req.body);
+  if (!words) {
+    res.status(400).json({ error: `words must be an array of at most ${MAX_WORDS_PER_BATCH} strings` });
+    return;
+  }
+  const existing = await prisma.customwords.findMany({
+    where: { user_id: user.id, word: { in: words } },
+    select: { word: true },
+  });
+  const known = new Set(existing.map((w) => w.word));
+  const missing = words.filter((w) => !known.has(w));
+  if (missing.length) {
+    await prisma.customwords.createMany({
+      data: missing.map((word) => ({ word, user_id: user.id })),
+    });
+  }
+  res.json(words);
+});
+
 router.delete('/word/:id', authMiddleware, async (req: Request, res: Response) => {
   const user = req.user as User;
   await prisma.customwords.deleteMany({
@@ -330,6 +363,27 @@ router.post('/banned-word', authMiddleware, async (req: Request, res: Response) 
     await prisma.bannedwords.create({ data: { word, user_id: user.id } });
   }
   res.json(word);
+});
+
+router.post('/banned-words', authMiddleware, async (req: Request, res: Response) => {
+  const user = req.user as User;
+  const words = parseWordBatch(req.body);
+  if (!words) {
+    res.status(400).json({ error: `words must be an array of at most ${MAX_WORDS_PER_BATCH} strings` });
+    return;
+  }
+  const existing = await prisma.bannedwords.findMany({
+    where: { user_id: user.id, word: { in: words } },
+    select: { word: true },
+  });
+  const known = new Set(existing.map((w) => w.word));
+  const missing = words.filter((w) => !known.has(w));
+  if (missing.length) {
+    await prisma.bannedwords.createMany({
+      data: missing.map((word) => ({ word, user_id: user.id })),
+    });
+  }
+  res.json(words);
 });
 
 router.delete('/banned-word/:id', authMiddleware, async (req: Request, res: Response) => {

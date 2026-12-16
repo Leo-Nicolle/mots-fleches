@@ -1,24 +1,13 @@
 <template>
-  <section>
-    <h3>{{ $t('forms.ban') }}</h3>
-    <n-form inline>
-      <n-form-item path="delete">
-        <n-auto-complete v-model:value="value" :input-props="{
-          autocomplete: 'enabled',
-        }" :options="options" :placeholder="$t('forms.banword')" @keyup="onAddKeyup" />
-      </n-form-item>
-    </n-form>
-    <h3>{{ $t("forms.bannedwords") }}</h3>
-    <div class="words">
-      <span v-for="word in words" :key="word" @click="() => unban(word)">
-        {{ word }}
-      </span>
-    </div>
-  </section>
+  <WordList v-model:draft="value" :words="words" :add-label="$t('wordList.banWord')" :add-button="$t('wordList.ban')"
+    :placeholder="$t('wordList.example')" :hint="$t('wordList.banHint')" :list-label="$t('forms.bannedwords')"
+    :search-label="$t('wordList.searchBanned')" :empty-text="$t('wordList.emptyBanned')" :suggestions="options"
+    :remove-label="(w) => $t('wordList.unban', { word: w.toUpperCase() })" @add="ban" @remove="unban" />
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, toRaw, watch } from "vue";
+import { onMounted, ref, watch } from "vue";
+import WordList from "./WordList.vue";
 import throttle from "lodash.throttle";
 import { api } from "../../api";
 import { workerController } from "../../worker";
@@ -48,8 +37,7 @@ watch(() => value.value, () => {
 });
 workerController.on("searchword-result", (data) => {
   // busy.value = false;
-  options.value = data
-    .map(word => ({ label: word, value: word }));
+  options.value = (data as unknown as string[]).slice(0, 30);
 });
 
 function refreshWords() {
@@ -64,10 +52,9 @@ function getWords() {
     words.value = ws.sort((a, b) => a.localeCompare(b));
   });
 }
-function onAddKeyup(evt: KeyboardEvent) {
-  if (evt.code !== "Enter") return;
+function ban(word: string) {
   postEvent('ban-word');
-  api.db.pushBannedWord(toRaw(value.value)).then(() => {
+  api.db.pushBannedWord(word).then(() => {
     getWords();
   });
 }
@@ -79,28 +66,3 @@ function unban(word: string) {
 }
 
 </script>
-
-<style scoped>
-.input {
-  text-transform: uppercase;
-}
-
-.words {
-  display: flex;
-  flex-wrap: wrap;
-  width: 100%;
-  align-items: flex-start;
-  gap: 10px;
-  text-transform: uppercase;
-  font-size: 1em;
-}
-
-.words>span {
-  cursor: pointer;
-}
-
-.words>span:hover {
-  text-decoration: underline;
-}
-</style>
-../../worker
