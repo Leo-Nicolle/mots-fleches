@@ -6,7 +6,7 @@
     <n-form-item :label="$t('forms.fontWeight')" path="font-weight">
       <n-select v-model:value="value.weight" :options="weightOptions" filterable />
     </n-form-item>
-    <n-form-item :label="$t('forms.size')" path="size">
+    <n-form-item v-if="!hideSize" :label="$t('forms.size')" path="size">
       <Sizeinput v-if="typeof value.size === 'string'" :role="`${rolePrefix}-size`" v-model="value.size" />
       <n-input-number v-else :role="`${rolePrefix}-size`" v-model:value="value.size" :precision="2" :step="0.1" />
     </n-form-item>
@@ -31,6 +31,8 @@ const props = defineProps<{
    */
   modelValue: TextStyle<number | string>;
   rolePrefix: string;
+  /** hide the size input (definitions have a size range instead) */
+  hideSize?: boolean;
 }>();
 const emit = defineEmits<{
   /** v-model event

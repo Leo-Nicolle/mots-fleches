@@ -2,7 +2,7 @@
   <div class="grid-input" ref="container">
     <!--
       Definition cell: one field per clue (paragraph), laid over the SVG text
-      drawn by Grid.vue at the same line positions (shared definitionLines).
+      drawn by Grid.vue at the same line positions (shared definitionCellLayout).
       The field's own glyphs are transparent: what you see while typing is the
       real, printed rendering; the field only provides the caret and selection.
     -->
@@ -45,22 +45,21 @@ import {
   Cell,
   Grid,
   cellAndBorderWidth,
-  cellWidth,
   Direction,
   GridStyle,
   nullCell,
   ArrowDir,
   hasTwoClues,
   outerBorderWidth,
-  arrowPositions,
+  normalizeDefinitionText,
 } from "grid";
 import { getCellClass } from "../../js/utils";
 import { getD } from "../../js/paths";
 import { matches } from "../../js/shortcuts";
 import { Handle } from "../../types";
-import { definitionLines, definitionSplit, definitionTextSize, useSvgSizes, useTransform } from "./utils";
+import { definitionArrowPositions, useSvgSizes, useTransform } from "./utils";
 import { displayParagraph, getParagraph, SPLIT } from "../../js/definitionText";
-import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
+import { autoWrap, definitionCellLayout } from "../../js/definitionLayout";
 import { history, LETTERS_WINDOW } from "../../js/history";
 /**
  * Component to type text on the grid
@@ -110,42 +109,37 @@ const { cellSize, textFont } = useSvgSizes(props);
 const transform = computed(() => useTransform(props, props.cell));
 /**
  * Fields of a definition cell (one per paragraph), placed so their lines sit
- * on the lines Grid.vue draws (definitionLines): each field covers its half
- * of the cell, its padding puts the first line box on the first SVG line, and
- * its line-height is the SVG line step.
+ * on the lines Grid.vue draws (definitionCellLayout): each field covers its
+ * half of the cell, its padding puts the first line box on the first SVG
+ * line, and its font size and line-height are the ones of its clue. The field
+ * wraps like the layout does (pre-wrap, cell width), so the caret follows the
+ * drawn lines.
  */
 const defFields = computed(() => {
   if (!props.cell.definition) return [];
   const z = props.zoom;
-  const cw = cellWidth(props.style);
   const text = props.cell.text || "";
-  const lines = definitionLines(props.cell, props.style);
-  const split = definitionSplit(props.cell, props.style);
-  const font = definitionTextSize(props.style);
-  // distance between two consecutive lines: free space + a quarter of the cell
-  const step = cw / 4 + (lines[0]?.height ?? 0) * lines.length;
+  const layout = definitionCellLayout(text, props.style);
+  const split = layout.split !== null;
   const paragraphs = split ? [getParagraph(text, 0), getParagraph(text, 1)] : [text];
-  let first = 0;
+  const inset = layout.inset;
   return paragraphs.map((stored, index) => {
     const value = displayParagraph(stored, drafts.value[index]);
-    const top = index === 1 && split ? split.y1 : 0;
-    const bottom = index === 0 && split ? split.y1 : cw;
-    const lineY = lines[first]?.y ?? top;
-    first += stored.split("\n").length;
-    // SVG lines use a hanging baseline at `lineY`; a CSS line box centres the
-    // glyphs, so start the box half a leading above the glyph top.
-    const pad = Math.max(0, lineY - top - (step - font) / 2 - font * HANGING_OFFSET);
+    const half = layout.halves[index] ?? layout.halves[0];
     return {
       index,
       value,
       style: {
-        top: `${top * z}px`,
-        height: `${(bottom - top) * z}px`,
-        paddingTop: `${pad * z}px`,
-        lineHeight: `${step * z}px`,
-        fontSize: `${font * z}px`,
+        top: `${half.top * z}px`,
+        height: `${(half.bottom - half.top) * z}px`,
+        paddingTop: `${(half.boxTop - half.top) * z}px`,
+        paddingLeft: `${inset * z}px`,
+        paddingRight: `${inset * z}px`,
+        lineHeight: `${half.lineHeight * z}px`,
+        fontSize: `${half.fontSize * z}px`,
         fontFamily: props.style.definition.family,
         fontWeight: props.style.definition.weight,
+        whiteSpace: autoWrap.value ? "pre-wrap" : "pre",
       },
     };
   });
@@ -153,8 +147,6 @@ const defFields = computed(() => {
 /** what each field last typed (see displayParagraph), by paragraph */
 const drafts = ref<Record<number, string>>({});
 watch(() => [props.cell.x, props.cell.y], () => (drafts.value = {}));
-/** em distance between the top of a CSS content box and the hanging baseline */
-const HANGING_OFFSET = 0.12;
 
 /**
  * Field to focus once the cell's fields are rendered (creating or removing
@@ -198,16 +190,10 @@ function onDefInput(evt: Event, index: number) {
       ? `${clean}${SPLIT}${getParagraph(current, 1)}`
       : `${getParagraph(current, 0)}${SPLIT}${clean}`;
   }
-  const text = layoutDefinitionText(raw, props.style, props.zoom);
+  const text = normalizeDefinitionText(raw);
   props.grid.setText(props.cell, text);
   labelDefinition(props.cell);
   emit("update");
-  const cell = props.cell;
-  relayoutWhenFontReady(cell, props.style, (t) => {
-    props.grid.setText(cell, t);
-    labelDefinition(cell);
-    emit("update");
-  }, props.zoom);
   const splitNow = text.includes(SPLIT);
   if (wasSplit === splitNow) {
     drafts.value = { [index]: value };
@@ -246,7 +232,7 @@ function onDefKeydown(evt: KeyboardEvent, index: number) {
     }
     drafts.value = {};
     const bottom = getParagraph(current, 1);
-    props.grid.setText(props.cell, layoutDefinitionText(bottom ? `${top}\n${bottom}` : top, props.style, props.zoom));
+    props.grid.setText(props.cell, normalizeDefinitionText(bottom ? `${top}\n${bottom}` : top));
     labelDefinition(props.cell);
     emit("update");
     focusField(0, top.length);
@@ -361,12 +347,10 @@ function onChange(evt: Event) {
   if (!props.cell.definition) {
     text = text.trim().slice(-1).toUpperCase();
   } else {
-    // Keep the caret where the user left it: normalizing/auto-wrapping only
-    // ever swaps existing spaces/newlines for one another (or, when
-    // hyphenating an overlong word, adds a "-"), so the original offset
-    // mostly stays valid post-layout — good enough for a live-typing caret.
+    // Keep the caret where the user left it: normalizing only collapses
+    // blank lines, so the original offset mostly stays valid.
     const caret = textarea.selectionStart ?? text.length;
-    text = layoutDefinitionText(text, props.style, props.zoom);
+    text = normalizeDefinitionText(text);
     nextTick(() => {
       if (document.activeElement === textarea) {
         textarea.setSelectionRange(caret, caret);
@@ -518,7 +502,7 @@ const handleW = 4;
  */
 const handles = computed<Handle[]>(() => {
   const w = cellAndBorderWidth(props.style) * props.zoom;
-  return arrowPositions(props.cell)
+  return definitionArrowPositions(props.cell, props.style)
     .filter(({ y }) => y > 0)
     .map(({ x, y }, i) => {
       return {
@@ -628,6 +612,7 @@ textarea:focus-visible {
   left: 0;
   box-sizing: border-box;
   white-space: pre;
+  overflow-wrap: anywhere;
   /* the SVG text below is the visible text; the field shows caret + selection */
   color: transparent;
   caret-color: var(--mf-ink);

@@ -25,7 +25,6 @@ import { workerController } from "../../worker";
 
 import throttle from "lodash.throttle";
 import { Cell, Grid, Direction, GridStyle, Vec } from "grid";
-import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
 import { setParagraph } from "../../js/definitionText";
 import { history } from "../../js/history";
 const props = defineProps<{
@@ -142,16 +141,10 @@ function onSetDefinition(event: MouseEvent, text: string) {
   const combined = props.paragraph === undefined
     ? `${current}${current.length ? '\n' : ''}${text}`
     : setParagraph(current, props.paragraph, text);
-  props.grid.setText(cell, layoutDefinitionText(combined, props.style));
-  // the suggestion and its later re-layout are one step
+  props.grid.setText(cell, combined);
   const mergeKey = `suggestion:${cell.x},${cell.y}:${Date.now()}`;
   history.label("apply-suggestion", { mergeKey });
   emit("update");
-  relayoutWhenFontReady(cell, props.style, (t) => {
-    props.grid.setText(cell, t);
-    history.label("apply-suggestion", { mergeKey });
-    emit("update");
-  });
 }
 watch(() => [props.focus.x, props.focus.y, props.focus.arrows[0],
 props.focus.arrows[1], props.focus.arrows[2], props.dir, props.letters?.join('|')], () => {

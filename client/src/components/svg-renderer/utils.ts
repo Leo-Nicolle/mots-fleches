@@ -3,17 +3,12 @@ import {
   Cell,
   GridStyle,
   Vec,
-  arrowPositions,
   cellAndBorderWidth,
   cellWidth,
-  getLines,
-  getOffsetY,
-  isSplited,
   outerBorderWidth,
-  splitIndex,
-  splitPosition,
 } from "grid";
 import { computed, unref } from "vue";
+import { definitionCellLayout } from "../../js/definitionLayout";
 
 type Props = {
   style: GridStyle;
@@ -28,16 +23,9 @@ export function cellSize(props: Props, scale = 1) {
   return `${cellWidth(props.style) * (props.zoom || 1) * scale}px`;
 }
 /**
- * Effective font size (px) for a definition cell's text, at a given zoom.
- * Shared by useSvgSizes (on-grid rendering) and definitionLayout.ts's
- * auto-wrap (which needs the exact same size to measure text correctly).
- */
-export function definitionFontSize(style: GridStyle, zoom = 1) {
-  return +Number(style.grid.cellSize / 4 * style.definition.size * zoom).toFixed(1);
-}
-/**
- * Font size of a definition cell's text in grid units, as printed (Grid.vue).
- * Unlike definitionFontSize it is not rounded.
+ * Font size of a definition cell's text in grid units with the style's
+ * `size` (the size of the old fixed layouts; adaptive layouts pick their
+ * own size per clue, see definitionCellLayout).
  */
 export function definitionTextSize(style: GridStyle) {
   return (style.grid.cellSize / 4) * style.definition.size;
@@ -46,7 +34,7 @@ export function useSvgSizes(props: Props) {
   const cellSizeC = computed(() => cellSize(props));
   const textSize = computed(() => props.style.grid.cellSize * (props.zoom || 1));
   const textFont = computed(() => `${textSize.value}px roboto`);
-  const defSize = computed(() => definitionFontSize(props.style, props.zoom || 1));
+  const defSize = computed(() => +Number(definitionTextSize(props.style) * (props.zoom || 1)).toFixed(1));
   const defFont = computed(() => `${defSize.value}px ${props.style.definition.family}`);
 
   return {
@@ -87,38 +75,38 @@ export type DefinitionLine = {
   text: string;
   x: number;
   y: number;
-  height: number;
+  "font-size": number;
   "dominant-baseline": "hanging";
   class: "definition";
 };
 /**
- * Lines of text of a definition cell, with their positions.
+ * Lines of text of a definition cell, with their positions and font sizes
+ * (see definitionCellLayout: the size adapts to each clue).
  * The returned objects are bound as attributes of an SVG <text>.
  */
 export function definitionLines(cell: Cell, style: GridStyle, origin: Vec = noOrigin): DefinitionLine[] {
-  const cellHeight = cellWidth(style);
-  const splited = isSplited(cell);
-  const split = splitIndex(cell);
-  const lines = getLines(cell);
-  const ln = lines.length;
-  const borderSize = style.grid.borderSize;
-  const fourth = cellHeight / 4;
-  const freeSpace = Math.max(0, cellHeight - (+splited * borderSize) - ln * fourth) / (ln + 1);
-  const oys = getOffsetY(cell.text, style.definition.lineSpacings);
+  const layout = definitionCellLayout(cell.text, style);
   const x = origin.x + cellWidth(style) / 2;
-  return lines.map((line, i) => ({
-    text: line,
-    x,
-    y:
-      origin.y
-      + (oys[i] || 0)
-      + freeSpace * (i + 1)
-      + i * fourth
-      + (+(splited && i >= split)) * borderSize,
-    height: freeSpace / ln,
-    "dominant-baseline": "hanging",
-    class: "definition",
-  }));
+  return layout.halves.flatMap((half) =>
+    half.lines.map((text, i) => ({
+      text,
+      x,
+      y: origin.y + half.ys[i],
+      "font-size": half.fontSize,
+      "dominant-baseline": "hanging" as const,
+      class: "definition" as const,
+    }))
+  );
+}
+
+/**
+ * Where the arrows of a definition cell start, as ratios of
+ * cellAndBorderWidth, indexed like cell.arrows (y < 0: no such exit).
+ */
+export function definitionArrowPositions(cell: Cell, style: GridStyle): Vec[] {
+  return definitionCellLayout(cell.text, style).rightYs
+    .map((y) => ({ x: 1, y }))
+    .concat({ x: 0.5, y: 1 });
 }
 
 export type DefinitionArrow = {
@@ -133,7 +121,7 @@ export type DefinitionArrow = {
 export function definitionArrows(cell: Cell, style: GridStyle, origin: Vec = noOrigin): DefinitionArrow[] {
   const w = cellAndBorderWidth(style);
   const res: DefinitionArrow[] = [];
-  arrowPositions(cell).forEach(({ x, y }, i) => {
+  definitionArrowPositions(cell, style).forEach(({ x, y }, i) => {
     const dir = cell.arrows[i];
     if (!dir || dir === "none" || y < 0) return;
     res.push({
@@ -149,7 +137,8 @@ export function definitionArrows(cell: Cell, style: GridStyle, origin: Vec = noO
 
 /** The line between the two clues of a split definition cell, or null. */
 export function definitionSplit(cell: Cell, style: GridStyle, origin: Vec = noOrigin) {
-  if (cell.text.split("\n\n").length < 2) return null;
-  const y = origin.y + splitPosition(cell) * cellWidth(style);
+  const split = definitionCellLayout(cell.text, style).split;
+  if (split === null) return null;
+  const y = origin.y + split;
   return { x1: origin.x, x2: origin.x + cellWidth(style), y1: y, y2: y };
 }

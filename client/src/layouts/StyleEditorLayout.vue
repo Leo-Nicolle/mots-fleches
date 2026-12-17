@@ -280,6 +280,12 @@ const breadcrumbs = computed<Breadcrumbs>(() => [
   color: var(--mf-ink-2);
 }
 
+.se-help {
+  margin: 2px 0 6px;
+  font-size: 12px;
+  color: var(--mf-ink-2);
+}
+
 .se-block {
   display: flex;
   flex-direction: column;

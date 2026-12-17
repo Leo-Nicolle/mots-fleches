@@ -111,7 +111,6 @@ import { getD } from "../../js/paths";
 import { matches } from "../../js/shortcuts";
 import preferences from "../../js/preferences";
 import type { Preferences } from "../../js/preferences";
-import { layoutDefinitionText, relayoutWhenFontReady } from "../../js/definitionLayout";
 import { displayParagraph, getParagraph, setParagraph } from "../../js/definitionText";
 import { cellMention, slotMention, useMentions } from "../../js/mentions";
 import { history } from "../../js/history";
@@ -298,22 +297,13 @@ function onKeydown(evt: KeyboardEvent) {
 function onInput(c: Clue, value: string) {
   const cell = cellOf(c);
   drafts.value[c.key] = value;
-  props.grid.setText(cell, layoutDefinitionText(setParagraph(cell.text || "", c.line, value), props.style));
+  props.grid.setText(cell, setParagraph(cell.text || "", c.line, value));
   labelDefinition(cell);
   emit("update");
-  relayoutLater(cell);
 }
 /** Every keystroke in one definition is part of a single undo step. */
 function labelDefinition(cell: Cell) {
   history.label("edit-definition", { mergeKey: `def:${cell.x},${cell.y}` });
-}
-/** lays the cell out again once the font is loaded, if it wasn't */
-function relayoutLater(cell: Cell) {
-  relayoutWhenFontReady(cell, props.style, (text) => {
-    props.grid.setText(cell, text);
-    labelDefinition(cell);
-    emit("update");
-  });
 }
 
 const activeText = computed(() => (active.value ? paragraphOf(active.value) : ""));
@@ -327,14 +317,9 @@ function onPreferences(p: Preferences) {
 preferences.on("update", onPreferences);
 onBeforeUnmount(() => preferences.off("update", onPreferences));
 function toggleAutoWrap() {
+  // wrapping happens when drawing (see definitionCellLayout): every cell
+  // follows the preference, nothing to rewrite
   preferences.set("editing.autoLayoutDefinitions", !autoWrap.value);
-  const cell = activeCell.value;
-  if (autoWrap.value && cell) {
-    props.grid.setText(cell, layoutDefinitionText(cell.text || "", props.style));
-    history.label("auto-wrap");
-    emit("update");
-    relayoutLater(cell);
-  }
 }
 </script>
 

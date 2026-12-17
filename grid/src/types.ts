@@ -193,6 +193,15 @@ export type GridStyle = {
   definition: TextStyle<number> & {
     lineSpacings: LineSpacings;
     backgroundColor: string;
+    /**
+     * Smallest font size of a definition, in the unit of `size`
+     * (1 = a quarter of the cell height). Missing on styles made before
+     * adaptive sizes: read it with definitionSizeRange, which falls back
+     * to `size`.
+     */
+    minSize?: number;
+    /** Largest font size of a definition, same unit as minSize. */
+    maxSize?: number;
   };
   /**
   * Style of the solutions within the grid
@@ -328,6 +337,8 @@ export const defaultStyles: GridStyle = {
     ...defaultTextStyle,
     lineSpacings: defaultLineSpacings,
     size: 1,
+    minSize: 0.6,
+    maxSize: 1.6,
     backgroundColor: "#ccc",
   },
   arrow: {

@@ -1,16 +1,24 @@
 import { describe, it, expect } from "vitest";
 import { Grid, defaultStyles, cellWidth, cellAndBorderWidth } from "grid";
 import type { ArrowDir, Cell } from "grid";
+import { beforeAll } from "vitest";
+import type { GridStyle } from "grid";
 import {
   definitionArrows,
   definitionLines,
   definitionSplit,
-  definitionTextSize,
 } from "../../src/components/svg-renderer/utils";
+import preferences from "../../src/js/preferences";
 import { displayParagraph, getParagraph, replaceHeadWord, setParagraph } from "../../src/js/definitionText";
 
-const style = defaultStyles;
+// a style made before adaptive sizes: one size, drawn with the old layouts
+const style: GridStyle = {
+  ...defaultStyles,
+  definition: { ...defaultStyles.definition, minSize: 1, maxSize: 1 },
+};
 const cw = cellWidth(style);
+// no canvas in jsdom: keep the texts as typed
+beforeAll(() => preferences.set("editing.autoLayoutDefinitions", false));
 
 function defCell(text: string, arrows: ArrowDir[] = [], x = 0, y = 0): Cell {
   return { ...Grid.newCell(x, y), definition: true, text, arrows };
@@ -124,14 +132,13 @@ describe("paragraph helpers", () => {
 
 describe("split line vs. lines", () => {
   /** the split must sit below the last top line and above the first bottom line */
-  function expectBetween(text: string, topLines: number) {
+  function expectBetween(text: string, topLines: number, s: GridStyle = style) {
     const cell = defCell(text);
-    const lines = definitionLines(cell, style);
-    const split = definitionSplit(cell, style)!;
-    const font = definitionTextSize(style);
+    const lines = definitionLines(cell, s);
+    const split = definitionSplit(cell, s)!;
     const lastTop = lines[topLines - 1];
     const firstBottom = lines[topLines];
-    expect(lastTop.y + font).toBeLessThanOrEqual(split.y1 + 1e-9);
+    expect(lastTop.y + lastTop["font-size"]).toBeLessThanOrEqual(split.y1 + 1e-9);
     expect(split.y1).toBeLessThanOrEqual(firstBottom.y);
   }
 
@@ -141,7 +148,8 @@ describe("split line vs. lines", () => {
     expectBetween("a\nb\nc\n\nd", 3);
     expectBetween("a\nb\n\nc\nd", 2);
   });
-  it("4 top lines + 1 (auto-wrapped top clue)", () => expectBetween("capitale\nde la\nbelle\nfrance\n\nfleuve", 4));
+  it("4 top lines + 1, with adaptive sizes", () =>
+    expectBetween("capitale\nde la\nbelle\nfrance\n\nfleuve", 4, defaultStyles));
 });
 
 describe("displayParagraph", () => {

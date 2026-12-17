@@ -17,7 +17,7 @@
             : 'none'
             " />
         <g v-if="cell.definition && exportOptions.definitions">
-          <text v-for="(sp, k) in lines(cell)" :key="k" :line-height="defSize" :font-size="defSize"
+          <text v-for="(sp, k) in lines(cell)" :key="k"
             :font-family="defFontFamily" :font-weight="defFontWeight" :fill="defColor" v-bind="sp">
             {{ sp.text }}
           </text>
@@ -80,7 +80,7 @@ import {
   isSolutionStyle,
 } from "grid";
 import { ExportOptions } from "../../types";
-import { definitionArrows, definitionLines, definitionSplit, definitionTextSize } from "./utils";
+import { definitionArrows, definitionLines, definitionSplit } from "./utils";
 import { getCellClass } from "../../js/utils";
 /**
  * Component to render a grid as an SVG
@@ -154,7 +154,6 @@ const outerLineStroke = computed(() => props.style.grid.outerBorderSize);
 const outerLineColor = computed(() => props.style.grid.outerBorderColor);
 const alignBs = computed(() => props.style.solutions.alignmentBaseline);
 const offset = computed(() => props.style.solutions.offset);
-const defSize = computed(() => definitionTextSize(props.style));
 const textSize = computed(() => {
   return (
     (isSolutionStyle(props.style) ? props.style.solutions.size : 1) *

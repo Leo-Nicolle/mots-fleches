@@ -122,7 +122,6 @@ import { useI18n } from "vue-i18n";
 import { matches } from "../js/shortcuts";
 import { agreementRows, clueSlots, computeProgress, gridStages, resumeStep, type AgreementRow, type ClueSlot } from "../js/gridProgress";
 import { getParagraph, replaceHeadWord, setParagraph } from "../js/definitionText";
-import { layoutDefinitionText, relayoutWhenFontReady } from "../js/definitionLayout";
 import { blockedSlots, cellName } from "../js/slots";
 import { needsAgreement } from "../js/agreementGate";
 import { useResponsive } from "../js/useResponsive";
@@ -304,15 +303,9 @@ function onAgreementApply(row: AgreementRow) {
   const fixed = replaceHeadWord(getParagraph(text, row.line), row.head, row.expected);
   if (fixed === getParagraph(text, row.line)) return;
   const mergeKey = `fix:${cell.x},${cell.y}:${Date.now()}`;
-  grid.value.setText(cell, layoutDefinitionText(setParagraph(text, row.line, fixed), props.style));
+  grid.value.setText(cell, setParagraph(text, row.line, fixed));
   history.label("agreement-fix", { mergeKey });
   onGridUpdate();
-  // the cell may have measured with a fallback font: lay it out again once loaded
-  relayoutWhenFontReady(cell, props.style, (laid) => {
-    grid.value.setText(cell, laid);
-    history.label("agreement-fix", { mergeKey });
-    onGridUpdate();
-  });
 }
 
 const throttledAgreement = throttle(requestAgreement, 400);

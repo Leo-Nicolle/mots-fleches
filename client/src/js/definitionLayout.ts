@@ -1,63 +1,25 @@
-import { cellWidth, GridStyle, normalizeDefinitionText } from "grid";
-import type { Cell } from "grid";
-import { definitionFontSize } from "../components/svg-renderer/utils";
+import { layoutDefinitionCell, normalizeDefinitionText } from "grid";
+import type { DefinitionCellLayout, GridStyle } from "grid";
+import { ref } from "vue";
 import preferences from "./preferences";
 
-let measureCtx: CanvasRenderingContext2D | null = null;
-function getMeasureCtx(): CanvasRenderingContext2D {
-  if (!measureCtx) {
-    measureCtx = document.createElement("canvas").getContext("2d")!;
+/**
+ * Render-time layout of definition cells (font size per clue, wrapping,
+ * split position): see layoutDefinitionCell in the grid package. This module
+ * measures text with a canvas and caches the layouts.
+ *
+ * The cell text only holds the user's own line breaks; wrapping happens when
+ * drawing, so it follows the style (cell size, font, size range).
+ */
+
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+function getMeasureCtx(): CanvasRenderingContext2D | null {
+  if (measureCtx === undefined) {
+    measureCtx = typeof document !== "undefined"
+      ? document.createElement("canvas").getContext("2d")
+      : null;
   }
   return measureCtx;
-}
-
-/**
- * Breaks a single word that doesn't fit on its own line into hyphenated
- * chunks ("chunk-", "chunk-", ..., "rest"), each fitting within maxWidth.
- */
-export function hyphenateWord(word: string, ctx: CanvasRenderingContext2D, maxWidth: number): string[] {
-  const pieces: string[] = [];
-  let current = "";
-  for (const char of word) {
-    const candidate = current + char + "-";
-    if (current && ctx.measureText(candidate).width > maxWidth) {
-      pieces.push(`${current}-`);
-      current = char;
-    } else {
-      current += char;
-    }
-  }
-  pieces.push(current);
-  return pieces;
-}
-
-/**
- * Greedily wraps a single paragraph (no forced breaks) so each resulting
- * line fits within maxWidth, per the ctx's current font. A word too wide to
- * fit on a line by itself is cut with a hyphen instead of overflowing.
- */
-export function wrapParagraph(paragraph: string, ctx: CanvasRenderingContext2D, maxWidth: number): string {
-  if (!paragraph) return paragraph;
-  const words = paragraph.split(" ");
-  const lines: string[] = [];
-  let current = "";
-  for (const word of words) {
-    const candidate = current ? `${current} ${word}` : word;
-    if (current && ctx.measureText(candidate).width <= maxWidth) {
-      current = candidate;
-      continue;
-    }
-    if (current) lines.push(current);
-    if (ctx.measureText(word).width <= maxWidth) {
-      current = word;
-    } else {
-      const pieces = hyphenateWord(word, ctx, maxWidth);
-      lines.push(...pieces.slice(0, -1));
-      current = pieces[pieces.length - 1];
-    }
-  }
-  lines.push(current);
-  return lines.join("\n");
 }
 
 /** CSS font of a definition cell's text, as drawn by Grid.vue */
@@ -69,69 +31,91 @@ export function definitionFont(style: GridStyle, fontSizePx: number): string {
 }
 
 /**
- * Whether the definition font is loaded for `text`. Until it is, the canvas
- * measures with a fallback font, which is narrower than Roboto (e.g.
- * "capitale de": 58px instead of 67px at 13.5px), so lines that overflow the
- * cell would look like they fit.
+ * Bumped when a font finishes loading: until then the canvas measures with a
+ * fallback font (narrower than Roboto), so the layouts must be computed again.
  */
-export function isDefinitionFontReady(style: GridStyle, text: string, zoom = 1): boolean {
-  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
-  if (!fonts || typeof fonts.check !== "function") return true;
-  return fonts.check(definitionFont(style, definitionFontSize(style, zoom)), text || "a");
-}
+export const fontsVersion = ref(0);
+/** The "auto line wrap" preference (editing.autoLayoutDefinitions), reactive. */
+export const autoWrap = ref(true);
 
-/**
- * Call after writing a definition cell's text with layoutDefinitionText: if
- * the font wasn't loaded yet, lays the cell's text out again once it is and
- * hands the result to `apply` (only when it changed).
- */
-export function relayoutWhenFontReady(
-  cell: Cell,
-  style: GridStyle,
-  apply: (text: string) => void,
-  zoom = 1
-): Promise<void> {
-  if (!preferences.get("editing.autoLayoutDefinitions")) return Promise.resolve();
-  if (isDefinitionFontReady(style, cell.text, zoom)) return Promise.resolve();
-  const font = definitionFont(style, definitionFontSize(style, zoom));
-  return document.fonts.load(font, cell.text || "a").then(() => {
-    const text = layoutDefinitionText(cell.text, style, zoom);
-    if (text !== cell.text) apply(text);
+let listening = false;
+const requested = new Set<string>();
+function setup() {
+  if (listening) return;
+  listening = true;
+  autoWrap.value = (preferences.get("editing.autoLayoutDefinitions") as unknown) !== false;
+  preferences.on("update", (p) => {
+    autoWrap.value = p.editing.autoLayoutDefinitions !== false;
   });
+  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+  if (fonts && typeof fonts.addEventListener === "function") {
+    fonts.addEventListener("loadingdone", () => fontsVersion.value++);
+  }
 }
 
-/**
- * Recomputes line wrapping for a definition cell's text so it fits the
- * cell's width, without touching the user's own line breaks: the existing
- * "\n" and (single) "\n\n" split are treated as hard boundaries, and this
- * only ever adds "\n" inside a boundary-delimited segment that overflows.
- * @param text already-normalized definition text (see normalizeDefinitionText)
- */
-export function autoLayoutDefinitionText(
-  text: string,
-  style: GridStyle,
-  fontSizePx: number,
-  zoom: number
-): string {
+/** Asks the browser to load a font that isn't ready yet, once; re-lays out when it is. */
+function ensureFont(font: string) {
+  const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+  if (!fonts || typeof fonts.check !== "function" || requested.has(font)) return;
+  requested.add(font);
+  if (fonts.check(font, "a")) return;
+  fonts.load(font, "a").then(
+    () => fontsVersion.value++,
+    () => undefined
+  );
+}
+
+/** Width of `text` in the definition font at `fontSize`, in grid units. */
+function measurer(style: GridStyle) {
   const ctx = getMeasureCtx();
-  ctx.font = definitionFont(style, fontSizePx);
-  // the grid lines are drawn over the cell edges: keep the text inside them
-  const maxWidth = (cellWidth(style) - style.grid.borderSize) * zoom;
-  return text
-    .split("\n\n")
-    .map((half) => half.split("\n").map((p) => wrapParagraph(p, ctx, maxWidth)).join("\n"))
-    .join("\n\n");
+  // the canvas works in px: measure at a fixed size and scale
+  const REF = 100;
+  const font = definitionFont(style, REF);
+  const widths = new Map<string, number>();
+  if (ctx) {
+    ensureFont(font);
+    ctx.font = font;
+  }
+  return (text: string, fontSize: number) => {
+    let w = widths.get(text);
+    if (w === undefined) {
+      // no canvas (tests): an average glyph is about half an em wide
+      w = ctx ? ctx.measureText(text).width : text.length * REF * 0.55;
+      widths.set(text, w);
+    }
+    return (w * fontSize) / REF;
+  };
 }
 
+const cache = new Map<string, DefinitionCellLayout>();
+const MAX_CACHE = 5000;
+
 /**
- * Normalizes a definition cell's text and, if the global auto-layout
- * preference is on, auto-wraps it — the single entry point every place that
- * writes definition text (the on-grid input, the left-panel suggestions
- * list, ...) should call before handing text to Grid.setText, so they all
- * behave the same way.
+ * Layout of a definition cell's text with the given style. Reactive: reading
+ * it in a computed re-runs the computed when a font loads or the auto-wrap
+ * preference changes.
  */
-export function layoutDefinitionText(text: string, style: GridStyle, zoom = 1): string {
-  const normalized = normalizeDefinitionText(text);
-  if (!preferences.get("editing.autoLayoutDefinitions")) return normalized;
-  return autoLayoutDefinitionText(normalized, style, definitionFontSize(style, zoom), zoom);
+export function definitionCellLayout(text: string, style: GridStyle): DefinitionCellLayout {
+  setup();
+  const version = fontsVersion.value;
+  const wrap = autoWrap.value;
+  const d = style.definition;
+  const key = JSON.stringify([
+    version, wrap, text, d.family, d.weight, d.size, d.minSize, d.maxSize,
+    style.grid.cellSize, style.grid.borderSize, d.lineSpacings,
+  ]);
+  let layout = cache.get(key);
+  if (!layout) {
+    if (cache.size > MAX_CACHE) cache.clear();
+    layout = layoutDefinitionCell(normalizeDefinitionText(text || ""), style, measurer(style), { wrap });
+    cache.set(key, layout);
+  }
+  return layout;
+}
+
+/** for tests: forget the measured layouts */
+export function clearDefinitionLayoutCache() {
+  cache.clear();
+  requested.clear();
+  measureCtx = undefined;
 }

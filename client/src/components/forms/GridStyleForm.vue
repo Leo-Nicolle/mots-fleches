@@ -47,15 +47,25 @@
       <details v-if="definition" class="se-section">
         <summary>
           <span class="se-title">{{ $t("forms.definitions") }}</span>
-          <span class="se-summary">{{ fontSummary(value.definition) }} · {{ $t("styleEditor.background") }} {{
+          <span class="se-summary">{{ definitionSummary }} · {{ $t("styleEditor.background") }} {{
             String(value.definition.backgroundColor).toUpperCase() }}</span>
         </summary>
         <div class="se-rows">
-          <FontSelector v-model="value.definition" rolePrefix="definition" />
+          <FontSelector v-model="value.definition" rolePrefix="definition" hide-size />
+          <n-form-item :label="$t('forms.minSize')" path="definition.minSize">
+            <n-input-number v-model:value="minSize" role="definition-min-size" :min="0.1" :max="maxSize"
+              :precision="2" :step="0.1" :title="$t('forms.sizeRangeHelp')" />
+          </n-form-item>
+          <n-form-item :label="$t('forms.maxSize')" path="definition.maxSize">
+            <n-input-number v-model:value="maxSize" role="definition-max-size" :min="minSize" :precision="2"
+              :step="0.1" :title="$t('forms.sizeRangeHelp')" />
+          </n-form-item>
+          <p class="se-help">{{ $t("forms.sizeRangeHelp") }}</p>
           <n-form-item :label="$t('forms.backgroundColor')" path="definition.backgroundColor">
             <n-color-picker v-model:value="value.definition.backgroundColor" :show-alpha="false" size="small" />
           </n-form-item>
-          <div class="se-block">
+          <!-- the line spacing table only applies to the fixed layouts (one size) -->
+          <div v-if="minSize === maxSize" class="se-block">
             <p class="se-sub">{{ $t("forms.lineSpacing") }}</p>
             <LineSpacing v-model="value.definition.lineSpacings" :style="value" />
           </div>
@@ -93,7 +103,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useModel } from "../../js/useModel";
-import { GridStyle, TextStyle } from "grid";
+import { GridStyle, TextStyle, definitionSizeRange } from "grid";
 import FormatPicker from "./FormatPicker.vue";
 import FontSelector from "../fonts/FontSelector.vue";
 import AlignmentSelect from "./AlignmentSelect.vue";
@@ -142,6 +152,35 @@ function fontSummary(text: TextStyle<number | string>) {
   const size = typeof text.size === "number" ? ` · ×${text.size.toFixed(2)}` : "";
   return `${text.family} ${text.weight}${size}`;
 }
+/**
+ * Font size range of the definitions. Styles made before the range existed
+ * have neither end: editing one end sets both, from their `size`.
+ */
+const minSize = computed<number>({
+  get: () => definitionSizeRange(value.value).min,
+  set: (v: number | null) => {
+    const min = v ?? 0.1;
+    setRange(min, Math.max(min, definitionSizeRange(value.value).max));
+  },
+});
+const maxSize = computed<number>({
+  get: () => definitionSizeRange(value.value).max,
+  set: (v: number | null) => {
+    const { min } = definitionSizeRange(value.value);
+    const max = v ?? min;
+    setRange(Math.min(min, max), max);
+  },
+});
+function setRange(min: number, max: number): void {
+  value.value.definition.minSize = min;
+  value.value.definition.maxSize = max;
+}
+const definitionSummary = computed(() => {
+  const d = value.value.definition;
+  const { min, max } = definitionSizeRange(value.value);
+  const size = min === max ? `×${min.toFixed(2)}` : `×${min.toFixed(2)}–${max.toFixed(2)}`;
+  return `${d.family} ${d.weight} · ${size}`;
+});
 const pageSummary = computed(() => {
   const p = value.value.paper;
   return t("styleEditor.pageSummary", {
