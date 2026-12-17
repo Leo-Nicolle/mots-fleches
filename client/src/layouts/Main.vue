@@ -2,7 +2,7 @@
   <div class="main-layout">
     <header class="header">
       <span class="left">
-        <router-link class="menutitle" to="/" aria-label="MotsFlex">
+        <router-link class="menutitle" :to="localizedPath('home', locale)" aria-label="MotsFlex">
           <span class="menuicon" aria-hidden="true"><img src="/icon.svg" alt="" width="26" height="26" /></span>
           <span v-if="screenSize !== 'phone'">MotsFlex</span>
         </router-link>
@@ -38,7 +38,7 @@
           <span class="mf-hstatus-dot" aria-hidden="true"></span>
           {{ screenSize === "phone" ? "" : $t("account.synced") }}
         </span>
-        <n-popselect v-model:value="locale" :options="localeOptions">
+        <n-popselect :value="locale" :options="localeOptions" @update:value="pickLocale">
           <button type="button" class="mf-hbtn" :aria-label="selected?.label">
             <n-icon size="16">
               <LoaderIcon v-if="switchingLocale" />
@@ -58,6 +58,12 @@
         </button>
       </span>
     </header>
+    <aside v-if="localeHint" class="locale-hint" :lang="localeHint.lang">
+      <router-link :to="localeHint.to" class="locale-hint__link" @click="chooseLocale(localeHint.locale)">{{
+        $t("localeHint.text", {}, { locale: localeHint.locale }) }}</router-link>
+      <button type="button" class="locale-hint__close" :aria-label="$t('localeHint.dismiss', {}, { locale: localeHint.locale })"
+        @click="chooseLocale(route.meta.locale)">×</button>
+    </aside>
     <div class="body">
       <div :class="`left-panel ${leftPanelScroll ? 'scroll' : 'noscroll'}`" v-if="screenSize !== 'phone'">
         <slot name="left-panel">
@@ -89,6 +95,7 @@ import { h, ref, computed, watchEffect, withDefaults, onMounted, onBeforeMount, 
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { LogOutOutline, LanguageOutline } from "@vicons/ionicons5";
 import { i18n, setLanguage } from "../i18n";
+import { HREFLANG, isLocale, isPublicPage, localizedPath, preferredLocale, type Locale } from "../js/localeRoutes";
 import { workerController } from "../worker";
 import { useResponsive } from "../js/useResponsive";
 import "keyboard-css";
@@ -175,7 +182,7 @@ function getNavChildren() {
         h(
           RouterLink,
           {
-            to: "/help",
+            to: localizedPath("help", locale.value),
           },
           { default: () => i18n.global.t("nav.manual") }
         ),
@@ -186,7 +193,7 @@ function getNavChildren() {
         h(
           RouterLink,
           {
-            to: "/faq",
+            to: localizedPath("faq", locale.value),
           },
           { default: () => i18n.global.t("nav.faq") }
         ),
@@ -197,7 +204,7 @@ function getNavChildren() {
         h(
           RouterLink,
           {
-            to: "/changelog",
+            to: localizedPath("changelog", locale.value),
           },
           { default: () => i18n.global.t("nav.changelog") }
         ),
@@ -223,6 +230,44 @@ const localeOptions = ref([
 const selected = computed(() => {
   return localeOptions.value.find((option) => option.value === locale.value);
 });
+// On a public page the language is in the URL: picking another one goes to
+// that page's URL in the new language (the router then sets the locale).
+function pickLocale(value: string) {
+  chooseLocale(value);
+  const page = route.meta.page;
+  if (isPublicPage(page)) void router.push(localizedPath(page, value));
+  else locale.value = value;
+}
+
+// "This page is also available in English": offered on a public page whose
+// language differs from the visitor's, never as a redirect (crawlers must see
+// every version). Not shown while prerendering (Playwright sets webdriver).
+//
+// The visitor's language is the one they explicitly chose (header switcher,
+// hint link, or closing the hint, which keeps the page's language), else
+// their browser's. Not the saved `locale`: it's rewritten on every visit, so
+// it says which page they last saw, not what they read.
+const CHOSEN_LOCALE_KEY = "localeChosen";
+const visitorLocale = ref<Locale | null>(null);
+const localeHint = computed(() => {
+  const page = route.meta.page;
+  const pref = visitorLocale.value;
+  if (!pref || !isPublicPage(page) || route.meta.locale === pref) return null;
+  return { locale: pref, lang: HREFLANG[pref], to: localizedPath(page, pref) };
+});
+function chooseLocale(value: unknown) {
+  if (!isLocale(value)) return;
+  visitorLocale.value = value;
+  localStorage.setItem(CHOSEN_LOCALE_KEY, value);
+}
+onMounted(() => {
+  if (navigator.webdriver) return;
+  visitorLocale.value = preferredLocale(
+    localStorage.getItem(CHOSEN_LOCALE_KEY),
+    navigator.languages ?? [navigator.language]
+  );
+});
+
 const onLocaleLoading = () => (switchingLocale.value = true);
 const onLocaleLoaded = () => (switchingLocale.value = false);
 workerController.on("start-locale-change", onLocaleLoading);
@@ -250,6 +295,52 @@ function onScroll(e: Event) {
 </script>
 
 <style>
+.locale-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 6px 6px 16px;
+  border-radius: 999px;
+  background: var(--mf-ink, #0b2b2c);
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .25);
+}
+
+.locale-hint__link,
+.locale-hint__link:visited {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* tokens.css darkens links on hover, which would vanish on the dark pill. */
+.locale-hint__link:hover {
+  color: var(--mf-accent);
+}
+
+.locale-hint__close {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.locale-hint__close:hover {
+  background: rgba(255, 255, 255, .15);
+}
+
 .main-layout {
   max-width: 100vw;
   min-width: 100vw;

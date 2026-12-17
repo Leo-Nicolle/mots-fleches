@@ -876,6 +876,10 @@ export const lang = {
         crossword: { q: "Quelle différence entre mots fléchés et mots croisés ?", a: "Dans les mots croisés, les définitions sont listées à côté de la grille et repérées par des numéros. Dans les mots fléchés, elles sont écrites dans la grille même, dans des cases dont une flèche indique le sens du mot. MotsFlex est pensé pour les mots fléchés : il gère les cases définitions et les flèches pour vous." },
         opensource: { q: "MotsFlex est-il open source ?", a: "Oui, sous licence MIT. Le code est sur GitHub : vous pouvez le lire, signaler un bug ou proposer une amélioration." },
     },
+    localeHint: {
+        text: "Cette page existe aussi en français",
+        dismiss: "Fermer",
+    },
     landing: {
         hero: {
             eyebrow: "Libre, gratuit, sans compte",

@@ -878,6 +878,10 @@ export const lang = {
         crossword: { q: "¿Qué diferencia hay entre autodefinidos y crucigramas clásicos?", a: "En los crucigramas clásicos, las definiciones aparecen junto a la cuadrícula, con números. En los autodefinidos, se escriben dentro de la cuadrícula, en casillas donde una flecha indica la dirección de la palabra. MotsFlex está pensado para autodefinidos: gestiona las casillas de definición y las flechas por ti." },
         opensource: { q: "¿MotsFlex es de código abierto?", a: "Sí, con licencia MIT. El código está en GitHub: puedes leerlo, informar de un error o proponer una mejora." },
     },
+    localeHint: {
+        text: "Esta página también está disponible en español",
+        dismiss: "Cerrar",
+    },
     landing: {
         hero: {
             eyebrow: "Libre, gratis, sin cuenta",

@@ -3,7 +3,7 @@ import { applySeo, applySeoForRoute } from '../../src/js/seo';
 
 describe('seo', () => {
   beforeEach(() => {
-    document.head.querySelectorAll('meta, link[rel="canonical"]').forEach((el) => el.remove());
+    document.head.querySelectorAll('meta, link[rel="canonical"], link[rel="alternate"]').forEach((el) => el.remove());
   });
 
   it('applySeo sets title and description meta', () => {
@@ -27,5 +27,26 @@ describe('seo', () => {
   it('applySeoForRoute uses route-specific metadata', () => {
     applySeoForRoute('login', '/login');
     expect(document.title).toContain('Se connecter');
+  });
+
+  it('localized public pages get their own title, lang and hreflang alternates', () => {
+    applySeoForRoute('faq-es-es', '/es/preguntas-frecuentes', { page: 'faq', locale: 'es-es' });
+    expect(document.title).toContain('autodefinidos');
+    expect(document.documentElement.lang).toBe('es');
+    const alternates = [...document.querySelectorAll('link[rel="alternate"][hreflang]')].map(
+      (el) => `${el.getAttribute('hreflang')} ${el.getAttribute('href')}`
+    );
+    expect(alternates).toEqual([
+      'fr https://motsflex.com/faq',
+      'en https://motsflex.com/en/faq',
+      'es https://motsflex.com/es/preguntas-frecuentes',
+      'x-default https://motsflex.com/faq',
+    ]);
+  });
+
+  it('app routes drop the hreflang alternates', () => {
+    applySeoForRoute('faq', '/faq', { page: 'faq', locale: 'fr-fr' });
+    applySeoForRoute('grids', '/grids');
+    expect(document.querySelectorAll('link[rel="alternate"][hreflang]')).toHaveLength(0);
   });
 });

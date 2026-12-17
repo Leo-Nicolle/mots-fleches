@@ -899,6 +899,10 @@ export const lang = {
     crossword: { q: "What is the difference between arrow words and crosswords?", a: "In crosswords, the clues are listed next to the grid and referenced by numbers. In arrow words, they are written inside the grid itself, in cells where an arrow shows the word’s direction. MotsFlex is built for arrow words: it handles clue cells and arrows for you." },
     opensource: { q: "Is MotsFlex open source?", a: "Yes, under the MIT licence. The code is on GitHub: you can read it, report a bug or suggest an improvement." },
   },
+  localeHint: {
+    text: "This page is also available in English",
+    dismiss: "Close",
+  },
   landing: {
     hero: {
       eyebrow: "Free, open source, no account",

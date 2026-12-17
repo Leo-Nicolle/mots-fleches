@@ -11,6 +11,11 @@ MotsFlex sert à deux publics : les personnes qui veulent faire leurs mots fléc
 - [Manuel](https://motsflex.com/help): les cinq étapes d'une grille, raccourcis clavier, thèmes, styles et impression
 - [Journal des modifications](https://motsflex.com/changelog): nouveautés de chaque version
 
+## Other languages / Otros idiomas
+
+- [MotsFlex in English](https://motsflex.com/en): free arrow word puzzle maker, [FAQ](https://motsflex.com/en/faq), [manual](https://motsflex.com/en/manual)
+- [MotsFlex en español](https://motsflex.com/es): generador de autodefinidos gratis, [preguntas frecuentes](https://motsflex.com/es/preguntas-frecuentes), [manual](https://motsflex.com/es/manual)
+
 ## Fonctionnalités
 
 - Solveur : propose pour chaque emplacement les mots qui tiennent, classés selon les croisements qu'ils laissent ouverts, et signale la case qui bloque

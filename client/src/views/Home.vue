@@ -18,7 +18,7 @@
                     <path d="M3 8h10M9 4l4 4-4 4" />
                   </svg>
                 </router-link>
-                <router-link to="/help" class="l-btn l-btn--ghost">{{ $t("landing.cta.howItWorks") }}</router-link>
+                <router-link :to="lp('help')" class="l-btn l-btn--ghost">{{ $t("landing.cta.howItWorks") }}</router-link>
               </div>
               <span class="l-hero__note">{{ $t("landing.hero.note") }}</span>
             </div>
@@ -163,7 +163,7 @@
             </div>
             <ol class="l-steplist">
               <li v-for="(s, i) in stepList" :key="s">
-                <router-link to="/help" class="l-step">
+                <router-link :to="lp('help')" class="l-step">
                   <span class="l-step__n mf-mono">0{{ i + 1 }}</span>
                   <span class="l-step__name">{{ $t(`steps.${s}`) }}</span>
                   <span class="l-step__desc">{{ $t(`landing.steps.${s}`) }}</span>
@@ -264,7 +264,7 @@
             <h2>{{ $t("landing.final.title") }}</h2>
             <div class="l-actions">
               <router-link to="/grids" class="l-btn l-btn--mint">{{ $t("landing.cta.create") }}</router-link>
-              <router-link to="/help" class="l-btn l-btn--ghost">{{ $t("landing.cta.manual") }}</router-link>
+              <router-link :to="lp('help')" class="l-btn l-btn--ghost">{{ $t("landing.cta.manual") }}</router-link>
             </div>
           </div>
         </section>
@@ -275,9 +275,9 @@
                   width="24" height="24" /></span>MotsFlex</span>
             <span>{{ $t("landing.footer.license") }}</span>
             <span class="l-footer__spacer"></span>
-            <router-link to="/help">{{ $t("nav.manual") }}</router-link>
-            <router-link to="/faq">{{ $t("nav.faq") }}</router-link>
-            <router-link to="/changelog">{{ $t("nav.changelog") }}</router-link>
+            <router-link :to="lp('help')">{{ $t("nav.manual") }}</router-link>
+            <router-link :to="lp('faq')">{{ $t("nav.faq") }}</router-link>
+            <router-link :to="lp('changelog')">{{ $t("nav.changelog") }}</router-link>
             <a href="https://github.com/Leo-Nicolle/mots-fleches">GitHub</a>
           </div>
         </footer>
@@ -287,11 +287,14 @@
 </template>
 
 <script setup lang="ts">
+import { localizedPath, type PublicPage } from "../js/localeRoutes";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import Layout from "../layouts/Main.vue";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+/** URL of a public page in the language currently shown. */
+const lp = (page: PublicPage) => localizedPath(page, locale.value);
 
 type DemoCell = {
   def?: boolean;

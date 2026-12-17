@@ -2,6 +2,17 @@
 // Sets the document title + meta description / OpenGraph / Twitter / canonical
 // per route so crawlers and social scrapers see meaningful metadata.
 
+import {
+  HREFLANG,
+  LOCALES,
+  OG_LOCALE,
+  PUBLIC_PATHS,
+  isLocale,
+  isPublicPage,
+  type Locale,
+  type PublicPage,
+} from "./localeRoutes";
+
 const SITE_URL = "https://motsflex.com";
 
 const DEFAULT_TITLE = "Générateur de mots fléchés gratuit – Créer ses mots fléchés | MotsFlex";
@@ -73,6 +84,52 @@ const SEO: Record<string, Seo> = {
   },
 };
 
+// English and Spanish versions of the public pages (French is in SEO above).
+const LOCALIZED: Partial<Record<Locale, Record<PublicPage, Seo>>> = {
+  "en-en": {
+    home: {
+      title: "Free arrow word puzzle maker – Make your own arrow words | MotsFlex",
+      description:
+        "Make your own arrow word puzzles for free, no account needed: a generator that avoids dead ends, for a custom grid or a book to publish. PDF and SVG export, solutions and word index.",
+    },
+    help: {
+      title: "User manual — MotsFlex arrow word maker",
+      description:
+        "How to use MotsFlex: the five steps of an arrow word grid, keyboard shortcuts, suggestions, theme filling and PDF export.",
+    },
+    faq: {
+      title: "Arrow word maker FAQ: free, no account, PDF — MotsFlex",
+      description:
+        "Common questions about MotsFlex: is it free, do you need an account, automatic filling, your own words, clues, PDF export and printing arrow word puzzles.",
+    },
+    changelog: {
+      title: "Changelog — MotsFlex",
+      description: "What's new in MotsFlex, the online arrow word puzzle maker.",
+    },
+  },
+  "es-es": {
+    home: {
+      title: "Generador de autodefinidos gratis – Crea tus propios autodefinidos | MotsFlex",
+      description:
+        "Haz tus propios autodefinidos gratis y sin cuenta: un generador sin bloqueos para una cuadrícula personalizada o un libro para publicar. Exportación PDF y SVG, soluciones e índice.",
+    },
+    help: {
+      title: "Manual de uso — MotsFlex",
+      description:
+        "Cómo usar MotsFlex: los cinco pasos de un autodefinido, atajos de teclado, sugerencias, relleno por tema y exportación PDF.",
+    },
+    faq: {
+      title: "Preguntas frecuentes del generador de autodefinidos — MotsFlex",
+      description:
+        "Preguntas frecuentes sobre MotsFlex: ¿es gratis?, ¿hace falta cuenta?, relleno automático, tus propias palabras, definiciones, exportación PDF e impresión de autodefinidos.",
+    },
+    changelog: {
+      title: "Novedades — MotsFlex",
+      description: "Las últimas novedades de MotsFlex, el generador de autodefinidos en línea.",
+    },
+  },
+};
+
 function upsertMeta(
   attr: "name" | "property",
   key: string,
@@ -115,11 +172,46 @@ export function applySeo(seo: Seo, path: string): void {
   upsertCanonical(url);
 }
 
+function removeAlternates(): void {
+  if (typeof document === "undefined") return;
+  document.head
+    .querySelectorAll('link[rel="alternate"][hreflang]')
+    .forEach((el) => el.remove());
+}
+
+/**
+ * Language tags of the page: `<html lang>`, `og:locale`, and on public pages
+ * one `hreflang` alternate per language plus `x-default` (the French page).
+ */
+export function applyLanguageTags(page: PublicPage | undefined, locale: Locale): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = HREFLANG[locale];
+  upsertMeta("property", "og:locale", OG_LOCALE[locale]);
+  removeAlternates();
+  if (!page) return;
+  const links: [string, string][] = LOCALES.map((l) => [HREFLANG[l], PUBLIC_PATHS[page][l]]);
+  links.push(["x-default", PUBLIC_PATHS[page]["fr-fr"]]);
+  for (const [hreflang, path] of links) {
+    const el = document.createElement("link");
+    el.setAttribute("rel", "alternate");
+    el.setAttribute("hreflang", hreflang);
+    el.setAttribute("href", SITE_URL + path);
+    document.head.appendChild(el);
+  }
+}
+
 export function applySeoForRoute(
   name: string | symbol | null | undefined,
-  path: string
+  path: string,
+  meta: { page?: unknown; locale?: unknown } = {}
 ): void {
-  const key = name ? String(name) : "";
-  const seo = SEO[key] || { title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION };
+  const page = isPublicPage(meta.page) ? meta.page : undefined;
+  const locale = isLocale(meta.locale) ? meta.locale : undefined;
+  const key = page ?? (name ? String(name) : "");
+  const seo =
+    (page && locale && LOCALIZED[locale]?.[page]) ||
+    SEO[key] || { title: DEFAULT_TITLE, description: DEFAULT_DESCRIPTION };
   applySeo(seo, path);
+  if (locale) applyLanguageTags(page, locale);
+  else removeAlternates(); // app routes: no language in the URL, `lang` follows the UI
 }

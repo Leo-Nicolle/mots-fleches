@@ -28,8 +28,8 @@ function postEvent(eventName: string, options?: EventOptions) {
 
 const { trackEvent, trackPageview, } = plausible;
 
-function trackPageviewForRoute(name: string) {
-  const path = name === 'home' ? '/' : `/${name}`;
+function trackPageviewForRoute(name: string, routePath?: string) {
+  const path = routePath ?? (name === 'home' ? '/' : `/${name}`);
   trackPageview(
     { url: `${window.location.origin}${path}` },
     { props: { loggedin: isLoggedIn() } }

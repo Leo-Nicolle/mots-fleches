@@ -7,7 +7,7 @@
           <p>{{ $t("faq.intro") }}</p>
           <div class="faq-actions">
             <router-link to="/grids" class="mf-btn mf-btn--primary">{{ $t("landing.cta.create") }}</router-link>
-            <router-link to="/help" class="mf-btn">{{ $t("landing.cta.manual") }}</router-link>
+            <router-link :to="lp('help')" class="mf-btn">{{ $t("landing.cta.manual") }}</router-link>
           </div>
         </header>
 
@@ -21,9 +21,9 @@
         <footer class="faq-footer">
           <p>{{ $t("faq.more") }}</p>
           <div class="faq-links">
-            <router-link to="/help">{{ $t("nav.manual") }}</router-link>
+            <router-link :to="lp('help')">{{ $t("nav.manual") }}</router-link>
             <a href="https://github.com/Leo-Nicolle/mots-fleches">GitHub</a>
-            <router-link to="/changelog">{{ $t("nav.changelog") }}</router-link>
+            <router-link :to="lp('changelog')">{{ $t("nav.changelog") }}</router-link>
           </div>
         </footer>
       </main>
@@ -32,6 +32,7 @@
 </template>
 
 <script setup lang="ts">
+import { localizedPath, type PublicPage } from "../js/localeRoutes";
 import { onBeforeUnmount, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import Layout from "../layouts/Main.vue";
@@ -53,7 +54,9 @@ const FAQ_KEYS = [
   "opensource",
 ] as const;
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
+/** URL of a public page in the language currently shown. */
+const lp = (page: PublicPage) => localizedPath(page, locale.value);
 
 // FAQPage structured data, built from the same strings as the page so the
 // two never drift. The prerender captures it into faq/index.html; reusing the

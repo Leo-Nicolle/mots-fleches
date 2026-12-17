@@ -7,26 +7,27 @@ import {
 import { api } from "../api";
 import { trackPageviewForRoute } from "../js/telemetry";
 import { applySeoForRoute } from "../js/seo";
+import { setLanguage } from "../i18n";
+import { publicRoutes, type PublicPage } from "../js/localeRoutes";
+
+const publicViews: Record<PublicPage, () => Promise<unknown>> = {
+  home: () => import("../views/Home.vue"),
+  help: () => import("../views/Help.vue"),
+  faq: () => import("../views/Faq.vue"),
+  changelog: () => import("../views/Changelog.vue"),
+};
+
+// Public pages, once per language (see localeRoutes.ts). The French ones keep
+// the bare page name, so existing `{ name: "faq" }` links still work.
+const localizedRoutes: RouteRecordRaw[] = publicRoutes().map(({ page, locale, path }) => ({
+  path,
+  name: locale === "fr-fr" ? page : `${page}-${locale}`,
+  component: publicViews[page],
+  meta: { requiresAuth: false, page, locale },
+}));
 
 const routes: Array<RouteRecordRaw> = [
-  {
-    path: "/",
-    name: "home",
-    component: () => import("../views/Home.vue"),
-    meta: { requiresAuth: false },
-  },
-  {
-    path: "/help",
-    name: "help",
-    component: () => import("../views/Help.vue"),
-    meta: { requiresAuth: false },
-  },
-  {
-    path: "/faq",
-    name: "faq",
-    component: () => import("../views/Faq.vue"),
-    meta: { requiresAuth: false },
-  },
+  ...localizedRoutes,
   {
     path: "/about",
     redirect: "/help#apropos",
@@ -127,12 +128,6 @@ const routes: Array<RouteRecordRaw> = [
     component: () => import("../views/Fonts.vue"),
   },
   {
-    path: "/changelog",
-    name: "changelog",
-    component: () => import("../views/Changelog.vue"),
-    meta: { requiresAuth: false },
-  },
-  {
     path: "/profile",
     name: "profile",
     component: () => import("../views/Profile.vue"),
@@ -158,11 +153,16 @@ const router = createRouter({
 router.beforeEach(async (to, from) => {
   try {
     if (to.name) {
-      trackPageviewForRoute(String(to.name));
+      // Localized public pages are reported by URL (/en/faq), the others by
+      // name so ids in app URLs aren't sent.
+      trackPageviewForRoute(String(to.name), to.meta.page ? to.path : undefined);
     }
   } catch (e) {
     console.error(e);
   }
+
+  // A localized URL decides the language of the page.
+  if (typeof to.meta.locale === "string") setLanguage(to.meta.locale);
 
   const isSignedin = await api.isSignedIn();
   if (!isSignedin && to.meta.requiresAuth !== false) {
@@ -193,7 +193,7 @@ router.beforeEach(async (to, from) => {
 });
 
 router.afterEach((to) => {
-  applySeoForRoute(to.name, to.path);
+  applySeoForRoute(to.name, to.path, to.meta);
 });
 
 export default router;

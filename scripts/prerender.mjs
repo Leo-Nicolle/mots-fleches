@@ -70,34 +70,63 @@ function startServer() {
   });
 }
 
-// Each route: the URL path and a predicate that resolves once the page is
-// fully rendered (so we don't capture an empty #app).
-const ROUTES = [
-  {
-    path: "/",
-    outFile: "index.html",
-    ready: (page) =>
-      page.waitForSelector("#app h1", { timeout: 20000 }),
-  },
-  {
-    path: "/help",
-    outFile: path.join("help", "index.html"),
-    ready: (page) =>
-      page.waitForSelector("#app #manuel", { timeout: 20000 }),
-  },
-  {
-    path: "/faq",
-    outFile: path.join("faq", "index.html"),
-    ready: (page) =>
-      page.waitForSelector("#app .faq-item h2", { timeout: 20000 }),
-  },
-  {
-    path: "/changelog",
-    outFile: path.join("changelog", "index.html"),
-    ready: (page) =>
-      page.waitForSelector("#app .timeline .timeline-item", { timeout: 20000 }),
-  },
-];
+// Public pages in every language, from the table the app's router uses, so
+// a new localized URL is prerendered and listed in the sitemap automatically.
+// (Node strips the types when importing the .ts file.)
+const { publicRoutes, HREFLANG, PUBLIC_PATHS } = await import(
+  "../client/src/js/localeRoutes.ts"
+);
+const SITE_URL = "https://motsflex.com";
+
+// A selector that appears once each page is fully rendered (so we don't
+// capture an empty #app).
+const READY = {
+  home: "#app h1",
+  help: "#app #manuel",
+  faq: "#app .faq-item h2",
+  changelog: "#app .timeline .timeline-item",
+};
+const SITEMAP = {
+  home: { changefreq: "weekly", priority: "1.0" },
+  help: { changefreq: "monthly", priority: "0.8" },
+  faq: { changefreq: "monthly", priority: "0.8" },
+  changelog: { changefreq: "weekly", priority: "0.5" },
+};
+
+const ROUTES = publicRoutes().map(({ page, locale, path: urlPath }) => ({
+  page,
+  locale,
+  path: urlPath,
+  outFile: urlPath === "/" ? "index.html" : path.join(urlPath.slice(1), "index.html"),
+  ready: (p) => p.waitForSelector(READY[page], { timeout: 20000 }),
+}));
+
+/** sitemap.xml with every public URL and its hreflang alternates. */
+function buildSitemap() {
+  const lastmod = new Date().toISOString().slice(0, 10);
+  const urls = ROUTES.map(({ page, path: urlPath }) => {
+    const alternates = Object.entries(PUBLIC_PATHS[page])
+      .map(([locale, href]) => [HREFLANG[locale], href])
+      .concat([["x-default", PUBLIC_PATHS[page]["fr-fr"]]])
+      .map(
+        ([lang, href]) =>
+          `    <xhtml:link rel="alternate" hreflang="${lang}" href="${SITE_URL}${href}"/>`
+      )
+      .join("\n");
+    return `  <url>
+    <loc>${SITE_URL}${urlPath}</loc>
+${alternates}
+    <lastmod>${lastmod}</lastmod>
+    <changefreq>${SITEMAP[page].changefreq}</changefreq>
+    <priority>${SITEMAP[page].priority}</priority>
+  </url>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+${urls.join("\n")}
+</urlset>
+`;
+}
 
 async function main() {
   if (!fs.existsSync(path.join(DIST, "index.html"))) {
@@ -144,6 +173,9 @@ async function main() {
     await browser.close();
     server.close();
   }
+
+  fs.writeFileSync(path.join(DIST, "sitemap.xml"), buildSitemap(), "utf8");
+  console.log(`  → wrote client/dist/sitemap.xml (${ROUTES.length} URLs)`);
 }
 
 main().catch((e) => {

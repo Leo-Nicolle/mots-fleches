@@ -153,8 +153,8 @@
         <footer class="help-footer">
           <span>{{ $t("landing.footer.license") }}</span>
           <a href="https://github.com/Leo-Nicolle/mots-fleches">{{ $t("help.source") }}</a>
-          <router-link to="/faq">{{ $t("nav.faq") }}</router-link>
-          <router-link to="/changelog">{{ $t("nav.changelog") }}</router-link>
+          <router-link :to="lp('faq')">{{ $t("nav.faq") }}</router-link>
+          <router-link :to="lp('changelog')">{{ $t("nav.changelog") }}</router-link>
           <a href="https://www.buymeacoffee.com/nicolleleo">{{ $t("help.support") }}</a>
         </footer>
       </main>
@@ -163,6 +163,12 @@
 </template>
 
 <script setup lang="ts">
+import { useI18n } from "vue-i18n";
+import { localizedPath, type PublicPage } from "../js/localeRoutes";
+
+const { locale: pageLocale } = useI18n();
+/** URL of a public page in the language currently shown. */
+const lp = (page: PublicPage) => localizedPath(page, pageLocale.value);
 import { nextTick, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import Layout from "../layouts/Main.vue";

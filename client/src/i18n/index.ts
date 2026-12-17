@@ -23,5 +23,9 @@ export const i18n = createI18n({
 });
 export const i18nt = i18n.global.t;
 export function setLanguage(locale: string) {
-    i18n.global.locale = locale;
+    // With `legacy: false` the global locale is a ref: set its value rather
+    // than replacing it, so every `useI18n().locale` stays in sync.
+    const global = i18n.global as unknown as { locale: { value: string } | string };
+    if (typeof global.locale === 'object') global.locale.value = locale;
+    else global.locale = locale;
 }
