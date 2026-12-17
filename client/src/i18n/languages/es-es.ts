@@ -881,6 +881,7 @@ export const lang = {
     landing: {
         hero: {
             eyebrow: "Libre, gratis, sin cuenta",
+            kicker: "Generador de autodefinidos",
             title: "Tus autodefinidos,",
             titleAccent: "sin callejones sin salida.",
             subtitle: "Tú eliges cada palabra. MotsFlex calcula lo que deja abierto a su alrededor, te avisa antes de que la cuadrícula se bloquee y la imprime con tus estilos, soluciones e índice incluidos.",
@@ -911,7 +912,7 @@ export const lang = {
             langs: "Interfaz en tres idiomas",
         },
         solver: {
-            eyebrow: "El solucionador",
+            eyebrow: "Crear autodefinidos sin bloqueos",
             title: "Cuando la cuadrícula se bloquea, te dice dónde y por qué.",
             text: "MotsFlex señala la casilla donde ya no cabe ninguna letra, las palabras que lo causan y propone salidas: poner una casilla de definición, borrar una palabra, añadir una palabra al diccionario. Nada cambia sin tu aprobación.",
             point1: "Cada palabra propuesta dice lo que deja: «deja 2 cruces abiertos», «cierra 1 cruce».",
@@ -925,7 +926,7 @@ export const lang = {
             fix3: "Añadir una palabra al diccionario",
         },
         theme: {
-            eyebrow: "Por tema",
+            eyebrow: "Haz tus propios autodefinidos",
             title: "Dale un tema, MotsFlex te propondrá palabras.",
             text: "Una cuadrícula de «animales» o «vacaciones» sin buscar a mano: MotsFlex señala la casilla donde aún cabe una palabra del tema y tú eliges cuál. Cuando el tema se agota, completa el resto.",
             add: "añadir una palabra…",
@@ -938,7 +939,7 @@ export const lang = {
             s3d: "el resto con palabras corrientes",
         },
         steps: {
-            eyebrow: "El recorrido",
+            eyebrow: "Cómo hacer un autodefinido",
             title: "Relleno en cinco pasos.",
             text: "La barra de pasos cuenta lo que la cuadrícula contiene de verdad: letras puestas, flechas, definiciones escritas, puntos por resolver.",
             fill: "A mano o por tema, palabra por palabra.",
@@ -948,7 +949,7 @@ export const lang = {
             export: "PDF o SVG, soluciones e índice incluidos.",
         },
         print: {
-            eyebrow: "La impresión",
+            eyebrow: "Autodefinidos para imprimir, PDF y SVG",
             title: "Tu maquetación, hasta el último trazo.",
             text: "Fuentes, grosores, color de las casillas de definición, flechas, formato y márgenes: tus estilos se ajustan con la vista previa delante. Reúne tus cuadrículas en un libro y expórtalas juntas, con la página de soluciones y el índice de palabras.",
             cta: "Ver los estilos",

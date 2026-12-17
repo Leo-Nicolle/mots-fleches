@@ -902,6 +902,7 @@ export const lang = {
   landing: {
     hero: {
       eyebrow: "Free, open source, no account",
+      kicker: "Arrow word puzzle maker",
       title: "Your arrow words,",
       titleAccent: "no dead ends.",
       subtitle: "You pick every word. MotsFlex works out what it leaves open around it, warns you before the grid gets stuck, and prints it with your styles, solutions and word index included.",
@@ -932,7 +933,7 @@ export const lang = {
       langs: "Interface in three languages",
     },
     solver: {
-      eyebrow: "The solver",
+      eyebrow: "Make arrow words with no dead ends",
       title: "When the grid gets stuck, it tells you where, and why.",
       text: "MotsFlex names the cell where no letter fits anymore, the words that caused it, and suggests ways out: place a definition cell, erase a word, add a word to the dictionary. Nothing changes without your approval.",
       point1: "Each suggested word tells you what it leaves: “leaves 2 crossings open”, “closes 1 crossing”.",
@@ -946,7 +947,7 @@ export const lang = {
       fix3: "Add a word to the dictionary",
     },
     theme: {
-      eyebrow: "By theme",
+      eyebrow: "Make your own arrow word puzzles",
       title: "Give it a theme, MotsFlex will suggest the words.",
       text: "An “animals” or “holidays” grid without searching by hand: MotsFlex points to the cell where a theme word still fits, and you pick which one. Once the theme runs out, it completes the rest.",
       add: "add a word…",
@@ -959,7 +960,7 @@ export const lang = {
       s3d: "the rest with common words",
     },
     steps: {
-      eyebrow: "The workflow",
+      eyebrow: "How to make an arrow word grid",
       title: "Five steps to a finished grid.",
       text: "The step bar counts what the grid really holds: letters placed, arrows, definitions written, issues to fix.",
       fill: "By hand or by theme, word by word.",
@@ -969,7 +970,7 @@ export const lang = {
       export: "PDF or SVG, solutions and index included.",
     },
     print: {
-      eyebrow: "Printing",
+      eyebrow: "Printable arrow words, PDF and SVG",
       title: "Your layout, down to the last line.",
       text: "Fonts, line weights, definition cell colour, arrows, page size and margins: tune your styles with the preview in front of you. Gather your grids in a book and export them together, with the solutions page and the word index.",
       cta: "See the styles",

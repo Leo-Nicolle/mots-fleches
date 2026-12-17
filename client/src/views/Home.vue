@@ -8,7 +8,7 @@
           <div class="l-wrap l-hero__inner">
             <div class="l-hero__copy">
               <span class="l-pill"><span class="l-pill__dot" aria-hidden="true"></span>{{ $t("landing.hero.eyebrow") }}</span>
-              <h1>{{ $t("landing.hero.title") }} <span class="l-mint">{{ $t("landing.hero.titleAccent") }}</span></h1>
+              <h1><span class="l-kicker">{{ $t("landing.hero.kicker") }}</span> {{ $t("landing.hero.title") }} <span class="l-mint">{{ $t("landing.hero.titleAccent") }}</span></h1>
               <p class="l-hero__lead">{{ $t("landing.hero.subtitle") }}</p>
               <div class="l-actions">
                 <router-link to="/grids" class="l-btn l-btn--mint">
@@ -47,7 +47,7 @@
                           <path d="M0 0L12 0L6 9Z" fill="#000" />
                         </svg>
                         <span v-if="c.def" class="dcell__def">{{ c.text }}</span>
-                        <span v-else-if="c.text" class="dcell__letter">{{ c.text }}</span>
+                        <span v-else-if="c.text" class="dcell__letter" :data-t="c.text"></span>
                         <svg v-if="c.lock" class="lock" aria-hidden="true" width="11" height="12" viewBox="0 0 11 12">
                           <rect x="1" y="5" width="9" height="6.5" rx="1.2" fill="#9E1E63" />
                           <path d="M3 5V3.6a2.5 2.5 0 0 1 5 0V5" stroke="#9E1E63" stroke-width="1.4" fill="none" />
@@ -55,8 +55,8 @@
                       </div>
                       <div class="dgrid__outline" aria-hidden="true"></div>
                       <div class="dgrid__ghosts" aria-hidden="true">
-                        <span v-for="(g, i) in ghostCells" :key="i" :class="['ghost', g && `ghost--${g.k}`]">{{ g ? g.t : ""
-                          }}</span>
+                        <span v-for="(g, i) in ghostCells" :key="i" :class="['ghost', g && `ghost--${g.k}`]"
+                          :data-t="g ? g.t : ''"></span>
                       </div>
                     </div>
                   </div>
@@ -90,8 +90,7 @@
         <section class="l-sec">
           <div class="l-wrap l-split">
             <div class="l-copy">
-              <span class="l-eyebrow">{{ $t("landing.solver.eyebrow") }}</span>
-              <h2>{{ $t("landing.solver.title") }}</h2>
+              <h2><span class="l-eyebrow">{{ $t("landing.solver.eyebrow") }}</span> {{ $t("landing.solver.title") }}</h2>
               <p>{{ $t("landing.solver.text") }}</p>
               <ul class="l-checks">
                 <li v-for="k in ['point1', 'point2']" :key="k">
@@ -149,8 +148,7 @@
               </ol>
             </div>
             <div class="l-copy">
-              <span class="l-eyebrow">{{ $t("landing.theme.eyebrow") }}</span>
-              <h2>{{ $t("landing.theme.title") }}</h2>
+              <h2><span class="l-eyebrow">{{ $t("landing.theme.eyebrow") }}</span> {{ $t("landing.theme.title") }}</h2>
               <p>{{ $t("landing.theme.text") }}</p>
             </div>
           </div>
@@ -160,8 +158,7 @@
         <section id="parcours" class="l-sec">
           <div class="l-wrap l-steps">
             <div class="l-copy l-copy--wide">
-              <span class="l-eyebrow">{{ $t("landing.steps.eyebrow") }}</span>
-              <h2>{{ $t("landing.steps.title") }}</h2>
+              <h2><span class="l-eyebrow">{{ $t("landing.steps.eyebrow") }}</span> {{ $t("landing.steps.title") }}</h2>
               <p>{{ $t("landing.steps.text") }}</p>
             </div>
             <ol class="l-steplist">
@@ -180,8 +177,7 @@
         <section class="l-sec l-sec--white">
           <div class="l-wrap l-split">
             <div class="l-copy">
-              <span class="l-eyebrow">{{ $t("landing.print.eyebrow") }}</span>
-              <h2>{{ $t("landing.print.title") }}</h2>
+              <h2><span class="l-eyebrow">{{ $t("landing.print.eyebrow") }}</span> {{ $t("landing.print.title") }}</h2>
               <p>{{ $t("landing.print.text") }}</p>
               <div><router-link to="/styles" class="mf-btn l-btn--outline">{{ $t("landing.print.cta") }}</router-link>
               </div>
@@ -200,7 +196,7 @@
                           <path d="M0 0L12 0L6 9Z" fill="#000" />
                         </svg>
                         <span v-if="c.def" class="dcell__def">{{ c.text }}</span>
-                        <span v-else-if="c.text" class="dcell__letter">{{ c.text }}</span>
+                        <span v-else-if="c.text" class="dcell__letter" :data-t="c.text"></span>
                       </div>
                     </div>
                   </div>
@@ -210,8 +206,8 @@
                 <span class="l-sheet__title">{{ $t("landing.print.solutions") }}</span>
                 <div class="l-minis">
                   <div v-for="(m, i) in minis" :key="i" class="l-mini">
-                    <span v-for="(ch, j) in m" :key="j" :class="ch === '#' ? 'l-mini__def' : 'l-mini__cell'">{{ ch === '#' ||
-                      ch === '.' ? '' : ch }}</span>
+                    <span v-for="(ch, j) in m" :key="j" :class="ch === '#' ? 'l-mini__def' : 'l-mini__cell'"
+                      :data-t="ch === '#' || ch === '.' ? '' : ch"></span>
                   </div>
                 </div>
                 <span class="l-sheet__index">{{ $t("landing.print.index") }}</span>
@@ -524,6 +520,18 @@ const stepList = ["fill", "arrows", "definitions", "check", "export"] as const;
   text-wrap: balance;
 }
 
+/* Keyword line inside the h1: reads as a label, counts as heading text. */
+.l-kicker {
+  display: block;
+  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--mf-accent);
+}
+
 .l-mint {
   color: var(--mf-accent);
 }
@@ -716,6 +724,14 @@ const stepList = ["fill", "arrows", "definitions", "check", "export"] as const;
 .dcell__veil {
   position: absolute;
   inset: 0;
+}
+
+/* Demo-grid letters are CSS-generated so the scrambled strings stay out of
+   the page text crawlers and AI readers extract. */
+.dcell__letter::before,
+.ghost::before,
+.l-mini__cell::before {
+  content: attr(data-t);
 }
 
 .dcell__letter {
@@ -914,6 +930,14 @@ const stepList = ["fill", "arrows", "definitions", "check", "export"] as const;
   letter-spacing: .1em;
   text-transform: uppercase;
   color: var(--mf-magenta-strong);
+}
+
+/* Section eyebrows sit inside their h2 so their keywords count as heading
+   text; the margin replaces the flex gap they used to get as siblings. */
+.l-copy h2 .l-eyebrow {
+  display: block;
+  margin-bottom: 16px;
+  line-height: 1.3;
 }
 
 .l-copy h2 {

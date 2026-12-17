@@ -879,6 +879,7 @@ export const lang = {
     landing: {
         hero: {
             eyebrow: "Libre, gratuit, sans compte",
+            kicker: "Générateur de mots fléchés",
             title: "Vos mots fléchés,",
             titleAccent: "sans impasse.",
             subtitle: "Vous choisissez chaque mot. MotsFlex calcule ce qu’il laisse ouvert autour, vous prévient avant que la grille se bloque, et l’imprime avec vos styles, solutions et index compris.",
@@ -909,7 +910,7 @@ export const lang = {
             langs: "Interface en trois langues",
         },
         solver: {
-            eyebrow: "Le solveur",
+            eyebrow: "Créer ses mots fléchés sans impasse",
             title: "Quand la grille se bloque, il dit où, et pourquoi.",
             text: "MotsFlex nomme la case où plus aucune lettre ne passe, les mots qui en sont la cause, et propose des issues : poser une case définition, effacer un mot, ajouter un mot au dictionnaire. Rien ne bouge sans votre accord.",
             point1: "Chaque mot proposé dit ce qu’il laisse : « laisse 2 croisements ouverts », « ferme 1 croisement ».",
@@ -923,7 +924,7 @@ export const lang = {
             fix3: "Ajouter un mot au dictionnaire",
         },
         theme: {
-            eyebrow: "Par thème",
+            eyebrow: "Faire ses mots fléchés soi-même",
             title: "Donnez-lui un thème, MotsFlex vous proposera des mots.",
             text: "Une grille « animaux » ou « vacances » sans chercher à la main : MotsFlex désigne la case où un mot du thème tient encore, vous choisissez lequel. Quand le thème est épuisé, il complète le reste.",
             add: "ajouter un mot…",
@@ -936,7 +937,7 @@ export const lang = {
             s3d: "le reste en mots courants",
         },
         steps: {
-            eyebrow: "Le parcours",
+            eyebrow: "Créer une grille de mots fléchés",
             title: "Remplissage en cinq étapes.",
             text: "La barre d’étapes compte ce que la grille contient vraiment : lettres posées, flèches, définitions écrites, points à régler.",
             fill: "À la main ou par thème, mot par mot.",
@@ -946,7 +947,7 @@ export const lang = {
             export: "PDF ou SVG, solutions et index compris.",
         },
         print: {
-            eyebrow: "L’impression",
+            eyebrow: "Mots fléchés à imprimer, PDF et SVG",
             title: "Votre mise en page, jusqu’au dernier trait.",
             text: "Polices, épaisseurs, couleur des cases définitions, flèches, format et marges : vos styles se règlent avec l’aperçu sous les yeux. Rassemblez vos grilles en livre et exportez-les ensemble, avec la page de solutions et l’index des mots.",
             cta: "Voir les styles",

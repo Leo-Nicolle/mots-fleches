@@ -1,0 +1,30 @@
+# MotsFlex
+
+> Générateur de mots fléchés gratuit, libre (licence MIT) et sans compte : on choisit ses mots, un solveur aide à remplir la grille sans impasse, puis on exporte en PDF ou SVG avec solutions et index. Interface et dictionnaires en français, anglais et espagnol.
+
+MotsFlex sert à deux publics : les personnes qui veulent faire leurs mots fléchés soi-même (grille personnalisée pour un anniversaire, un mariage, entre amis, en classe) et les autrices, graphistes et éditeurs qui composent des cahiers de mots fléchés pour l'impression. Sans compte, tout reste dans le navigateur.
+
+## Pages principales
+
+- [Accueil](https://motsflex.com/): présentation du générateur de mots fléchés, du solveur et de l'export
+- [FAQ](https://motsflex.com/faq): gratuité, compte, remplissage automatique, mots personnels, définitions, export PDF/SVG, usage pour une publication
+- [Manuel](https://motsflex.com/help): les cinq étapes d'une grille, raccourcis clavier, thèmes, styles et impression
+- [Journal des modifications](https://motsflex.com/changelog): nouveautés de chaque version
+
+## Fonctionnalités
+
+- Solveur : propose pour chaque emplacement les mots qui tiennent, classés selon les croisements qu'ils laissent ouverts, et signale la case qui bloque
+- Mots personnels et thèmes : ajouter ses propres mots (prénoms, lieux, private jokes) ou donner un thème pour remplir la grille
+- Définitions suggérées pour chaque mot, modifiables
+- Styles : polices, épaisseur des traits, couleurs des cases définitions, flèches, format de page et marges
+- Export PDF et SVG vectoriel, pages de solutions, index des mots, livres de plusieurs grilles
+
+## Réalisé avec MotsFlex
+
+- [Les Mots Flex](https://typo-inclusive.net/fontsinuse/les-mots-flex/): cahier de mots fléchés imprimé
+- [Matière Grise 1](https://www.matieregrasse.fr/shop/matieregrise1): publication de Matière Grasse
+- [On s'en grille une ?](https://www.onsengrilleune.fr/): grilles publiées sur papier
+
+## Optional
+
+- [Code source (GitHub)](https://github.com/Leo-Nicolle/mots-fleches): projet open source sous licence MIT

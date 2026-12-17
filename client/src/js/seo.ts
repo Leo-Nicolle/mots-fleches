@@ -4,9 +4,9 @@
 
 const SITE_URL = "https://motsflex.com";
 
-const DEFAULT_TITLE = "Générateur de mots fléchés gratuit en ligne – MotsFlex";
+const DEFAULT_TITLE = "Générateur de mots fléchés gratuit – Créer ses mots fléchés | MotsFlex";
 const DEFAULT_DESCRIPTION =
-  "Générateur de mots fléchés gratuit, sans compte : choisissez vos mots, MotsFlex vous aide à remplir la grille et l’exporte en PDF à imprimer. Libre et open source.";
+  "Faites vos mots fléchés vous-même, gratuitement et sans compte : un générateur sans impasse pour une grille personnalisée ou un livre à éditer. Export PDF et SVG, solutions et index.";
 
 type Seo = { title: string; description: string };
 

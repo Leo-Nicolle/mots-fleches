@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
+# contentsignals.org: allow search indexing and live AI answers.
+# No ai-train value = no stated preference on model training.
+Content-Signal: search=yes, ai-input=yes
 
 # Block nothing that matters; the app's dynamic data routes aren't SEO-relevant,
 # but they contain no crawlable content, so allowing them is harmless.
