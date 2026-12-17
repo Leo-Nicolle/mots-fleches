@@ -1,3 +1,11 @@
+### 17/12/2026
+
+Definiciones del tamaño adecuado:
+
+- El texto de las definiciones se adapta a cada casilla: una palabra corta se muestra grande, una definición larga se reduce y pasa de línea para caber en la casilla.
+- En una casilla con dos definiciones, cada una tiene su propio tamaño, y la separación se sitúa según la longitud de los textos.
+- En el editor de estilos, elija un tamaño mínimo y uno máximo para las definiciones. Todos los estilos pasan a ir de 0,4 a 1,6.
+
 ### 06/12/2026
 
 Mejores definiciones:

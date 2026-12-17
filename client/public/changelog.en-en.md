@@ -1,3 +1,11 @@
+### 17/12/2026
+
+Clues at the right size:
+
+- Clue text now fits each cell: a short word is shown large, a long clue shrinks and wraps to stay inside the cell.
+- In a cell with two clues, each one gets its own size, and the split follows the length of the texts.
+- In the style editor, choose a minimum and a maximum size for clues. Every style now goes from 0.4 to 1.6.
+
 ### 06/12/2026
 
 Better clues:

@@ -1,3 +1,11 @@
+### 17/12/2026
+
+Des définitions à la bonne taille :
+
+- La taille du texte des définitions s’adapte à chaque case : un mot court s’affiche en grand, une longue définition rétrécit et passe à la ligne pour tenir dans la case.
+- Dans une case à deux définitions, chacune a sa propre taille, et la séparation se place selon la longueur des textes.
+- Dans l’éditeur de style, choisissez une taille minimale et une taille maximale pour les définitions. Tous les styles passent de 0,4 à 1,6.
+
 ### 06/12/2026
 
 De meilleures définitions :
