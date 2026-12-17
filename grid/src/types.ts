@@ -337,7 +337,7 @@ export const defaultStyles: GridStyle = {
     ...defaultTextStyle,
     lineSpacings: defaultLineSpacings,
     size: 1,
-    minSize: 0.6,
+    minSize: 0.4,
     maxSize: 1.6,
     backgroundColor: "#ccc",
   },

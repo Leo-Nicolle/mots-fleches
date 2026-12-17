@@ -9,7 +9,7 @@ import {
   defaultLineSpacings
 } from 'grid';
 import { Database } from './db';
-import { mergeOptionsWithDefaults } from './utils';
+import { mergeOptionsWithDefaults, withAdaptiveDefinitionSize } from './utils';
 import { Book, Font } from './types';
 
 export interface MotsFlexDB extends DBSchema {
@@ -47,7 +47,7 @@ export interface MotsFlexDB extends DBSchema {
 
 async function create() {
   let promise: Promise<unknown> = Promise.resolve();
-  const db = await openDB<MotsFlexDB>('mots-flex-db', 9, {
+  const db = await openDB<MotsFlexDB>('mots-flex-db', 10, {
     upgrade(db, old, _, transaction) {
       // @ts-ignore
       if (db.objectStoreNames.contains('style')) {
@@ -164,6 +164,13 @@ async function create() {
             style.definition.lineSpacings = JSON.parse(JSON.stringify(defaultLineSpacings));
             return styleStore.put(style as GridStyle);
           })));
+      }
+      if (old <= 9) {
+        const styleStore = transaction.objectStore('styles');
+        promise = promise
+          .then(() => styleStore.getAll())
+          .then(styles => Promise.all(styles.map(style =>
+            styleStore.put(withAdaptiveDefinitionSize(style)))));
       }
     },
   });

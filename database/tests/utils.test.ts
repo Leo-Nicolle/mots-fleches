@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mergeOptionsWithDefaults } from '../src/utils';
+import { mergeOptionsWithDefaults, withAdaptiveDefinitionSize } from '../src/utils';
 import type { GridStyle, SolutionStyle } from 'grid';
 
 describe('mergeOptionsWithDefaults', () => {
@@ -24,5 +24,18 @@ describe('mergeOptionsWithDefaults', () => {
     expect(merged.isSolution).toBe(true);
     expect(merged.grids).toBeDefined();
     expect(merged.pagination).toBeDefined();
+  });
+});
+
+describe('withAdaptiveDefinitionSize', () => {
+  it('gives every style the 0.4 to 1.6 range', () => {
+    const style = { id: 'old', definition: { size: 1.2, minSize: 1.2, maxSize: 1.2 } } as unknown as GridStyle;
+    const migrated = withAdaptiveDefinitionSize(style);
+    expect(migrated.definition).toMatchObject({ size: 1.2, minSize: 0.4, maxSize: 1.6 });
+  });
+
+  it('leaves a style without definition alone', () => {
+    const style = { id: 'odd' } as unknown as GridStyle;
+    expect(withAdaptiveDefinitionSize(style)).toEqual({ id: 'odd' });
   });
 });
