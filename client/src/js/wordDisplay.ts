@@ -8,8 +8,7 @@
  * it or folding the word list again in every component.
  *
  * Kept out of `worker/index.ts` on purpose: presentational components must not
- * pull in the `WorkerController` singleton (it creates Web Workers at import
- * time). The controller registers the map once per locale load
+ * pull in the `WorkerController` singleton. The controller registers the map once per locale load
  * (`setDisplayForms`), and components read it (`displayWord`).
  */
 import { normalizeWord } from "../worker/utils/normalize";

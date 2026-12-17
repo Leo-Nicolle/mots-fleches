@@ -112,7 +112,7 @@ function isActive(to: string) {
 }
 const showLeftDrawer = ref(false);
 const { onResize, cleanupUseResponsive, screenSize } = useResponsive();
-const switchingLocale = ref(false);
+const switchingLocale = ref(workerController.loading);
 const props = withDefaults(
   defineProps<{
     showLoginButton?: boolean; leftPanelWidth?: number;
@@ -223,21 +223,23 @@ const localeOptions = ref([
 const selected = computed(() => {
   return localeOptions.value.find((option) => option.value === locale.value);
 });
-workerController.on("locale-changed", () => {
-  switchingLocale.value = false;
-});
+const onLocaleLoading = () => (switchingLocale.value = true);
+const onLocaleLoaded = () => (switchingLocale.value = false);
+workerController.on("start-locale-change", onLocaleLoading);
+workerController.on("locale-changed", onLocaleLoaded);
 watchEffect(() => {
-  switchingLocale.value = true;
   localStorage.setItem("locale", locale.value);
   setLanguage(locale.value);
   nav.value = getNavChildren();
-  workerController.setLocale(locale.value);
+  void workerController.setLocale(locale.value);
 });
 onMounted(() => {
   nav.value = getNavChildren();
   refreshSignedId();
 });
 onBeforeUnmount(() => {
+  workerController.off("start-locale-change", onLocaleLoading);
+  workerController.off("locale-changed", onLocaleLoaded);
   cleanupUseResponsive();
   clearInterval(interval);
 });

@@ -5,14 +5,14 @@ export class WordsSearch {
    * The map of words in the dictionnary
    */
   public wordsMap: Map<string, number> = new Map();
-  private minisearch: MiniSearch;
+  /**
+   * Full-text index, built by the first `searchWord`: it costs ~300 MB and only
+   * the banned-words form queries it.
+   */
+  private minisearch: MiniSearch | null = null;
   private distribution: Map<number, number> = new Map();
   constructor() {
     this.wordsMap = new Map();
-    this.minisearch = new MiniSearch({
-      fields: ['text'],
-      storeFields: ['text']
-    });
   }
 
   /**
@@ -23,7 +23,7 @@ export class WordsSearch {
     const bannedSet = new Set(bannedWords);
     this.wordsMap = new Map();
     this.distribution = new Map();
-    this.minisearch.removeAll();
+    this.minisearch = null;
     console.time('words-map');
     rawWords
       .map((w) =>
@@ -43,22 +43,23 @@ export class WordsSearch {
           this.distribution.set(length, 0);
         }
         this.distribution.set(length, this.distribution.get(length)! + 1);
-        // this.minisearch.add({
-        //   id: dicoIndex,
-        //   text: word
-        // });
       });
     console.timeEnd('words-map');
-    console.time('minisearch-load');
-    this.minisearch.addAll(Array.from(this.wordsMap.keys()).map((text, id) => ({ text, id })));
-    console.timeEnd('minisearch-load');
+  }
+
+  private index(): MiniSearch {
+    if (!this.minisearch) {
+      this.minisearch = new MiniSearch({ fields: ['text'], storeFields: ['text'] });
+      this.minisearch.addAll(Array.from(this.wordsMap.keys()).map((text, id) => ({ text, id })));
+    }
+    return this.minisearch;
   }
 
   searchWord(word: string, options?: { fuzzy: number; }) {
     options = options ? options : {
       fuzzy: 0.4
     };
-    return this.minisearch.search(word, options).slice(0, 20).map(({ text }) => text);
+    return this.index().search(word, options).slice(0, 20).map(({ text }) => text);
   }
 
   getDistribution() {

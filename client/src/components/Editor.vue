@@ -124,6 +124,8 @@ import { agreementRows, clueSlots, computeProgress, gridStages, resumeStep, type
 import { getParagraph, replaceHeadWord, setParagraph } from "../js/definitionText";
 import { layoutDefinitionText, relayoutWhenFontReady } from "../js/definitionLayout";
 import { blockedSlots, cellName } from "../js/slots";
+import { needsAgreement } from "../js/agreementGate";
+import { useResponsive } from "../js/useResponsive";
 import { forcedLetters } from "../js/forcedLetters";
 import type { HandAnalysis } from "../worker/utils/hand";
 import type { AgreementIssue } from "../worker/utils/definition-search";
@@ -267,7 +269,13 @@ const agreements = ref<AgreementRow[]>([]);
 let asked: ClueSlot[] = [];
 const slotSignature = (slots: ClueSlot[]) => slots.map((slot) => `${slot.word}|${slot.clue}`).join("\n");
 
+/** On phones the check waits for a step about clues, see `needsAgreement`. */
+let agreementAsked = false;
+const { screenSize, cleanupUseResponsive } = useResponsive();
+
 function requestAgreement() {
+  if (!agreementAsked && !needsAgreement(screenSize.value, step.value)) return;
+  agreementAsked = true;
   asked = clueSlots(grid.value);
   if (!asked.length) {
     agreements.value = [];
@@ -312,8 +320,9 @@ workerController.on("checkagreement-result", onAgreement);
 // A locale change gives the definition worker another morphology map (and
 // another POS model), so the same clues can be judged differently.
 workerController.on("locale-changed", throttledAgreement);
-watch(() => [version.value, grid.value.id], () => throttledAgreement());
+watch(() => [version.value, grid.value.id, step.value], () => throttledAgreement());
 onBeforeUnmount(() => {
+  cleanupUseResponsive();
   throttledAgreement.cancel();
   workerController.off("checkagreement-result", onAgreement);
   workerController.off("locale-changed", throttledAgreement);
@@ -389,6 +398,8 @@ function refreshAnalysis() {
 }
 const throttledAnalyze = throttle(() => workerController.analyze(grid.value, focus.value, dir.value), 80);
 function refreshSimpleSearch() {
+  // Only the simple method shows these words; asking loads another worker.
+  if (method.value !== "simple") return;
   refreshingSearch.value = true;
   workerController.search(grid.value, focus.value, dir.value);
 }
@@ -628,24 +639,34 @@ function onKeyUp(evt: KeyboardEvent) {
   // @ts-ignore
   evt.canceled = consumed;
 }
-workerController.on("analyze-result", (data) => {
+const onAnalysis = (data: HandAnalysis | null) => {
   analysis.value = data;
   refreshingRun.value = false;
   version.value++;
-});
-workerController.on("search-result", (data) => {
+};
+const onSearchResult = (data: string[]) => {
   refreshingSearch.value = false;
   searchResult.value = data;
-});
-
-workerController.on("locale-changed", () => {
+};
+const onDictionaryLoaded = () => {
   refreshAnalysis();
   throttledRefresSimpleSearch();
   throttledCheckGrid();
-});
-workerController.on("start-locale-change", () => {
+};
+const onDictionaryLoading = () => {
   refreshingRun.value = true;
   refreshingSearch.value = true;
+};
+workerController.on("analyze-result", onAnalysis);
+workerController.on("search-result", onSearchResult);
+workerController.on("locale-changed", onDictionaryLoaded);
+workerController.on("start-locale-change", onDictionaryLoading);
+// A closed editor must not make the workers load for its grid.
+onBeforeUnmount(() => {
+  workerController.off("analyze-result", onAnalysis);
+  workerController.off("search-result", onSearchResult);
+  workerController.off("locale-changed", onDictionaryLoaded);
+  workerController.off("start-locale-change", onDictionaryLoading);
 });
 
 function onCheckResult(data: GridValidity) {

@@ -22,7 +22,7 @@ onmessage = function (e) {
     };
     options.sharedArray = new Int8Array(flags);
     dico.load(words, bannedWords, frequencies ?? null);
-    return this.postMessage({ type: 'loaded' });
+    return this.postMessage({ type: 'loaded', loadId: e.data.loadId });
   }
   if (type === 'run') {
     const grid = Grid.unserialize(data);

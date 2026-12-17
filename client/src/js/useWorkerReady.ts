@@ -20,8 +20,8 @@ export function useWorkerReady() {
   onMounted(() => {
     workerController.on("locale-changed", onReady);
     workerController.on("start-locale-change", onBusy);
-    // The first load (or a rebuild) may already be over before mounting.
-    void workerController.loadingPromise.then(onReady);
+    // Starts the first load; it may also be over before mounting.
+    void workerController.dictionaryReady().then(onReady);
   });
   onBeforeUnmount(() => {
     workerController.off("locale-changed", onReady);

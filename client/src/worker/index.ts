@@ -54,22 +54,51 @@ export type Events = {
   "construct-result": ConstructThemeResult;
 };
 
-class WorkerController extends EventEmitter<Events> {
-  public searchWorker: Worker;
-  public suggestionWorker: Worker;
-  public definitionWorker: Worker;
-  public themeWorker: Worker;
+const SEARCH = 0;
+const SUGGESTION = 1;
+const DEFINITION = 2;
+const THEME = 3;
+const WORKER_NAMES = ["search", "suggestion", "definition", "theme"];
+/** Vite only bundles a worker whose URL is spelled out in `new Worker(...)`. */
+const createWorker: (() => Worker)[] = [
+  () => new Worker(new URL("./workers/search", import.meta.url), { type: "module" }),
+  () => new Worker(new URL("./workers/suggestion", import.meta.url), { type: "module" }),
+  () => new Worker(new URL("./workers/definition", import.meta.url), { type: "module" }),
+  () => new Worker(new URL("./workers/theme", import.meta.url), { type: "module" }),
+];
+/** Messages that acknowledge a load, not a request: they free no worker. */
+const LOAD_ACKS = new Set(["loaded", "vectors-loaded", "distrib-result"]);
+/** After a failed dictionary load, requests do not start another one for this long. */
+const RETRY_DELAY_MS = 30_000;
+
+/**
+ * Front of the Web Workers.
+ *
+ * Everything is loaded on demand: a worker is created, and the dictionary
+ * downloaded, when the first request needs them. Indexing the dictionary takes
+ * hundreds of MB, which a phone browser answers by killing the page, so a page
+ * that asks nothing (home, help…) must load nothing.
+ */
+export class WorkerController extends EventEmitter<Events> {
+  private workers: (Worker | null)[] = [null, null, null, null];
+  /** Per worker: settles once it holds its data. `null` until a request needs it. */
+  private loads: (Promise<void> | null)[] = [null, null, null, null];
   private busy: boolean[] = [false, false, false, false];
-  private queues: { type: string; data: string }[][] = [[], [], [], []];
+  private queues: { type: string; data: string; themed: boolean }[][] = [[], [], [], []];
   private flagsBuffer: ArrayBuffer | SharedArrayBuffer;
   private flagsArray: Uint8Array;
-  private distribution: [number, number][];
-  private searchWorkerId = 0;
-  private suggestionWorkerId = 1;
-  private definitionWorkerId = 2;
-  private themeWorkerId = 3;
-  private locale = "";
-  public loadingPromise;
+  private locale: string;
+  /** Bumped on a locale change, so that a load started before it is ignored. */
+  private generation = 0;
+  private loadId = 0;
+  private dictionaryLoad: Promise<void> | null = null;
+  private retryAt = 0;
+  /** A locale change is reloading what was in use. */
+  private reloading = false;
+  private vectorsLoad: Promise<void> | null = null;
+  private distributionLoad: Promise<[number, number][]> | null = null;
+  /** The user's own clues (JSON), handed to the definition worker when it loads. */
+  private userDefinitions: string | null = null;
   /**
    * Deep-search worker pool (`solver-completeness.md` phases 5-6): created on
    * the first deep request, never at app start, and never used by the click
@@ -95,7 +124,6 @@ class WorkerController extends EventEmitter<Events> {
   /* sending the buffer (copy) to worker */
   constructor(locale = "fr-fr") {
     super();
-    this.loadingPromise = new Promise((resolve) => setTimeout(resolve, 1000));
     if (!window.isSecureContext) {
       throw new Error("Not in a secure context");
     }
@@ -109,50 +137,7 @@ class WorkerController extends EventEmitter<Events> {
     }
     this.flagsArray = new Uint8Array(this.flagsBuffer);
     this.flagsArray[0] = 0;
-    this.distribution = [];
-    this.searchWorker = new Worker(
-      new URL("./workers/search", import.meta.url),
-      { type: "module" }
-    );
-    this.suggestionWorker = new Worker(
-      new URL("./workers/suggestion", import.meta.url),
-      { type: "module" }
-    );
-    this.definitionWorker = new Worker(
-      new URL("./workers/definition", import.meta.url),
-      { type: "module" }
-    );
-    this.themeWorker = new Worker(
-      new URL("./workers/theme", import.meta.url),
-      { type: "module" }
-    );
-    this.searchWorker.addEventListener("message", (evt) =>
-      this.onMessage(this.searchWorkerId, evt)
-    );
-    this.suggestionWorker.addEventListener("message", (evt) =>
-      this.onMessage(this.suggestionWorkerId, evt)
-    );
-    this.definitionWorker.addEventListener("message", (evt) =>
-      this.onMessage(this.definitionWorkerId, evt)
-    );
-    this.themeWorker.addEventListener("message", (evt) =>
-      this.onMessage(this.themeWorkerId, evt)
-    );
-    // Workers fail silently otherwise: a load/runtime error just leaves
-    // setLocale's Promise.all hanging with no "loaded" message.
-    this.searchWorker.addEventListener("error", (evt) =>
-      console.error("[worker] search failed", evt.message || evt)
-    );
-    this.suggestionWorker.addEventListener("error", (evt) =>
-      console.error("[worker] suggestion failed", evt.message || evt)
-    );
-    this.definitionWorker.addEventListener("error", (evt) =>
-      console.error("[worker] definition failed", evt.message || evt)
-    );
-    this.themeWorker.addEventListener("error", (evt) =>
-      console.error("[worker] theme failed", evt.message || evt)
-    );
-    this.setLocale(locale);
+    this.locale = locale;
   }
 
   search(grid: Grid, coords: Vec, dir: Direction) {
@@ -163,19 +148,33 @@ class WorkerController extends EventEmitter<Events> {
         coords,
         dir,
       }),
-      this.suggestionWorkerId
+      SUGGESTION
     );
   }
 
-  getDistribution() {
-    return this.loadingPromise.then(() => this.distribution);
+  /** How many dictionary words there are per length. */
+  getDistribution(): Promise<[number, number][]> {
+    if (this.distributionLoad) return this.distributionLoad;
+    const load: Promise<[number, number][]> = this.workerReady(SEARCH)
+      .then(() => this.promisifiedCall<[number, number][]>({ type: "distribution" }, SEARCH, "distrib-result"))
+      .catch((err) => {
+        console.error("[worker] distribution failed:", err);
+        return [] as [number, number][];
+      })
+      .then((distribution) => {
+        // Empty: the dictionary did not load, ask again next time.
+        if (!distribution.length && this.distributionLoad === load) this.distributionLoad = null;
+        return distribution;
+      });
+    this.distributionLoad = load;
+    return load;
   }
 
   checkGrid(grid: Grid) {
     this._postMessage(
       "check",
       JSON.stringify(grid.serialize()),
-      this.searchWorkerId
+      SEARCH
     );
   }
 
@@ -183,39 +182,33 @@ class WorkerController extends EventEmitter<Events> {
     this._postMessage(
       "run",
       JSON.stringify(grid.serialize()),
-      this.suggestionWorkerId
+      SUGGESTION
     );
   }, 200);
 
   autofill(grid: Grid, words: string[]) {
-    this.loadingPromise.then(() => {
-      //   const data = autoFill(grid, words);
-      //   this.emit('autofill-result', Grid.unserialize(data));
-      this._postMessage(
-        "autofill",
-        JSON.stringify({
-          grid: grid.serialize(),
-          words,
-        }),
-        this.suggestionWorkerId
-      );
-    });
+    //   const data = autoFill(grid, words);
+    //   this.emit('autofill-result', Grid.unserialize(data));
+    this._postMessage(
+      "autofill",
+      JSON.stringify({
+        grid: grid.serialize(),
+        words,
+      }),
+      SUGGESTION
+    );
   }
 
   searchWord(query: string) {
-    this.loadingPromise.then(() => {
-      this._postMessage("searchword", query, this.searchWorkerId);
-    });
+    this._postMessage("searchword", query, SEARCH);
   }
 
   searchDefinition(query: string[]) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "searchdefinition",
-        JSON.stringify(query),
-        this.definitionWorkerId
-      );
-    });
+    this._postMessage(
+      "searchdefinition",
+      JSON.stringify(query),
+      DEFINITION
+    );
   }
   /**
    * Advisory *définition accordée* check of the clues typed on the grid: the
@@ -224,24 +217,23 @@ class WorkerController extends EventEmitter<Events> {
    * not agree, so the check step can list them without blocking anything.
    */
   checkAgreement(pairs: { word: string; clue: string }[]) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "checkagreement",
-        JSON.stringify(pairs),
-        this.definitionWorkerId
-      );
-    });
+    this._postMessage(
+      "checkagreement",
+      JSON.stringify(pairs),
+      DEFINITION
+    );
   }
+  /** Kept until the definition worker loads: opening a grid must not load it. */
   setUserDefinitions(userDefinitions: Map<string, Set<string>>) {
-    this.loadingPromise.then(() => {
-      const data = JSON.stringify(
-        Array.from(userDefinitions.entries()).map(([key, value]) => [
-          key,
-          Array.from(value.keys()),
-        ])
-      );
-      this._postMessage("setuserdefinitions", data, this.definitionWorkerId);
-    });
+    this.userDefinitions = JSON.stringify(
+      Array.from(userDefinitions.entries()).map(([key, value]) => [
+        key,
+        Array.from(value.keys()),
+      ])
+    );
+    if (this.loads[DEFINITION]) {
+      this._postMessage("setuserdefinitions", this.userDefinitions, DEFINITION);
+    }
   }
 
   private lastFocus: { focus: Vec | null; dir: Direction | null } = { focus: null, dir: null };
@@ -254,18 +246,17 @@ class WorkerController extends EventEmitter<Events> {
     this._postMessage(
       "analyze",
       JSON.stringify({ grid: grid.serialize(), ...this.lastFocus }),
-      this.themeWorkerId
+      THEME
     );
   }
 
   resolveTheme(theme: string, grid: Grid, topN = 50) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "resolve",
-        JSON.stringify({ theme, grid: grid.serialize(), topN }),
-        this.themeWorkerId
-      );
-    });
+    this._postMessage(
+      "resolve",
+      JSON.stringify({ theme, grid: grid.serialize(), topN }),
+      THEME,
+      !!theme
+    );
   }
 
   verifyPlace(
@@ -276,44 +267,40 @@ class WorkerController extends EventEmitter<Events> {
     direction: Direction,
     topN = 50
   ) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "place",
-        JSON.stringify({ theme, grid: grid.serialize(), word, start, direction, topN }),
-        this.themeWorkerId
-      );
-    });
+    this._postMessage(
+      "place",
+      JSON.stringify({ theme, grid: grid.serialize(), word, start, direction, topN }),
+      THEME,
+      !!theme
+    );
   }
 
   finishGrid(theme: string, grid: Grid, topN = 50) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "finish",
-        JSON.stringify({ theme, grid: grid.serialize(), topN }),
-        this.themeWorkerId
-      );
-    });
+    this._postMessage(
+      "finish",
+      JSON.stringify({ theme, grid: grid.serialize(), topN }),
+      THEME,
+      !!theme
+    );
   }
 
   nextPlacement(theme: string, grid: Grid, topN = 50, skipped: number[] = []) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "next",
-        JSON.stringify({ theme, grid: grid.serialize(), topN, skipped }),
-        this.themeWorkerId
-      );
-    });
+    this._postMessage(
+      "next",
+      JSON.stringify({ theme, grid: grid.serialize(), topN, skipped }),
+      THEME,
+      !!theme
+    );
   }
 
   /** `avoid`: fills the user has already seen, to get another one. */
   deepenGrid(theme: string, grid: Grid, topN = 50, budget = 5000, avoid: Placement[][] = []) {
-    this.loadingPromise.then(() => {
-      this._postMessage(
-        "deepen",
-        JSON.stringify({ theme, grid: grid.serialize(), topN, budget, avoid }),
-        this.themeWorkerId
-      );
-    });
+    this._postMessage(
+      "deepen",
+      JSON.stringify({ theme, grid: grid.serialize(), topN, budget, avoid }),
+      THEME,
+      !!theme
+    );
   }
 
   /**
@@ -322,16 +309,12 @@ class WorkerController extends EventEmitter<Events> {
    * `picks` broaden the search around the `seeds` they are close to.
    */
   themeVocabulary(seeds: string[], picks: string[], rows: number, cols: number, n = 40, perBand = 0) {
-    this.loadingPromise.then(() => {
-      this._postMessage("vocab", JSON.stringify({ seeds, picks, rows, cols, n, perBand }), this.themeWorkerId);
-    });
+    this._postMessage("vocab", JSON.stringify({ seeds, picks, rows, cols, n, perBand }), THEME, true);
   }
 
   /** Build a grid around the picked theme words (pack → shape → proven fillable). */
   constructTheme(request: ConstructThemeRequest) {
-    this.loadingPromise.then(() => {
-      this._postMessage("construct", JSON.stringify(request), this.themeWorkerId);
-    });
+    this._postMessage("construct", JSON.stringify(request), THEME, true);
   }
 
   /**
@@ -359,7 +342,7 @@ class WorkerController extends EventEmitter<Events> {
     grid: Grid,
     options: DeepRequestOptions = {}
   ): Promise<SplitRootVerdict> {
-    return this.loadingPromise.then(() =>
+    return this.dictionaryReady().then(() =>
       this.getDeepPool().proveUnfillable(grid, options)
     );
   }
@@ -382,7 +365,7 @@ class WorkerController extends EventEmitter<Events> {
     grid: Grid,
     options: DeepRequestOptions = {}
   ): Promise<UnblockSolution[]> {
-    return this.loadingPromise.then(() =>
+    return this.dictionaryReady().then(() =>
       this.getDeepPool().exploreUnblocks(grid, options)
     );
   }
@@ -392,7 +375,7 @@ class WorkerController extends EventEmitter<Events> {
    * single edit can fix ({@link exploreUnblocks} found nothing). Takes ~12 s.
    */
   repairLayout(grid: Grid): Promise<UnblockSolution[]> {
-    return this.loadingPromise.then(() => this.getDeepPool().repairLayout(grid));
+    return this.dictionaryReady().then(() => this.getDeepPool().repairLayout(grid));
   }
 
   private getDeepPool(): DeepPool {
@@ -424,37 +407,28 @@ class WorkerController extends EventEmitter<Events> {
     this.deepPool = null;
   }
 
-  _postMessage(type: string, data: string, workerId: number) {
+  /** @param themed - the request ranks words by theme: it needs the vectors. */
+  _postMessage(type: string, data: string, workerId: number, themed = false) {
     if (this.busy[workerId]) {
-      this.queues[workerId].push({ type, data });
+      this.queues[workerId].push({ type, data, themed });
       this.flagsArray[0] = 1;
       return;
     }
     this.busy[workerId] = true;
     this.flagsArray[0] = 0;
-    const ww =
-      workerId === this.suggestionWorkerId
-        ? this.suggestionWorker
-        : workerId === this.searchWorkerId
-        ? this.searchWorker
-        : workerId === this.themeWorkerId
-        ? this.themeWorker
-        : this.definitionWorker;
-    this.loadingPromise.then(() => {
+    void Promise.all([this.workerReady(workerId), themed ? this.vectorsReady() : null]).then(() => {
       try {
-        ww.postMessage({ type, data });
+        this.getWorker(workerId).postMessage({ type, data });
       } catch (err) {
         this.busy[workerId] = false;
-        console.error(
-          `[worker] ${["search", "suggestion", "definition", "theme"][workerId]} postMessage("${type}") failed:`,
-          err
-        );
+        console.error(`[worker] ${WORKER_NAMES[workerId]} postMessage("${type}") failed:`, err);
       }
     });
   }
 
   onMessage(workerId: number, event: MessageEvent) {
     const { type, data } = event.data;
+    if (LOAD_ACKS.has(type)) return;
     this.busy[workerId] = false;
     if (type === "search-result") {
       this.emit("search-result", data);
@@ -515,44 +489,172 @@ class WorkerController extends EventEmitter<Events> {
       this.emit("construct-result", data);
     }
     const queue = this.queues[workerId];
-    const job = queue.shift();
+    let job = queue.shift();
     if (!job) return;
-    // remove all jobs of the same type
-    this.queues[workerId] = queue.filter((q) => q.type !== job.type);
-    this._postMessage(job.type, job.data, workerId);
+    // Only the newest job of a type matters. Clue lookups are the exception:
+    // the panel counts on one answer per question.
+    if (job.type !== "searchdefinition") {
+      const { type: next } = job;
+      job = queue.filter((q) => q.type === next).pop() ?? job;
+      this.queues[workerId] = queue.filter((q) => q.type !== next);
+    }
+    this._postMessage(job.type, job.data, workerId, job.themed);
   }
 
   destroy() {
-    this.suggestionWorker.terminate();
-    this.searchWorker.terminate();
-    this.definitionWorker.terminate();
-    this.themeWorker.terminate();
+    this.workers.forEach((worker) => worker?.terminate());
+    this.workers = this.workers.map(() => null);
+    this.loads = this.loads.map(() => null);
     this.destroyPool();
     this.removeAllListeners();
   }
 
-  private _loadThemeVectors(locale: string) {
-    // Never rank this locale's words with the previous locale's vectors.
-    this.themeWorker.postMessage({ clearVectors: true });
-    fetch(assetUrl(`/${locale}.vec.bin`))
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`no embedding asset for ${locale}`);
+  private getWorker(id: number): Worker {
+    const existing = this.workers[id];
+    if (existing) return existing;
+    const worker = createWorker[id]();
+    worker.addEventListener("message", (evt) => this.onMessage(id, evt));
+    // Workers fail silently otherwise.
+    worker.addEventListener("error", (evt) =>
+      console.error(`[worker] ${WORKER_NAMES[id]} failed`, evt.message || evt)
+    );
+    this.workers[id] = worker;
+    return worker;
+  }
+
+  /**
+   * Settles once the dictionary is on the main thread, downloading it on the
+   * first call. It never rejects: without a dictionary the workers answer that
+   * they found nothing, which is what ends the spinners.
+   */
+  dictionaryReady(): Promise<void> {
+    if (this.dictionaryLoad) return this.dictionaryLoad;
+    // `locale-changed` makes the editor ask again: without a pause, a failing
+    // download would restart itself forever.
+    if (Date.now() < this.retryAt) return Promise.resolve();
+    const generation = this.generation;
+    const load = this._loadDictionary();
+    this.dictionaryLoad = load;
+    this.emit("start-locale-change");
+    void load.then(() => {
+      if (generation === this.generation) this.emit("locale-changed");
+    });
+    return load;
+  }
+
+  /** Is a dictionary on its way? */
+  get loading(): boolean {
+    return this.reloading || (!!this.dictionaryLoad && !this.dictionary);
+  }
+
+  private async _loadDictionary(): Promise<void> {
+    const { generation, locale } = this;
+    try {
+      const [{ words, frequencies }, userWords, bannedWords] = await Promise.all([
+        this._fetchLocale(locale),
+        api.db.getWords() as Promise<string[]>,
+        api.db.getBannedWords() as Promise<string[]>,
+      ]);
+      // The user switched language while this one was downloading: its
+      // dictionary must not replace the newer one. Wait for that load instead.
+      if (generation !== this.generation) return this.dictionaryReady();
+      for (const word of userWords) words.push(word);
+      // The deep pool, when it exists, must index the same dictionary as the
+      // other workers; a pool created later reads it on creation.
+      this.dictionary = { words, bannedWords, autoBanned: offensiveWords(locale), frequencies };
+      this.spacedForms = buildSpacedForms(words);
+      this.displayForms = buildDisplayForms(words);
+      setDisplayForms(this.displayForms);
+      this.deepPool?.setDictionary(this.dictionary);
+    } catch (err) {
+      if (generation !== this.generation) return this.dictionaryReady();
+      console.error("[worker] dictionary failed to load:", err);
+      this.dictionaryLoad = null;
+      this.retryAt = Date.now() + RETRY_DELAY_MS;
+    }
+  }
+
+  /** Settles (never rejects) once the worker holds its data, loading it on the first call. */
+  private workerReady(id: number): Promise<void> {
+    return (this.loads[id] ??= this._loadWorker(id));
+  }
+
+  private async _loadWorker(id: number): Promise<void> {
+    const { generation } = this;
+    try {
+      if (id !== DEFINITION) await this.dictionaryReady();
+      if (generation === this.generation) {
+        if (id !== DEFINITION && !this.dictionary) {
+          this.loads[id] = null;
+          return;
         }
-        return response.arrayBuffer();
-      })
-      .then((buffer) => {
-        // The user switched language again while this was downloading.
-        if (this.locale !== locale) return;
-        // An SPA fallback answers a missing file with index.html and a 200.
-        if (!isVectorAsset(buffer)) {
-          throw new Error(`no embedding asset for ${locale}`);
-        }
-        this.themeWorker.postMessage({ type: "loaded", buffer }, [buffer]);
-      })
-      .catch((err) =>
-        console.warn("[worker] theme vectors unavailable:", err.message || err)
+        await this._feed(id);
+      }
+    } catch (err) {
+      console.error(`[worker] ${WORKER_NAMES[id]} failed to load:`, err);
+      if (generation === this.generation) {
+        // It may never have started: the next request gets a fresh one.
+        this.workers[id]?.terminate();
+        this.workers[id] = null;
+        this.loads[id] = null;
+        if (id === THEME) this.vectorsLoad = null;
+        return;
+      }
+    }
+    if (generation !== this.generation) return this.workerReady(id);
+  }
+
+  /** Hand a worker the data it answers from, and wait for its ack. */
+  private _feed(id: number): Promise<void> {
+    if (id === DEFINITION) {
+      // It downloads and unpacks its own ~55 MB of text, which would otherwise
+      // be held by this thread too.
+      return this.promisifiedCall(
+        {
+          locale: this.locale,
+          url: assetUrl(`/${this.locale}.zip`),
+          userDefinitions: this.userDefinitions,
+        },
+        id,
+        "loaded"
       );
+    }
+    const { words, bannedWords, autoBanned, frequencies } = this.dictionary!;
+    // Only the workers that rank or place words need the knowability grades.
+    const data =
+      id === SEARCH
+        ? { words, bannedWords }
+        : id === SUGGESTION
+        ? { words, bannedWords, frequencies, flags: this.flagsBuffer }
+        : { words, bannedWords, frequencies, autoBanned };
+    return this.promisifiedCall(data, id, "loaded");
+  }
+
+  /**
+   * Settles once the theme vectors (50 MB) were handed to the theme worker.
+   * Never rejects: without them, theme requests run unranked.
+   */
+  private vectorsReady(): Promise<void> {
+    return (this.vectorsLoad ??= this._loadThemeVectors());
+  }
+
+  private async _loadThemeVectors(): Promise<void> {
+    const { generation, locale } = this;
+    try {
+      const response = await fetch(assetUrl(`/${locale}.vec.bin`));
+      if (!response.ok) throw new Error(`no embedding asset for ${locale}`);
+      const buffer = await response.arrayBuffer();
+      // The user switched language again while this was downloading.
+      if (generation !== this.generation) return this.vectorsReady();
+      // An SPA fallback answers a missing file with index.html and a 200.
+      if (!isVectorAsset(buffer)) throw new Error(`no embedding asset for ${locale}`);
+      // No need to wait for the ack: the worker reads its messages in order.
+      this.getWorker(THEME).postMessage({ buffer }, [buffer]);
+    } catch (err) {
+      if (generation !== this.generation) return this.vectorsReady();
+      this.vectorsLoad = null;
+      console.warn("[worker] theme vectors unavailable:", err instanceof Error ? err.message : err);
+    }
   }
 
   private _fetchLocale(locale: string) {
@@ -569,31 +671,20 @@ class WorkerController extends EventEmitter<Events> {
         (data) =>
           new Promise<{
             words: string[];
-            definitions: string;
-            morphoMap: string;
             frequencies: Uint8Array | null;
           }>((resolve, reject) => {
-            fflate.unzip(new Uint8Array(data), (err, decompressed) => {
+            // The clues and the morphology map (55 MB) are the definition
+            // worker's: do not unpack them here.
+            const filter = ({ name }: { name: string }) => name === "dico.txt" || name === "freq.bin";
+            fflate.unzip(new Uint8Array(data), { filter }, (err, decompressed) => {
               if (err) {
                 return reject(err);
               }
-              // The morphology map is `morphalou-map.txt` for fr-fr (built
-              // from Morphalou) and `morpho-map.txt` for a locale built from a
-              // UD treebank (es-es, en-en). A locale without either gets no
-              // lemma fallback, which the resolver tolerates.
-              const morphoEntry =
-                decompressed["morpho-map.txt"] ?? decompressed["morphalou-map.txt"];
               return resolve({
                 words: new TextDecoder()
                   .decode(decompressed["dico.txt"])
                   .trim()
                   .split(","),
-                definitions: new TextDecoder()
-                  .decode(decompressed["definitions.txt"])
-                  .trim(),
-                morphoMap: morphoEntry
-                  ? new TextDecoder().decode(morphoEntry).trim()
-                  : "",
                 // Knowability grades, one per word above, in the same order. A
                 // locale zipped before `scripts/build-frequency.mjs` ran has
                 // none: the app then ranks every word equally.
@@ -605,20 +696,16 @@ class WorkerController extends EventEmitter<Events> {
   }
 
   private promisifiedCall<T>(data: any, workerId: number, event: string) {
-    const worker =
-      workerId === this.suggestionWorkerId
-        ? this.suggestionWorker
-        : workerId === this.searchWorkerId
-        ? this.searchWorker
-        : workerId === this.themeWorkerId
-        ? this.themeWorker
-        : this.definitionWorker;
-    const name = ["search", "suggestion", "definition", "theme"][workerId];
+    const worker = this.getWorker(workerId);
+    const name = WORKER_NAMES[workerId];
+    // Echoed by the ack, so that two loads of one worker are not mixed up.
+    const loadId = ++this.loadId;
     return new Promise<T>((resolve, reject) => {
       const listenner = (evt: MessageEvent) => {
-        if (evt.data.type === event) {
+        if (evt.data.type === event && evt.data.loadId === loadId) {
           worker.removeEventListener("message", listenner);
           worker.removeEventListener("error", onError);
+          if (evt.data.error) return reject(new Error(evt.data.error));
           resolve(evt.data.data);
         }
       };
@@ -634,7 +721,7 @@ class WorkerController extends EventEmitter<Events> {
       worker.addEventListener("message", listenner);
       worker.addEventListener("error", onError);
       try {
-        worker.postMessage(data);
+        worker.postMessage({ ...data, loadId });
       } catch (err) {
         // Firefox throws "The provided callback is no longer runnable" here
         // when the worker script never loaded (e.g. missing COEP header on
@@ -648,103 +735,33 @@ class WorkerController extends EventEmitter<Events> {
     });
   }
 
-  setLocale(locale: string) {
-    if (this.locale === locale)
-      return this.loadingPromise.then(() => {
-        this.emit("locale-changed");
-      });
+  /**
+   * Switch language. Only what is already loaded is reloaded: before the first
+   * request, this just says which dictionary to get when one comes.
+   */
+  async setLocale(locale: string): Promise<void> {
+    if (this.locale === locale) return;
     this.locale = locale;
+    const generation = ++this.generation;
+    const hadDictionary = !!this.dictionaryLoad;
+    const inUse = this.loads.flatMap((load, id) => (load ? [id] : []));
+    this.dictionary = null;
+    this.dictionaryLoad = null;
+    this.retryAt = 0;
+    this.distributionLoad = null;
+    this.loads = this.loads.map(() => null);
+    // Never rank this locale's words with the previous locale's vectors.
+    this.vectorsLoad = null;
+    this.workers[THEME]?.postMessage({ clearVectors: true });
+    if (!hadDictionary && !inUse.length && !this.reloading) return;
+    this.reloading = true;
     this.emit("start-locale-change");
-    this._loadThemeVectors(locale);
-    this.loadingPromise = Promise.all([
-      this._fetchLocale(locale),
-      api.db.getWords() as Promise<string[]>,
-      api.db.getBannedWords() as Promise<string[]>,
-    ])
-      .then(([{ words, definitions, morphoMap, frequencies }, userWords, bannedWords]) => {
-      // The user switched language again while this one was downloading: its
-      // dictionary must not replace the newer one. Wait for that load instead.
-      if (this.locale !== locale) return this.loadingPromise;
-      for (let i = 0; i < userWords.length; i++) {
-        words.push(userWords[i]);
-      }
-      // The deep pool, when it exists, must index the same dictionary as the
-      // always-on workers. A pool that has not been created yet reads this on
-      // creation, so a session that never asks for a proof never pays for it.
-      this.dictionary = { words, bannedWords, autoBanned: offensiveWords(locale), frequencies };
-      this.spacedForms = buildSpacedForms(words);
-      this.displayForms = buildDisplayForms(words);
-      setDisplayForms(this.displayForms);
-      this.deepPool?.setDictionary(this.dictionary);
-      return Promise.all([
-        this.promisifiedCall(
-          {
-            words,
-            bannedWords,
-          },
-          this.searchWorkerId,
-          "loaded"
-        ),
-        this.promisifiedCall(
-          {
-            words,
-            flags: this.flagsBuffer,
-            bannedWords,
-            // Only the suggestion worker ranks words for a human to read; the
-            // search / deep / theme workers keep taking the plain word list.
-            frequencies,
-          },
-          this.suggestionWorkerId,
-          "loaded"
-        ),
-        this.promisifiedCall(
-          {
-            definitions,
-            morphoMap,
-            // The definition worker resolves clues per locale (closed-class
-            // tables, note wording, POS model): it needs to know which one.
-            locale,
-          },
-          this.definitionWorkerId,
-          "loaded"
-        ),
-        this.promisifiedCall(
-          {
-            words,
-            bannedWords,
-            autoBanned: this.dictionary.autoBanned,
-            // The theme worker generates grids (resolve / next / finish /
-            // deepen / construct), so it ranks with knowability too.
-            frequencies,
-          },
-          this.themeWorkerId,
-          "loaded"
-        ),
-      ])
-        .then(() =>
-          this.promisifiedCall<[number, number][]>(
-            {
-              type: "distribution",
-            },
-            this.searchWorkerId,
-            "distrib-result"
-          )
-        )
-        .then((distribution) => {
-          if (this.locale !== locale) return this.loadingPromise;
-          this.distribution = distribution;
-          return this.emit("locale-changed");
-        });
-    })
-      .catch((err) => {
-        if (this.locale !== locale) return this.loadingPromise;
-        // Anything above (dictionary fetch, getWords, or a worker that never
-        // reported "loaded") ends up here. Always settle loadingPromise and
-        // fire locale-changed so the app doesn't hang forever.
-        console.error("[worker] setLocale failed:", err);
-        this.emit("locale-changed");
-      });
-    return this.loadingPromise;
+    if (hadDictionary) this.dictionaryLoad = this._loadDictionary();
+    await Promise.all([this.dictionaryLoad, ...inUse.map((id) => this.workerReady(id))]);
+    // Switched again meanwhile: that call reports the end.
+    if (generation !== this.generation) return;
+    this.reloading = false;
+    this.emit("locale-changed");
   }
 
   /**
@@ -752,7 +769,7 @@ class WorkerController extends EventEmitter<Events> {
    *
    * The worker-side `DictionaryIndex` is immutable, so "adding a word" is a full
    * rebuild: the whole word list is posted again to the search, suggestion and
-   * theme workers (each answers `{ type: "loaded" }` once its index is rebuilt,
+   * theme workers that are in use (each answers `{ type: "loaded" }` once its index is rebuilt,
    * **measured 1.8-4.4 s (median 3.4 s) per worker** to normalise + index the
    * 460 464 fr-fr words, plus ~0.25 s to clone the list for each `postMessage`;
    * the rebuilds run in parallel, so the wall clock is roughly one of them) and to
@@ -760,14 +777,14 @@ class WorkerController extends EventEmitter<Events> {
    * workers and replays lazily created ones. That cost is why this is a
    * user-initiated action and not something the editor does while typing.
    *
-   * Runs *after* the current {@link loadingPromise}, so it can never interleave
+   * Runs *after* {@link dictionaryReady}, so it can never interleave
    * with `setLocale` and leave a worker holding a dictionary that never existed;
    * it re-reads {@link dictionary} once it starts for the same reason. The theme
    * worker clears its `analyzeHand` cache in its `loaded` handler, which is
    * required: that cache is keyed on the grid only.
    *
-   * Emits `start-locale-change` before a rebuild and points {@link loadingPromise}
-   * at it, so every worker request queues behind the new index.
+   * Emits `start-locale-change` before a rebuild and points the workers' `loads` at
+   * it, so every worker request queues behind the new index.
    *
    * Emits `locale-changed` when everything acked and when nothing was new, which
    * is the signal `Editor.vue` uses to re-run the analysis, the validity check
@@ -779,7 +796,7 @@ class WorkerController extends EventEmitter<Events> {
    *   "already known" (the caller can say so and the analysis still re-runs).
    */
   addWords(words: string[]): Promise<string[]> {
-    const result = this.loadingPromise.then(() => {
+    const result = this.dictionaryReady().then(() => {
       const dictionary = this.dictionary;
       if (!dictionary) {
         throw new Error("[worker] dictionary not loaded");
@@ -805,7 +822,12 @@ class WorkerController extends EventEmitter<Events> {
       // refreshing and buttons that need the workers disable themselves until
       // `locale-changed`.
       this.emit("start-locale-change");
-      return this._replayDictionary(dictionary)
+      const rebuild = this._replayDictionary(dictionary);
+      // Requests wait for the workers through `loads`; this makes the rest
+      // (deep pool, the next `addWords`) wait too. It never rejects, so one
+      // failed reload does not break every later request.
+      this.dictionaryLoad = rebuild.catch(() => undefined);
+      return rebuild
         .then(() => added)
         .finally(() => {
           // Fired on failure too, so nothing waits forever on a reload that
@@ -813,14 +835,6 @@ class WorkerController extends EventEmitter<Events> {
           this.emit("locale-changed");
         });
     });
-    // Every request (`analyze`, `search`, `checkGrid`, deep…) chains on
-    // `loadingPromise`: pointing it at the rebuild makes them wait for the new
-    // index instead of answering from the old one. It never rejects, so one
-    // failed reload does not break every later request.
-    this.loadingPromise = result.then(
-      () => undefined,
-      () => undefined
-    );
     return result.catch((err) => {
       // Never leave the caller hanging and never fake a success: the word is
       // not in the dictionary, and the UI says so.
@@ -847,20 +861,21 @@ class WorkerController extends EventEmitter<Events> {
   }
 
   /**
-   * Re-feed the current dictionary to every worker that indexes one, and wait
-   * for their acks. The definition worker has no dictionary, so it is skipped.
+   * Re-feed the current dictionary to the workers that already index it, and
+   * wait for their acks. The others will read it when they load.
    */
   private _replayDictionary(dictionary: DeepDictionary): Promise<void> {
-    const { words, bannedWords, autoBanned, frequencies } = dictionary;
-    return Promise.all([
-      this.promisifiedCall({ words, bannedWords }, this.searchWorkerId, "loaded"),
-      this.promisifiedCall(
-        { words, flags: this.flagsBuffer, bannedWords, frequencies },
-        this.suggestionWorkerId,
-        "loaded"
-      ),
-      this.promisifiedCall({ words, bannedWords, autoBanned, frequencies }, this.themeWorkerId, "loaded"),
-    ]).then(() => {
+    const feeds = [SEARCH, SUGGESTION, THEME].flatMap((id) => {
+      const previous = this.loads[id];
+      if (!previous) return [];
+      const feed = previous.then(() => this._feed(id));
+      const load: Promise<void> = feed.catch(() => {
+        if (this.loads[id] === load) this.loads[id] = null;
+      });
+      this.loads[id] = load;
+      return [feed];
+    });
+    return Promise.all(feeds).then(() => {
       // Reloads an existing pool, or feeds the dictionary a lazily created one
       // will read. AC-3 domains in the panel come from these workers, so the
       // reload is what makes a proposal see the new word.

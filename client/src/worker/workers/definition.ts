@@ -1,3 +1,4 @@
+import { unzipSync } from 'fflate';
 import { WordsSearch } from '../utils/definition-search';
 import { frFr, localeProfile, type LocaleProfile } from '../utils/locale-profile';
 import { loadPos, releasePos, tagTokens } from '../utils/pos-tagger';
@@ -42,22 +43,61 @@ function useTagger(next: LocaleProfile) {
     );
 }
 
+/**
+ * Download and unpack the clues and the morphology map. Done here rather than
+ * on the main thread: they are ~55 MB of text that only this worker reads.
+ *
+ * The map is `morphalou-map.txt` for fr-fr (built from Morphalou) and
+ * `morpho-map.txt` for a locale built from a UD treebank (es-es, en-en). A
+ * locale without either gets no lemma fallback, which the resolver tolerates.
+ */
+async function fetchDefinitions(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch definitions: ${response.status} ${response.statusText}`);
+  }
+  const files = unzipSync(new Uint8Array(await response.arrayBuffer()), {
+    filter: ({ name }) => FILES.includes(name),
+  });
+  const text = (bytes?: Uint8Array) => (bytes ? new TextDecoder().decode(bytes).trim() : '');
+  return {
+    definitions: text(files['definitions.txt']),
+    morphoMap: text(files['morpho-map.txt'] ?? files['morphalou-map.txt']),
+  };
+}
+const FILES = ['definitions.txt', 'morpho-map.txt', 'morphalou-map.txt'];
+/** Bumped per load, so that a slow download cannot replace a newer locale's. */
+let loadGeneration = 0;
+
+async function load(locale: string, url: string, userDefinitions: string | null) {
+  const generation = ++loadGeneration;
+  const { definitions, morphoMap } = await fetchDefinitions(url);
+  if (generation !== loadGeneration) return;
+  const next = localeProfile(locale);
+  if (next !== profile) {
+    profile = next;
+    search = new WordsSearch(next);
+    useTagger(next);
+  }
+  search.loadDefinitions(definitions, morphoMap);
+  if (userDefinitions) search.setUserDefinitions(JSON.parse(userDefinitions));
+}
+
 onmessage = async function (e) {
   const { type, data } = e.data;
-  if (e.data.definitions !== undefined) {
-    const { definitions, morphoMap, locale } = e.data as {
-      definitions: string;
-      morphoMap?: string;
-      locale?: string;
+  if (e.data.url) {
+    const { locale, url, userDefinitions, loadId } = e.data as {
+      locale: string;
+      url: string;
+      userDefinitions: string | null;
+      loadId: number;
     };
-    const next = localeProfile(locale ?? 'fr-fr');
-    if (next !== profile) {
-      profile = next;
-      search = new WordsSearch(next);
-      useTagger(next);
+    try {
+      await load(locale, url, userDefinitions);
+      this.postMessage({ type: 'loaded', loadId });
+    } catch (err) {
+      this.postMessage({ type: 'loaded', loadId, error: err instanceof Error ? err.message : String(err) });
     }
-    search.loadDefinitions(definitions, morphoMap);
-    this.postMessage({ type: 'loaded' });
     return;
   }
   if (type === 'searchdefinition') {

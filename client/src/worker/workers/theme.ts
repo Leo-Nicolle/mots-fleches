@@ -45,7 +45,7 @@ onmessage = function (e) {
   }
   if (e.data && e.data.buffer) {
     vectors = parseVectors(e.data.buffer);
-    return postMessage({ type: "loaded" });
+    return postMessage({ type: "vectors-loaded" });
   }
   if (e.data && e.data.words) {
     const raw = e.data.words as string[];
@@ -73,7 +73,7 @@ onmessage = function (e) {
     });
     known = { knowability, knowabilityWeight: KNOWLEDGE_WEIGHT };
     resetHand();
-    return postMessage({ type: "loaded" });
+    return postMessage({ type: "loaded", loadId: e.data.loadId });
   }
   const { type, data } = e.data;
   if (type === "analyze") {
