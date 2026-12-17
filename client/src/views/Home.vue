@@ -24,7 +24,7 @@
             </div>
 
             <figure class="l-demo">
-              <div class="l-demo__card">
+              <div class="l-demo__card" data-md="skip">
                 <div class="l-demo__head">
                   <span class="l-demo__slot">{{ $t("landing.demo.slot") }} · <span>{{ $t("landing.demo.imposed")
                       }}</span></span>

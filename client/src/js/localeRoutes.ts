@@ -54,3 +54,11 @@ export function preferredLocale(chosen: string | null, languages: readonly strin
   }
   return DEFAULT_LOCALE;
 }
+
+/**
+ * URL of the Markdown version of a public page (written by the prerender):
+ * the page URL plus `.md`, `/index.md` for the root.
+ */
+export function markdownPath(path: string): string {
+  return path.endsWith("/") ? `${path}index.md` : `${path}.md`;
+}

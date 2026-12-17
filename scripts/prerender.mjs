@@ -73,9 +73,10 @@ function startServer() {
 // Public pages in every language, from the table the app's router uses, so
 // a new localized URL is prerendered and listed in the sitemap automatically.
 // (Node strips the types when importing the .ts file.)
-const { publicRoutes, HREFLANG, PUBLIC_PATHS } = await import(
+const { publicRoutes, HREFLANG, PUBLIC_PATHS, markdownPath } = await import(
   "../client/src/js/localeRoutes.ts"
 );
+const { domToMarkdown } = await import("./lib/dom-to-markdown.mjs");
 const SITE_URL = "https://motsflex.com";
 
 // A selector that appears once each page is fully rendered (so we don't
@@ -98,6 +99,8 @@ const ROUTES = publicRoutes().map(({ page, locale, path: urlPath }) => ({
   locale,
   path: urlPath,
   outFile: urlPath === "/" ? "index.html" : path.join(urlPath.slice(1), "index.html"),
+  // Markdown version for AI agents, served at the page URL + .md
+  mdFile: markdownPath(urlPath).slice(1),
   ready: (p) => p.waitForSelector(READY[page], { timeout: 20000 }),
 }));
 
@@ -165,6 +168,14 @@ async function main() {
         fs.mkdirSync(path.dirname(outPath), { recursive: true });
         fs.writeFileSync(outPath, html, "utf8");
         console.log(`  → wrote ${path.relative(ROOT, outPath)} (${html.length} bytes)`);
+
+        const md = await page.evaluate(
+          `(${domToMarkdown})(${JSON.stringify("main")}, ${JSON.stringify(SITE_URL)})`
+        );
+        const mdPath = path.join(DIST, route.mdFile);
+        fs.mkdirSync(path.dirname(mdPath), { recursive: true });
+        fs.writeFileSync(mdPath, md, "utf8");
+        console.log(`  → wrote ${path.relative(ROOT, mdPath)} (${md.length} chars)`);
       } finally {
         await page.close();
       }

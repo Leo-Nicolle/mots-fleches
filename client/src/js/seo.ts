@@ -9,6 +9,7 @@ import {
   PUBLIC_PATHS,
   isLocale,
   isPublicPage,
+  markdownPath,
   type Locale,
   type PublicPage,
 } from "./localeRoutes";
@@ -175,7 +176,7 @@ export function applySeo(seo: Seo, path: string): void {
 function removeAlternates(): void {
   if (typeof document === "undefined") return;
   document.head
-    .querySelectorAll('link[rel="alternate"][hreflang]')
+    .querySelectorAll('link[rel="alternate"][hreflang], link[rel="alternate"][type="text/markdown"]')
     .forEach((el) => el.remove());
 }
 
@@ -198,6 +199,12 @@ export function applyLanguageTags(page: PublicPage | undefined, locale: Locale):
     el.setAttribute("href", SITE_URL + path);
     document.head.appendChild(el);
   }
+  // Markdown version of this page, for AI agents (see scripts/prerender.mjs).
+  const md = document.createElement("link");
+  md.setAttribute("rel", "alternate");
+  md.setAttribute("type", "text/markdown");
+  md.setAttribute("href", SITE_URL + markdownPath(PUBLIC_PATHS[page][locale]));
+  document.head.appendChild(md);
 }
 
 export function applySeoForRoute(
