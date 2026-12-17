@@ -1,7 +1,7 @@
 {
   "name": "auto-fill",
   "private": true,
-  "version": "3.1.0",
+  "version": "3.1.1",
   "type": "module",
   "main": "./dist/auto-fill.cjs",
   "module": "./dist/auto-fill.js",
