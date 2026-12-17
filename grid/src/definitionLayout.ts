@@ -327,7 +327,7 @@ function adaptiveLayout(
     const used = (f: Fit) => f.lines.length * f.fontSize * DEFINITION_LINE_HEIGHT;
     // an empty clue (a split waiting for its text) only keeps room for one
     // line at the smallest size: it doesn't count in the sizes to maximise
-    const written = [top, bottom].filter((f, i) => clues[i].trim());
+    const written = [top, bottom].filter((_, i) => clues[i].trim());
     const sizes = written.length ? written.map((f) => f.fontSize) : [0];
     const score = [
       -(+top.overflow + +bottom.overflow),
